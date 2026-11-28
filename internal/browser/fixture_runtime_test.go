@@ -14,7 +14,7 @@ import (
 func fakeLauncherRuntime(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()
-	dir := filepath.Join(root, "runtime", "fingerprint", fingerprint.FingerprintVersion+"-1.62.0-v24.22.2-"+runtime.GOOS+"-"+runtime.GOARCH)
+	dir := filepath.Join(root, "runtime", "fingerprint", fingerprint.Version+"-1.62.0-v24.22.2-"+runtime.GOOS+"-"+runtime.GOARCH)
 	node := filepath.Join(dir, "node", "bin", "node")
 	if runtime.GOOS == "windows" {
 		node = filepath.Join(dir, "node", "node.exe")
@@ -27,11 +27,12 @@ func fakeLauncherRuntime(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
+	relExe := "versions/" + fingerprint.Version + "/chrome"
 	files := map[string][]byte{
-		node:                                     data,
-		filepath.Join(dir, "browser-path"):       []byte("chrome"),
-		filepath.Join(dir, "browsers", "chrome"): []byte("x"),
-		filepath.Join(dir, "node_modules", "playwright-core", "package.json"): []byte(`{"version":"1.62.0"}`),
+		node:                                                                    data,
+		filepath.Join(dir, "kernels", "active.json"):                            []byte(`{"version":"` + fingerprint.Version + `","path":"` + relExe + `"}`),
+		filepath.Join(dir, "kernels", "versions", fingerprint.Version, "chrome"): []byte("x"),
+		filepath.Join(dir, "node_modules", "playwright-core", "package.json"):    []byte(`{"version":"1.62.0"}`),
 	}
 	for name, body := range files {
 		if err := os.MkdirAll(filepath.Dir(name), 0o700); err != nil {

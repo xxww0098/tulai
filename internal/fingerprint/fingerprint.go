@@ -12,7 +12,7 @@ import (
 	"github.com/xxww0098/realbrowser/fingerprintkernel/engine"
 )
 
-const FingerprintVersion = engine.PinnedVersion
+const Version = engine.PinnedVersion
 const runtimeDirPrefix = "runtime-"
 
 func Supported(goos, goarch string) bool {
@@ -24,7 +24,7 @@ func Supported(goos, goarch string) bool {
 }
 
 func fingerprintRuntimeDir(dataDir string) string {
-	return filepath.Join(dataDir, "runtime", "fingerprint", FingerprintVersion+"-"+driverVersion+"-"+nodeVersion+"-"+runtime.GOOS+"-"+runtime.GOARCH)
+	return filepath.Join(dataDir, "runtime", "fingerprint", Version+"-"+driverVersion+"-"+nodeVersion+"-"+runtime.GOOS+"-"+runtime.GOARCH)
 }
 
 func Installed(dataDir string) (Runtime, bool) {
@@ -54,12 +54,6 @@ func fingerprintAt(dir string) (Runtime, bool) {
 		return Runtime{}, false
 	}
 	kernels := engine.Store{Dir: filepath.Join(dir, "kernels")}
-	// Existing runtimes installed before the kernel owned first installation.
-	if marker, err := os.ReadFile(filepath.Join(dir, "browser-path")); err == nil {
-		if exe, ok := engine.ManagedExecutable(filepath.Join(dir, "browsers"), strings.TrimSpace(string(marker))); ok {
-			kernels.Base = engine.InstalledRelease{Version: FingerprintVersion, Executable: exe}
-		}
-	}
 	active, ok := kernels.Installed()
 	if !ok {
 		return Runtime{}, false

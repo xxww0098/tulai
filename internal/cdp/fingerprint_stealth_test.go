@@ -47,7 +47,7 @@ func startFingerprintProfile(t *testing.T, headless bool, profile string) (*Clie
 	handle := int(9200 + time.Now().UnixNano()%200)
 	fingerprint.Register(handle, proc)
 	t.Cleanup(func() { fingerprint.Unregister(handle, proc) })
-	client, err := NewClient(fingerprint.FingerprintEndpoint(handle))
+	client, err := NewClient(fingerprint.Endpoint(handle))
 	if err != nil {
 		proc.Close()
 		t.Fatal(err)

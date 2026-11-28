@@ -50,8 +50,8 @@ func TestFingerprintPlatformSupportAndSafety(t *testing.T) {
 	if _, err := Start(t.Context(), t.TempDir(), Options{Profile: t.TempDir()}, nil); err == nil {
 		t.Fatal("started uninstalled Fingerprint runtime")
 	}
-	if FingerprintEndpoint(9333) != "fingerprint://9333" {
-		t.Fatalf("endpoint = %q", FingerprintEndpoint(9333))
+	if Endpoint(9333) != "fingerprint://9333" {
+		t.Fatalf("endpoint = %q", Endpoint(9333))
 	}
 }
 
@@ -301,7 +301,7 @@ func TestManagedFingerprintLifecycle(t *testing.T) {
 		defer p.Close()
 		Register(handle, p)
 		defer Unregister(handle, p)
-		if proc, err := Find(FingerprintEndpoint(handle)); err != nil || proc != p {
+		if proc, err := Find(Endpoint(handle)); err != nil || proc != p {
 			t.Fatalf("lookup: %v", err)
 		}
 		var mu sync.Mutex

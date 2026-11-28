@@ -155,10 +155,11 @@ func TestNodeArtifactsMatchPlatform(t *testing.T) {
 
 func writeTestRuntime(t *testing.T, dir string) {
 	t.Helper()
+	relExe := "versions/" + Version + "/chrome"
 	files := map[string][]byte{
-		nodePath(dir):                            []byte("x"),
-		filepath.Join(dir, "browsers", "chrome"): []byte("x"),
-		filepath.Join(dir, "browser-path"):       []byte("chrome"),
+		nodePath(dir): []byte("x"),
+		filepath.Join(dir, "kernels", "active.json"):                       []byte(`{"version":"` + Version + `","path":"` + relExe + `"}`),
+		filepath.Join(dir, "kernels", "versions", Version, "chrome"):       []byte("x"),
 		filepath.Join(dir, "node_modules", "playwright-core", "package.json"): []byte(`{"version":"` + driverVersion + `"}`),
 	}
 	for p, body := range files {
@@ -198,7 +199,7 @@ func TestPublishRuntimeWithOpenDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	rt, ok := Installed(data)
-	if !ok || rt.Dir != dir || rt.Node != nodePath(dir) || rt.Executable != filepath.Join(dir, "browsers", "chrome") {
+	if !ok || rt.Dir != dir || rt.Node != nodePath(dir) || rt.Executable != filepath.Join(dir, "kernels", "versions", Version, "chrome") {
 		t.Fatalf("published runtime = %+v, found %v, want original directory %s", rt, ok, dir)
 	}
 	if Supported(runtime.GOOS, runtime.GOARCH) {
@@ -286,7 +287,8 @@ func TestInstalledRequiresPinnedPlaywrightAndBinary(t *testing.T) {
 	root := t.TempDir()
 	dir := fingerprintRuntimeDir(root)
 	writeTestRuntime(t, dir)
-	exe := filepath.Join(dir, "browsers", "chrome")
+	activeFile := filepath.Join(dir, "kernels", "active.json")
+	exe := filepath.Join(dir, "kernels", "versions", Version, "chrome")
 	pwMeta := []byte(`{"version":"` + driverVersion + `"}`)
 	if _, ok := Installed(root); !ok {
 		t.Fatal("complete Fingerprint runtime rejected")
@@ -300,13 +302,13 @@ func TestInstalledRequiresPinnedPlaywrightAndBinary(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "node_modules", "playwright-core", "package.json"), pwMeta, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "browser-path"), []byte("../escape"), 0o600); err != nil {
+	if err := os.WriteFile(activeFile, []byte(`{"version":"`+Version+`","path":"../escape"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := Installed(root); ok {
-		t.Fatal("escaping browser-path accepted")
+		t.Fatal("escaping kernel path accepted")
 	}
-	if err := os.WriteFile(filepath.Join(dir, "browser-path"), []byte("chrome"), 0o600); err != nil {
+	if err := os.WriteFile(activeFile, []byte(`{"version":"`+Version+`","path":"versions/`+Version+`/chrome"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	_ = os.Remove(exe)

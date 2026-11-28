@@ -31,7 +31,7 @@ func ProfileDir(dataRoot, _, name string) string {
 }
 
 func AccountEndpoint(b store.Browser) string {
-	return fingerprint.FingerprintEndpoint(b.Port)
+	return fingerprint.Endpoint(b.Port)
 }
 
 type accountProcess struct {

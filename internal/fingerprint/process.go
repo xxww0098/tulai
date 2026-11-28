@@ -313,10 +313,9 @@ func (p *Process) Close() {
 
 var registry sync.Map
 
-func FingerprintEndpoint(port int) string { return "fingerprint://" + strconv.Itoa(port) }
-func Endpoint(port int) string            { return FingerprintEndpoint(port) }
+func Endpoint(port int) string { return "fingerprint://" + strconv.Itoa(port) }
 func (p *Process) endpoint(port int) string {
-	return FingerprintEndpoint(port)
+	return Endpoint(port)
 }
 func Register(port int, process *Process) { registry.Store(process.endpoint(port), process) }
 func Unregister(port int, process *Process) {

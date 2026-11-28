@@ -133,7 +133,7 @@ func testDirectWashBatches(t *testing.T, config string, count int) {
 	const handle = 62373
 	fingerprint.Register(handle, proc)
 	defer fingerprint.Unregister(handle, proc)
-	endpoint := fingerprint.FingerprintEndpoint(handle)
+	endpoint := fingerprint.Endpoint(handle)
 	client, err := cdp.NewClient(endpoint)
 	if err != nil {
 		t.Fatal(err)

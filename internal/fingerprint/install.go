@@ -30,7 +30,6 @@ import (
 	"github.com/xxww0098/realbrowser/fingerprintkernel/process"
 )
 
-const Version = FingerprintVersion
 const driverVersion = "1.62.0"
 const nodeVersion = "v24.22.2"
 

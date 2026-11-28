@@ -47,7 +47,7 @@ func startFingerprintFixture(t *testing.T, headless bool) (*fingerprint.Process,
 	handle := int(9400 + time.Now().UnixNano()%500)
 	fingerprint.Register(handle, proc)
 	t.Cleanup(func() { fingerprint.Unregister(handle, proc) })
-	endpoint := fingerprint.FingerprintEndpoint(handle)
+	endpoint := fingerprint.Endpoint(handle)
 	client, err := NewClient(endpoint)
 	if err != nil {
 		t.Fatal(err)
@@ -818,7 +818,7 @@ func TestFingerprintProxyEnforcesWebRTCDisableNonProxiedUDP(t *testing.T) {
 		fingerprint.Register(handle, proc)
 		defer fingerprint.Unregister(handle, proc)
 
-		client, err := NewClient(fingerprint.FingerprintEndpoint(handle))
+		client, err := NewClient(fingerprint.Endpoint(handle))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1012,7 +1012,7 @@ func TestFingerprintCDPStealthAndEdgeSerialization(t *testing.T) {
 	fingerprint.Register(handle, proc)
 	defer fingerprint.Unregister(handle, proc)
 
-	client, err := NewClient(fingerprint.FingerprintEndpoint(handle))
+	client, err := NewClient(fingerprint.Endpoint(handle))
 	if err != nil {
 		t.Fatal(err)
 	}
