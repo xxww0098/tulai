@@ -5,6 +5,7 @@ package strategy
 import (
 	"crypto/sha256"
 	_ "embed"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -205,6 +206,45 @@ func pageAccountFault(s *cdp.Session) error {
 // SendPrompt 可信输入后点击一次发送，等待平台清空输入确认接收。
 func (b base) SendPrompt(s *cdp.Session, prompt string) error {
 	return b.sendPromptWithPostInsertGuard(s, prompt, nil, nil)
+}
+
+func (b base) sendPromptWithMode(s *cdp.Session, prompt string, ensure func(*cdp.Session) error, activeCheck func(*cdp.Session) (bool, error)) error {
+	if ensure != nil {
+		if err := ensure(s); err != nil {
+			return err
+		}
+	}
+	return b.sendPromptWithPostInsertGuard(s, prompt, ensure, activeCheck)
+}
+
+func (b base) cleanComposerWithMode(s *cdp.Session, ensure func(*cdp.Session) error) error {
+	if err := b.CleanComposer(s); err != nil {
+		return err
+	}
+	if ensure != nil {
+		return ensure(s)
+	}
+	return nil
+}
+
+func (b base) fetchResultCandidates(s *cdp.Session, candidates ...string) ([]byte, error) {
+	tried := make(map[string]bool, len(candidates))
+	var last error
+	for _, candidate := range candidates {
+		if candidate == "" || tried[candidate] {
+			continue
+		}
+		tried[candidate] = true
+		body, err := b.FetchResultBytes(s, candidate)
+		if err == nil {
+			return body, nil
+		}
+		last = err
+	}
+	if last == nil {
+		last = fmt.Errorf("缺少图片地址")
+	}
+	return nil, last
 }
 
 func (base) fillAndVerifyComposer(s *cdp.Session, prompt string) error {
@@ -932,8 +972,7 @@ func browserFetch(err error) bool {
 	return strings.HasPrefix(msg, "TypeError:") && strings.Contains(strings.ToLower(msg), "fetch")
 }
 
-func readPageImage(s *cdp.Session, url string) ([]byte, error) {
-	out, err := s.EvaluateAsync(fmt.Sprintf(`(async function(){
+const pageImageHelpersJS = `
 		function readImgCanvas(u) {
 			var imgs = Array.from(document.images || document.querySelectorAll('img'));
 			var hit = imgs.find(function(img){
@@ -975,6 +1014,10 @@ func readPageImage(s *cdp.Session, url string) ([]byte, error) {
 			if (lastResp) return lastResp;
 			throw lastErr || new Error('fetch failed');
 		}
+`
+
+func readPageImage(s *cdp.Session, url string) ([]byte, error) {
+	out, err := s.EvaluateAsync(fmt.Sprintf(`(async function(){`+pageImageHelpersJS+`
 		var target = %q;
 		try {
 			var resp = await fetchImage(target);
@@ -1022,48 +1065,7 @@ func (base) FetchResultList(s *cdp.Session, urls []string) [][]byte {
 	if err != nil {
 		return out
 	}
-	raw, err := s.EvaluateAsync(fmt.Sprintf(`(async function(){
-		function readImgCanvas(u) {
-			var imgs = Array.from(document.images || document.querySelectorAll('img'));
-			var hit = imgs.find(function(img){
-				return img && img.complete && img.naturalWidth > 0 && img.naturalHeight > 0 && (img.currentSrc === u || img.src === u);
-			});
-			if (!hit) return '';
-			try {
-				var c = document.createElement('canvas');
-				c.width = hit.naturalWidth;
-				c.height = hit.naturalHeight;
-				var ctx = c.getContext('2d');
-				if (!ctx) return '';
-				ctx.drawImage(hit, 0, 0);
-				var dataUrl = c.toDataURL('image/png');
-				var comma = dataUrl.indexOf(',');
-				return comma >= 0 ? dataUrl.slice(comma + 1) : '';
-			} catch (e) { return ''; }
-		}
-		async function fetchImage(u) {
-			if (/^blob:/i.test(u)) {
-				return await fetch(u);
-			}
-			var sameOrigin = false;
-			try { sameOrigin = new URL(u, location.href).origin === location.origin; } catch (e) {}
-			var attempts = sameOrigin
-				? [{credentials:'include', referrer:location.href, referrerPolicy:'unsafe-url', cache:'no-store'}]
-				: [
-					{credentials:'omit', mode:'cors', cache:'no-store'},
-					{credentials:'include', referrer:location.href, referrerPolicy:'unsafe-url', cache:'no-store'}
-				];
-			var lastErr = null, lastResp = null;
-			for (var i = 0; i < attempts.length; i++) {
-				try {
-					var resp = await fetch(u, attempts[i]);
-					if (resp.ok) return resp;
-					lastResp = resp;
-				} catch (e) { lastErr = e; }
-			}
-			if (lastResp) return lastResp;
-			throw lastErr || new Error('fetch failed');
-		}
+	raw, err := s.EvaluateAsync(fmt.Sprintf(`(async function(){`+pageImageHelpersJS+`
 		var urls = %s;
 		var items = await Promise.all(urls.map(async function(url){
 			try {
@@ -1107,6 +1109,14 @@ func (base) FetchResultList(s *cdp.Session, urls []string) [][]byte {
 		}
 	}
 	return out
+}
+
+func decodeB64(s string) ([]byte, error) {
+	s = strings.TrimSpace(s)
+	if i := strings.Index(s, ","); i >= 0 && strings.HasPrefix(s, "data:") {
+		s = s[i+1:]
+	}
+	return base64.StdEncoding.DecodeString(s)
 }
 
 // CleanComposer 清理输入区。
