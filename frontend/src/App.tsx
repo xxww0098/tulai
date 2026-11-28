@@ -1,10 +1,4 @@
 import { useEffect, useState } from "react";
-// Brand marks from @lobehub/icons (MIT).
-import doubaoMark from "@/assets/providers/doubao-avatar.png";
-import geminiMark from "@/assets/providers/gemini-color.svg";
-import jimengMark from "@/assets/providers/jimeng-color.svg";
-import qwenMark from "@/assets/providers/qwen-color.svg";
-import qwenIntlMark from "@/assets/providers/qwen-intl-color.svg";
 import { BrowserDrawer } from "@/components/BrowserDrawer";
 import { HoverPreviewHost, clearHoverPreview } from "@/components/HoverPreview";
 import { LogDrawer } from "@/components/LogDrawer";
@@ -24,6 +18,7 @@ import {
 } from "@/components/ui";
 import { cn } from "@/lib/cn";
 import { Core, fireIpc, openExternalUrl } from "@/lib/ipc";
+import { PROVIDER_MARKS, PROVIDER_OPTIONS } from "@/lib/providers";
 import { installGlobalShortcuts, modKeyLabel } from "@/lib/shortcuts";
 import { describeUpdateProgress } from "@/lib/updateProgress";
 import { BrowserPage } from "@/pages/BrowserPage";
@@ -70,27 +65,6 @@ const WORKBENCH_MODE_OPTIONS = [
   { value: String(TAB_GEN), label: "自由生图" },
   { value: String(TAB_FISSION), label: "裂变图片" },
 ];
-
-const WORKBENCH_PLATFORM_OPTIONS = [
-  { value: "豆包", label: "豆包" },
-  { value: "千问", label: "千问" },
-  { value: "千问国际", label: "千问国际" },
-  { value: "Gemini", label: "Gemini" },
-  { value: "即梦", label: "即梦" },
-];
-
-const PROVIDER_MARKS: Record<string, string> = {
-  doubao: doubaoMark,
-  豆包: doubaoMark,
-  qianwen: qwenMark,
-  千问: qwenMark,
-  qwen_intl: qwenIntlMark,
-  千问国际: qwenIntlMark,
-  gemini: geminiMark,
-  Gemini: geminiMark,
-  jimeng: jimengMark,
-  即梦: jimengMark,
-};
 
 const WORKBENCH_NAV: NavItem = {
   id: "workbench",
@@ -864,7 +838,7 @@ export function App() {
                       <div className="h-4 w-px bg-hairline" />
                       <Select
                         data-testid="wb-platform-select"
-                        options={WORKBENCH_PLATFORM_OPTIONS}
+                        options={PROVIDER_OPTIONS}
                         value={activePlatform}
                         disabled={Boolean(s.running)}
                         size="small"

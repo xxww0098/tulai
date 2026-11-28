@@ -1,10 +1,12 @@
+import { DEFAULT_PLATFORMS, DEFAULT_PROVIDER } from "@/lib/providers";
 import type {
   BrowserDrawerDTO,
   LogsStateDTO,
-  PlatformNavDTO,
   ShellStateDTO,
   WizardStateDTO,
 } from "@/mygo";
+
+export { DEFAULT_PLATFORMS };
 
 export type {
   AccountLaneDTO,
@@ -87,17 +89,9 @@ export type PageSliceKey =
   | "imageEdit"
   | "settings";
 
-export const DEFAULT_PLATFORMS: PlatformNavDTO[] = [
-  { id: "doubao", name: "豆包", ready: 0, busy: 0, total: 0 },
-  { id: "qianwen", name: "千问", ready: 0, busy: 0, total: 0 },
-  { id: "qwen_intl", name: "千问国际", ready: 0, busy: 0, total: 0 },
-  { id: "gemini", name: "Gemini", ready: 0, busy: 0, total: 0 },
-  { id: "jimeng", name: "即梦", ready: 0, busy: 0, total: 0 },
-];
-
 export const DEFAULT_SHELL: ShellStateDTO = {
   tab: TAB_WASH,
-  platform: "豆包",
+  platform: DEFAULT_PROVIDER.name,
   platforms: DEFAULT_PLATFORMS,
   dark: false,
   navCollapsed: false,
@@ -185,7 +179,7 @@ export const DEFAULT_LOGS: LogsStateDTO = {
 export const DEFAULT_WIZARD: WizardStateDTO = {
   on: false,
   step: "platform",
-  choice: "豆包",
+  choice: DEFAULT_PROVIDER.name,
   first: false,
   steps: [],
   phase: "",

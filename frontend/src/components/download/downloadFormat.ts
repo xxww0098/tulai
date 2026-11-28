@@ -1,5 +1,5 @@
 import type { ProgressTone } from "@/components/ui";
-import { Core, formatCallError, isMyGoRuntime } from "@/lib/ipc";
+import { Core, invokeIpc, isMyGoRuntime } from "@/lib/ipc";
 import { showToast, type DownloadTaskDTO } from "@/store";
 
 export interface DownloadCategoryMeta {
@@ -173,24 +173,10 @@ export function countActiveFilterRules(f: DownloadFilterValues): number {
   return count;
 }
 
-export function runIpc(fn: () => unknown): void {
-  try {
-    void Promise.resolve(fn()).catch((err) => {
-      if (isMyGoRuntime()) {
-        showToast(formatCallError(err), "error");
-      }
-    });
-  } catch (err) {
-    if (isMyGoRuntime()) {
-      showToast(formatCallError(err), "error");
-    }
-  }
-}
-
 export function copyDownloadText(text: string, label = "已复制到剪贴板"): void {
   if (!text) return;
   if (isMyGoRuntime()) {
-    runIpc(() => Core.copyText(text));
+    void invokeIpc(() => Core.copyText(text), { toastOnError: true });
     showToast(label, "success");
     return;
   }

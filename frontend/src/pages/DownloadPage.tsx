@@ -16,7 +16,6 @@ import {
   isTaskFailed,
   isTaskPaused,
   isTaskQueued,
-  runIpc,
   type DownloadListEntry,
 } from "@/components/download/downloadFormat";
 import { getSiteIconUrl } from "@/components/download/siteIcons";
@@ -41,7 +40,7 @@ import {
   VirtualList,
 } from "@/components/ui";
 import { cn } from "@/lib/cn";
-import { Download, useFileDrop } from "@/lib/ipc";
+import { Download, invokeIpc, useFileDrop } from "@/lib/ipc";
 import { useEscapeHandler } from "@/lib/shortcuts";
 import { useSyncedDraft } from "@/lib/useSyncedDraft";
 import {
@@ -161,7 +160,7 @@ export function DownloadPage() {
   const searchDraft = useSyncedDraft(
     st.search || "",
     "dl-search",
-    (val) => runIpc(() => Download.setDownloadField("search", val)),
+    (val) => void invokeIpc(() => Download.setDownloadField("search", val), { toastOnError: true }),
     { debounceMs: 90 },
   );
 
@@ -169,32 +168,36 @@ export function DownloadPage() {
     (withFilters = false) => {
       if (withFilters) setFiltersOpen(true);
       setComposerOverride({ base: rawState, open: true });
-      runIpc(() => Download.setDownloadField("composerOn", "true"));
+      void invokeIpc(() => Download.setDownloadField("composerOn", "true"), {
+        toastOnError: true,
+      });
     },
     [rawState],
   );
 
   const closeComposer = useCallback(() => {
     setComposerOverride({ base: rawState, open: false });
-    runIpc(() => Download.setDownloadField("composerOn", "false"));
+    void invokeIpc(() => Download.setDownloadField("composerOn", "false"), { toastOnError: true });
   }, [rawState]);
 
   const selectTask = useCallback(
     (id: number) => {
       setSelectedOverride({ base: rawState, id });
-      runIpc(() => Download.setDownloadField("selectedId", String(id)));
+      void invokeIpc(() => Download.setDownloadField("selectedId", String(id)), {
+        toastOnError: true,
+      });
     },
     [rawState],
   );
 
   const closeImportDialog = useCallback(() => {
     setImportOverride({ base: rawState, open: false });
-    runIpc(() => Download.downloadImportAction("close", "", 0));
+    void invokeIpc(() => Download.downloadImportAction("close", "", 0), { toastOnError: true });
   }, [rawState]);
 
   const closeGuideDialog = useCallback(() => {
     setGuideOverride({ base: rawState, open: false });
-    runIpc(() => Download.openDownloadGuide(false));
+    void invokeIpc(() => Download.openDownloadGuide(false), { toastOnError: true });
   }, [rawState]);
 
   const activeSelectedId =
@@ -227,7 +230,7 @@ export function DownloadPage() {
       if (paths.length === 0) return;
       const { supported, legacyXls } = classifyDroppedSheetPaths(paths);
       if (supported.length > 0) {
-        runIpc(() => Download.importDownloadSheet(supported[0]));
+        void invokeIpc(() => Download.importDownloadSheet(supported[0]), { toastOnError: true });
         if (supported.length > 1) {
           const firstName = supported[0].split(/[\\/]/).pop() || supported[0];
           showToast(
@@ -333,13 +336,19 @@ export function DownloadPage() {
     setDismissedNotice({ base: rawState, text: rawInlineNotice });
     if (isInlineError) {
       if (st.composerErr) {
-        runIpc(() => Download.setDownloadField("dismissComposerErr", "1"));
+        void invokeIpc(() => Download.setDownloadField("dismissComposerErr", "1"), {
+          toastOnError: true,
+        });
       }
       if (st.browserErr) {
-        runIpc(() => Download.setDownloadField("dismissBrowserErr", "1"));
+        void invokeIpc(() => Download.setDownloadField("dismissBrowserErr", "1"), {
+          toastOnError: true,
+        });
       }
     } else if (st.importNotice) {
-      runIpc(() => Download.setDownloadField("dismissImportNotice", "1"));
+      void invokeIpc(() => Download.setDownloadField("dismissImportNotice", "1"), {
+        toastOnError: true,
+      });
     }
   };
 
@@ -350,7 +359,7 @@ export function DownloadPage() {
   const toggleAllVisible = (next: boolean) => {
     for (const t of tasks) {
       if (Boolean(t.checked) !== next) {
-        runIpc(() => Download.toggleDownloadCheck(t.id, next));
+        void invokeIpc(() => Download.toggleDownloadCheck(t.id, next), { toastOnError: true });
       }
     }
   };
@@ -361,7 +370,7 @@ export function DownloadPage() {
   ) => {
     for (const t of tasks) {
       if (t.checked && (!predicate || predicate(t))) {
-        runIpc(() => Download.downloadRowAction(t.id, action));
+        void invokeIpc(() => Download.downloadRowAction(t.id, action), { toastOnError: true });
       }
     }
   };
@@ -399,7 +408,7 @@ export function DownloadPage() {
               size="small"
               icon="file-spreadsheet"
               variant="outline"
-              onClick={() => runIpc(() => Download.pickDownloadSheet())}
+              onClick={() => void invokeIpc(() => Download.pickDownloadSheet(), { toastOnError: true })}
             />
             <Button
               text={
@@ -414,7 +423,9 @@ export function DownloadPage() {
               variant={st.browserOpen ? "secondary" : "outline"}
               busy={Boolean(st.browserBusy)}
               disabled={st.browserSupported === false}
-              onClick={() => runIpc(() => Download.openDownloadBrowser(""))}
+              onClick={() =>
+                void invokeIpc(() => Download.openDownloadBrowser(""), { toastOnError: true })
+              }
             />
 
             <div className="mx-0.5 hidden h-4 w-px bg-hairline sm:block" />
@@ -424,14 +435,18 @@ export function DownloadPage() {
               size="small"
               icon="play"
               variant="outline"
-              onClick={() => runIpc(() => Download.downloadPauseResumeAll(false))}
+              onClick={() =>
+                void invokeIpc(() => Download.downloadPauseResumeAll(false), { toastOnError: true })
+              }
             />
             <Button
               text="全部暂停"
               size="small"
               icon="pause"
               variant="outline"
-              onClick={() => runIpc(() => Download.downloadPauseResumeAll(true))}
+              onClick={() =>
+                void invokeIpc(() => Download.downloadPauseResumeAll(true), { toastOnError: true })
+              }
             />
             <Tooltip
               content={
@@ -447,7 +462,10 @@ export function DownloadPage() {
                 icon="trash-2"
                 variant="ghost"
                 onClick={() =>
-                  runIpc(() => Download.downloadClearTrash(isTrashTab ? "clear" : "prune"))
+                  void invokeIpc(
+                    () => Download.downloadClearTrash(isTrashTab ? "clear" : "prune"),
+                    { toastOnError: true },
+                  )
                 }
               />
             </Tooltip>
@@ -460,7 +478,9 @@ export function DownloadPage() {
               size="small"
               icon="book-open"
               variant="ghost"
-              onClick={() => runIpc(() => Download.openDownloadGuide(true))}
+              onClick={() =>
+                void invokeIpc(() => Download.openDownloadGuide(true), { toastOnError: true })
+              }
             />
             <Input
               size="small"
@@ -500,7 +520,11 @@ export function DownloadPage() {
                 label={`${cat.label} (${categoryCounts[cat.value]})`}
                 icon={cat.icon}
                 active={st.filter === cat.value}
-                onClick={() => runIpc(() => Download.setDownloadFilter(cat.value))}
+                onClick={() =>
+                  void invokeIpc(() => Download.setDownloadFilter(cat.value), {
+                    toastOnError: true,
+                  })
+                }
               />
             ))}
           </div>
@@ -528,7 +552,11 @@ export function DownloadPage() {
                   type="button"
                   data-testid={`dl-filter-${cat.value}`}
                   aria-pressed={active}
-                  onClick={() => runIpc(() => Download.setDownloadFilter(cat.value))}
+                  onClick={() =>
+                    void invokeIpc(() => Download.setDownloadFilter(cat.value), {
+                      toastOnError: true,
+                    })
+                  }
                   className={cn(
                     "flex w-full cursor-pointer items-center justify-between gap-2 rounded-[11px] border px-2.5 py-2 text-xs transition-colors duration-150 select-none",
                     active
@@ -607,7 +635,9 @@ export function DownloadPage() {
                 <div className="flex items-center gap-1">
                   <button
                     type="button"
-                    onClick={() => runIpc(() => Download.downloadPickDir())}
+                    onClick={() =>
+                      void invokeIpc(() => Download.downloadPickDir(), { toastOnError: true })
+                    }
                     className="cursor-pointer text-[10.5px] font-medium text-accent hover:underline"
                   >
                     更改
@@ -615,7 +645,9 @@ export function DownloadPage() {
                   <span className="text-[10px] text-subtle">·</span>
                   <button
                     type="button"
-                    onClick={() => runIpc(() => Download.downloadOpenDir())}
+                    onClick={() =>
+                      void invokeIpc(() => Download.downloadOpenDir(), { toastOnError: true })
+                    }
                     className="cursor-pointer text-[10.5px] font-medium text-muted hover:text-ink"
                   >
                     打开
@@ -717,8 +749,9 @@ export function DownloadPage() {
                 label="按站点分组"
                 active={Boolean(st.groupBySite)}
                 onClick={() =>
-                  runIpc(() =>
-                    Download.setDownloadField("groupBySite", st.groupBySite ? "false" : "true"),
+                  void invokeIpc(
+                    () => Download.setDownloadField("groupBySite", st.groupBySite ? "false" : "true"),
+                    { toastOnError: true },
                   )
                 }
                 className="rounded-[9px] px-2.5 py-1 text-[11.5px]"
@@ -763,7 +796,9 @@ export function DownloadPage() {
                     text="重试打开"
                     size="xs"
                     variant="outline"
-                    onClick={() => runIpc(() => Download.openDownloadBrowser(""))}
+                    onClick={() =>
+                      void invokeIpc(() => Download.openDownloadBrowser(""), { toastOnError: true })
+                    }
                   />
                 ) : null}
                 <IconButton
@@ -883,7 +918,9 @@ export function DownloadPage() {
                         size="small"
                         icon="file-spreadsheet"
                         variant="outline"
-                        onClick={() => runIpc(() => Download.pickDownloadSheet())}
+                        onClick={() =>
+                          void invokeIpc(() => Download.pickDownloadSheet(), { toastOnError: true })
+                        }
                       />
                     </div>
                   ) : undefined

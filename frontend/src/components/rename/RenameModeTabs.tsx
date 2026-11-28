@@ -1,8 +1,8 @@
 import { ShellActions } from "@/components/ShellActions";
 import { Icon } from "@/components/ui";
 import { cn } from "@/lib/cn";
-import { Rename } from "@/lib/ipc";
-import { RENAME_MODES, runIpc } from "./renameHelpers";
+import { Rename, invokeIpc } from "@/lib/ipc";
+import { RENAME_MODES } from "./renameHelpers";
 
 function ModeTabIcon({ icon, active }: { icon: string; active: boolean }) {
   if (icon === "replace-loop") {
@@ -98,7 +98,11 @@ export function RenameModeTabs({
               data-testid={`rename-mode-${opt.value}`}
               aria-selected={active}
               disabled={busy}
-              onClick={() => runIpc(() => Rename.renameSetField("mode", String(opt.value)))}
+              onClick={() =>
+                void invokeIpc(() => Rename.renameSetField("mode", String(opt.value)), {
+                  toastOnError: true,
+                })
+              }
               className={cn(
                 "relative flex min-w-[96px] flex-1 shrink-0 cursor-pointer items-center justify-center gap-2 px-3 text-[13px] whitespace-nowrap transition-[background-color,color] duration-150",
                 "focus-visible:z-20 focus-visible:outline-2 focus-visible:outline-offset-[-2px]",

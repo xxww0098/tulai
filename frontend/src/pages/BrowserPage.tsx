@@ -1,10 +1,4 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
-// Brand marks from @lobehub/icons (MIT).
-import doubaoMark from "@/assets/providers/doubao-avatar.png";
-import geminiMark from "@/assets/providers/gemini-color.svg";
-import jimengMark from "@/assets/providers/jimeng-color.svg";
-import qwenMark from "@/assets/providers/qwen-color.svg";
-import qwenIntlMark from "@/assets/providers/qwen-intl-color.svg";
 import { AccountColumnHeader } from "@/components/browser/AccountColumnHeader";
 import {
   DEFAULT_ACCOUNT_FILTERS,
@@ -44,7 +38,8 @@ import {
 import { FingerprintDialog } from "@/components/browser/FingerprintDialog";
 import { DEFAULT_BROWSER_STATE } from "@/lib/browserRuntime";
 import { cn } from "@/lib/cn";
-import { Browser, formatCallError } from "@/lib/ipc";
+import { Browser, formatCallError, invokeIpc } from "@/lib/ipc";
+import { PROVIDER_MARKS, PROVIDER_OPTIONS } from "@/lib/providers";
 import {
   buildDoubaoStatusTooltip,
   buildGeminiStatusTooltip,
@@ -71,7 +66,7 @@ import {
   jimengProgressTone,
   qwenCreditTone,
   qwenProgressTone,
-} from "@/lib/qwenStatus";
+} from "@/lib/accountQuota";
 import { useEscapeHandler } from "@/lib/shortcuts";
 import { useSyncedDraft } from "@/lib/useSyncedDraft";
 import {
@@ -87,33 +82,7 @@ import {
   type BrowserRowDTO,
 } from "@/store";
 
-const PLATFORM_OPTIONS = [
-  { value: "豆包", label: "豆包" },
-  { value: "千问", label: "千问" },
-  { value: "千问国际", label: "千问国际" },
-  { value: "Gemini", label: "Gemini" },
-  { value: "即梦", label: "即梦" },
-];
-
-const PROVIDER_MARKS: Record<string, string> = {
-  豆包: doubaoMark,
-  千问: qwenMark,
-  千问国际: qwenIntlMark,
-  Gemini: geminiMark,
-  即梦: jimengMark,
-};
-
-function invokeSafe(call: () => Promise<unknown>, after?: () => Promise<unknown>): void {
-  try {
-    void Promise.resolve(call())
-      .then(() => (after ? after() : undefined))
-      .catch(() => {
-        // Ignore runtime-unavailable rejections outside MyGo WebView (e.g. Vite preview)
-      });
-  } catch {
-    // Ignore synchronous runtime-unavailable errors
-  }
-}
+const PLATFORM_OPTIONS = PROVIDER_OPTIONS;
 
 function formatPendingOp(op: string): string {
   if (op === "starting") return "打开中";
@@ -1156,27 +1125,27 @@ export function BrowserPage() {
 
   const handleCreateBrowser = useCallback(() => {
     setNewOpen(false);
-    invokeSafe(() => Browser.createBrowser(newPlatform, ""), refreshBrowser);
+    void invokeIpc(() => Browser.createBrowser(newPlatform, ""), { after: refreshBrowser });
   }, [newPlatform]);
 
   const handleToggleAllVisible = useCallback(() => {
     const next = headerCheckState !== true;
     if (!hasFilters) {
-      invokeSafe(() => Browser.toggleAllBrowserChecks(next), refreshBrowser);
+      void invokeIpc(() => Browser.toggleAllBrowserChecks(next), { after: refreshBrowser });
       return;
     }
     const targets = selectableRows.filter((r) => Boolean(r.checked) !== next);
     if (targets.length === 0) return;
-    invokeSafe(
+    void invokeIpc(
       () => Promise.all(targets.map((r) => Browser.toggleBrowserCheck(r.id, next))),
-      refreshBrowser,
+      { after: refreshBrowser },
     );
   }, [hasFilters, headerCheckState, selectableRows]);
 
   const handleCommitRename = useCallback(
     (id: number, value: string) => {
       setRenameTarget(null);
-      invokeSafe(() => Browser.commitBrowserRename(id, value), refreshBrowser);
+      void invokeIpc(() => Browser.commitBrowserRename(id, value), { after: refreshBrowser });
     },
     [],
   );
@@ -1199,11 +1168,11 @@ export function BrowserPage() {
   }, []);
 
   const handleToggleCheck = useCallback((id: number, checked: boolean) => {
-    invokeSafe(() => Browser.toggleBrowserCheck(id, checked), refreshBrowser);
+    void invokeIpc(() => Browser.toggleBrowserCheck(id, checked), { after: refreshBrowser });
   }, []);
 
   const handleRowAction = useCallback((id: number, action: string) => {
-    invokeSafe(() => Browser.browserRowAction(id, action), refreshBrowser);
+    void invokeIpc(() => Browser.browserRowAction(id, action), { after: refreshBrowser });
   }, []);
 
   const handleConfirmDelete = useCallback(() => {
@@ -1218,7 +1187,7 @@ export function BrowserPage() {
       }
       return cur;
     });
-    invokeSafe(() => Browser.browserRowAction(id, "delete"), refreshBrowser);
+    void invokeIpc(() => Browser.browserRowAction(id, "delete"), { after: refreshBrowser });
   }, [deleteTarget]);
 
   const clearingActive = Boolean(st.batchActive && st.batchKind === "clearing");
@@ -1310,7 +1279,7 @@ export function BrowserPage() {
   }, [clearHistoryTargets, clearKeepRecent, clearFastMode]);
 
   const handleStopClearHistory = useCallback(() => {
-    invokeSafe(() => Browser.stopClearBrowserHistory(), refreshBrowser);
+    void invokeIpc(() => Browser.stopClearBrowserHistory(), { after: refreshBrowser });
   }, []);
 
   const handleSyncUsernames = useCallback(async (targets: BrowserRowDTO[]) => {
@@ -1331,7 +1300,7 @@ export function BrowserPage() {
   }, []);
 
   const handleStopSyncUsernames = useCallback(() => {
-    invokeSafe(() => Browser.stopSyncAccountUsernames(), refreshBrowser);
+    void invokeIpc(() => Browser.stopSyncAccountUsernames(), { after: refreshBrowser });
   }, []);
 
   const handleSyncQwenStatus = useCallback(async (targets: BrowserRowDTO[]) => {
@@ -1353,7 +1322,7 @@ export function BrowserPage() {
   }, []);
 
   const handleStopSyncQwenStatus = useCallback(() => {
-    invokeSafe(() => Browser.stopSyncQwenStatus(), refreshBrowser);
+    void invokeIpc(() => Browser.stopSyncQwenStatus(), { after: refreshBrowser });
   }, []);
 
   const handleSyncDoubaoStatus = useCallback(async (targets: BrowserRowDTO[]) => {
@@ -1375,7 +1344,7 @@ export function BrowserPage() {
   }, []);
 
   const handleStopSyncAccountStatus = useCallback(() => {
-    invokeSafe(() => Browser.stopSyncAccountStatus(), refreshBrowser);
+    void invokeIpc(() => Browser.stopSyncAccountStatus(), { after: refreshBrowser });
   }, []);
 
   const handleSyncGeminiStatus = useCallback(async (targets: BrowserRowDTO[]) => {
@@ -1397,7 +1366,7 @@ export function BrowserPage() {
   }, []);
 
   const handleStopSyncGeminiStatus = useCallback(() => {
-    invokeSafe(() => Browser.stopSyncGeminiStatus(), refreshBrowser);
+    void invokeIpc(() => Browser.stopSyncGeminiStatus(), { after: refreshBrowser });
   }, []);
 
   const handleSyncJimengStatus = useCallback(async (targets: BrowserRowDTO[]) => {
@@ -1419,7 +1388,7 @@ export function BrowserPage() {
   }, []);
 
   const handleStopSyncJimengStatus = useCallback(() => {
-    invokeSafe(() => Browser.stopSyncJimengStatus(), refreshBrowser);
+    void invokeIpc(() => Browser.stopSyncJimengStatus(), { after: refreshBrowser });
   }, []);
 
   const openProbeImageDialog = useCallback(
@@ -1458,7 +1427,7 @@ export function BrowserPage() {
   }, [probeImageTargets]);
 
   const handleStopProbeImage = useCallback(() => {
-    invokeSafe(() => Browser.stopProbeDoubaoImageCapability(), refreshBrowser);
+    void invokeIpc(() => Browser.stopProbeDoubaoImageCapability(), { after: refreshBrowser });
   }, []);
 
   const showTopNotice = !st.ready || Boolean(st.missingHint);
@@ -1608,7 +1577,9 @@ export function BrowserPage() {
                           size="small"
                           variant="ghost"
                           onClick={() =>
-                            invokeSafe(() => Browser.toggleAllBrowserChecks(false), refreshBrowser)
+                            void invokeIpc(() => Browser.toggleAllBrowserChecks(false), {
+                              after: refreshBrowser,
+                            })
                           }
                         />
                       ) : null}
@@ -1683,9 +1654,9 @@ export function BrowserPage() {
                         icon={st.batchActive ? "square" : "play"}
                         variant={st.batchActive ? "danger" : "outline"}
                         onClick={() =>
-                          invokeSafe(
+                          void invokeIpc(
                             () => Browser.runBrowserBatch(Boolean(st.batchActive)),
-                            refreshBrowser,
+                            { after: refreshBrowser },
                           )
                         }
                       />

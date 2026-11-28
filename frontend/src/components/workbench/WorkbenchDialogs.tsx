@@ -10,7 +10,7 @@ import {
 import { Badge, Button, Checkbox, Dialog, Icon, IconButton, Input, Tooltip, TooltipGroup } from "@/components/ui";
 import { toFullUrl, toThumbUrl } from "@/lib/assets";
 import { cn } from "@/lib/cn";
-import { Core, Workbench } from "@/lib/ipc";
+import { Core, Workbench, fireIpc } from "@/lib/ipc";
 import { isEditableTarget, useEscapeHandler } from "@/lib/shortcuts";
 import { useSyncedDraft } from "@/lib/useSyncedDraft";
 import {
@@ -23,10 +23,6 @@ import {
   type WorkbenchStateDTO,
 } from "@/store";
 
-function fireIpc(call: Promise<unknown>): void {
-  void call.catch(() => {});
-}
-
 function PromptPartRow({
   item,
   openKey,
@@ -37,7 +33,7 @@ function PromptPartRow({
   const partKey = item.key || "";
   const commit = useCallback(
     (nextVal: string) => {
-      fireIpc(
+      fireIpc(() =>
         Workbench.setPromptPart(
           partKey,
           Boolean(item.enabled || nextVal.trim() !== ""),
@@ -59,7 +55,7 @@ function PromptPartRow({
         checked={Boolean(item.enabled)}
         onCheckedChange={(checked) => {
           draft.flush();
-          fireIpc(Workbench.setPromptPart(partKey, checked, draft.value));
+          fireIpc(() => Workbench.setPromptPart(partKey, checked, draft.value));
         }}
       />
       <Input
@@ -119,15 +115,15 @@ export function WorkbenchDialogs({ wb: propWb }: { wb?: WorkbenchStateDTO } = {}
   const canCompare = Boolean(fullSourceUrl && fullOutputUrl && fullSourceUrl !== fullOutputUrl);
 
   const closeStructured = useCallback(() => {
-    fireIpc(Workbench.setWorkbenchField("structuredOpen", "false"));
+    fireIpc(() => Workbench.setWorkbenchField("structuredOpen", "false"));
   }, []);
 
   const closeGallery = useCallback(() => {
-    fireIpc(Workbench.setGalleryOpen(false));
+    fireIpc(() => Workbench.setGalleryOpen(false));
   }, []);
 
   const closePreview = useCallback(() => {
-    fireIpc(Workbench.setPreviewPath(""));
+    fireIpc(() => Workbench.setPreviewPath(""));
   }, []);
 
   // Priority Escape Stack: 50 = Lightbox, 40 = Modal Dialogs
@@ -141,7 +137,7 @@ export function WorkbenchDialogs({ wb: propWb }: { wb?: WorkbenchStateDTO } = {}
       const base = currentIndex >= 0 ? currentIndex : 0;
       const nextIdx = (base + delta + previewTiles.length) % previewTiles.length;
       const nextPath = previewTiles[nextIdx]?.path;
-      if (nextPath) fireIpc(Workbench.setPreviewPath(nextPath));
+      if (nextPath) fireIpc(() => Workbench.setPreviewPath(nextPath));
     },
     [currentIndex, previewTiles],
   );
@@ -325,7 +321,7 @@ export function WorkbenchDialogs({ wb: propWb }: { wb?: WorkbenchStateDTO } = {}
                 text={wb.galleryAll ? "全不选" : "全选"}
                 size="small"
                 variant="outline"
-                onClick={() => fireIpc(Workbench.setAllGallerySelect(!wb.galleryAll))}
+                onClick={() => fireIpc(() => Workbench.setAllGallerySelect(!wb.galleryAll))}
               />
               {(wb.mode === "wash" || !wb.mode) && wb.washedCount > 0 && !wb.running ? (
                 <Button
@@ -333,7 +329,7 @@ export function WorkbenchDialogs({ wb: propWb }: { wb?: WorkbenchStateDTO } = {}
                   text={`移除已洗 (${wb.washedCount})`}
                   size="small"
                   variant="outline"
-                  onClick={() => fireIpc(Workbench.clearWashedWorkbenchSources())}
+                  onClick={() => fireIpc(() => Workbench.clearWashedWorkbenchSources())}
                 />
               ) : null}
             </div>
@@ -375,7 +371,7 @@ export function WorkbenchDialogs({ wb: propWb }: { wb?: WorkbenchStateDTO } = {}
                       label="参与"
                       checked={Boolean(item.selected)}
                       onCheckedChange={(checked) =>
-                        fireIpc(Workbench.toggleGallerySelect(item.path || "", checked))
+                        fireIpc(() => Workbench.toggleGallerySelect(item.path || "", checked))
                       }
                     />
                     <Button
@@ -383,7 +379,7 @@ export function WorkbenchDialogs({ wb: propWb }: { wb?: WorkbenchStateDTO } = {}
                       size="small"
                       variant="ghost"
                       onClick={() =>
-                        fireIpc(Workbench.removeGallerySourceItem(item.path || ""))
+                        fireIpc(() => Workbench.removeGallerySourceItem(item.path || ""))
                       }
                     />
                   </div>
@@ -634,7 +630,7 @@ export function WorkbenchDialogs({ wb: propWb }: { wb?: WorkbenchStateDTO } = {}
                 size="small"
                 icon="replace"
                 variant="outline"
-                onClick={() => fireIpc(Workbench.replaceResultImage(currentTile.taskIndex))}
+                onClick={() => fireIpc(() => Workbench.replaceResultImage(currentTile.taskIndex))}
               />
             ) : null}
             {currentTile?.actionText ? (
@@ -643,7 +639,7 @@ export function WorkbenchDialogs({ wb: propWb }: { wb?: WorkbenchStateDTO } = {}
                 size="small"
                 icon="refresh-cw"
                 variant="outline"
-                onClick={() => fireIpc(Workbench.retryTask(currentTile.taskIndex))}
+                onClick={() => fireIpc(() => Workbench.retryTask(currentTile.taskIndex))}
               />
             ) : null}
             {wb.previewPath ? (
@@ -653,7 +649,7 @@ export function WorkbenchDialogs({ wb: propWb }: { wb?: WorkbenchStateDTO } = {}
                 icon="copy"
                 variant="ghost"
                 onClick={() => {
-                  fireIpc(Core.copyText(wb.previewPath));
+                  fireIpc(() => Core.copyText(wb.previewPath));
                   showToast("已复制图片路径", "success");
                 }}
               />
@@ -664,7 +660,7 @@ export function WorkbenchDialogs({ wb: propWb }: { wb?: WorkbenchStateDTO } = {}
               icon="folder-open"
               variant="outline"
               onClick={() => {
-                if (wb.previewPath) fireIpc(Core.revealPath(wb.previewPath));
+                if (wb.previewPath) fireIpc(() => Core.revealPath(wb.previewPath));
               }}
             />
             <Button
@@ -673,7 +669,7 @@ export function WorkbenchDialogs({ wb: propWb }: { wb?: WorkbenchStateDTO } = {}
               icon="external-link"
               variant="outline"
               onClick={() => {
-                if (wb.previewPath) fireIpc(Core.openPath(wb.previewPath));
+                if (wb.previewPath) fireIpc(() => Core.openPath(wb.previewPath));
               }}
             />
             <Button text="关闭" size="small" variant="primary" onClick={closePreview} />

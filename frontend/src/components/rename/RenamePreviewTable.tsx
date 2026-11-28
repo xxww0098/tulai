@@ -1,9 +1,8 @@
 import { Icon, IconButton, Tooltip, VirtualList } from "@/components/ui";
 import { cn } from "@/lib/cn";
-import { Rename } from "@/lib/ipc";
+import { Rename, invokeIpc } from "@/lib/ipc";
 import { useSyncedDraft } from "@/lib/useSyncedDraft";
 import type { RenameRowDTO, RenameStateDTO } from "@/store";
-import { runIpc } from "./renameHelpers";
 
 function RenamePreviewRow({
   row,
@@ -19,7 +18,7 @@ function RenamePreviewRow({
   const draft = useSyncedDraft(
     row.draft || "",
     `rn-row-${row.path || row.index}`,
-    (next) => runIpc(() => Rename.renameSetDraft(row.index, next)),
+    (next) => void invokeIpc(() => Rename.renameSetDraft(row.index, next), { toastOnError: true }),
     { debounceMs: 90 },
   );
 
@@ -78,7 +77,9 @@ function RenamePreviewRow({
               if (normalized.includes("\n")) {
                 e.preventDefault();
                 draft.flush();
-                runIpc(() => Rename.renamePasteLines(row.index, raw));
+                void invokeIpc(() => Rename.renamePasteLines(row.index, raw), {
+                  toastOnError: true,
+                });
               }
             }}
             className={cn(
@@ -115,7 +116,11 @@ function RenamePreviewRow({
           disabled={busy || row.index <= 0}
           aria-label="上移"
           onClick={() => {
-            if (row.index > 0) runIpc(() => Rename.renameMoveRow(row.index, row.index - 1));
+            if (row.index > 0) {
+              void invokeIpc(() => Rename.renameMoveRow(row.index, row.index - 1), {
+                toastOnError: true,
+              });
+            }
           }}
           className="touch-visible opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
         />
@@ -127,7 +132,9 @@ function RenamePreviewRow({
           aria-label="下移"
           onClick={() => {
             if (row.index < totalRows - 1) {
-              runIpc(() => Rename.renameMoveRow(row.index, row.index + 1));
+              void invokeIpc(() => Rename.renameMoveRow(row.index, row.index + 1), {
+                toastOnError: true,
+              });
             }
           }}
           className="touch-visible opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
@@ -138,7 +145,9 @@ function RenamePreviewRow({
           size={22}
           disabled={busy}
           aria-label="移除"
-          onClick={() => runIpc(() => Rename.renameRemoveAt(row.index))}
+          onClick={() =>
+            void invokeIpc(() => Rename.renameRemoveAt(row.index), { toastOnError: true })
+          }
           className="text-subtle hover:text-ink"
         />
       </div>

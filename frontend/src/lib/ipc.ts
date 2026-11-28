@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { isCallError, isMyGo, onFileDrop as mygoOnFileDrop } from "mygo-runtime";
+import { pushToast } from "@/components/ui/Toaster";
 import {
   Browser,
   Core,
@@ -73,6 +74,40 @@ export function fireIpc(fn: () => unknown): void {
     void Promise.resolve(fn()).catch(() => {});
   } catch {
     // Ignore synchronous runtime errors outside MyGo
+  }
+}
+
+export interface InvokeIpcOptions {
+  after?: () => Promise<unknown>;
+  onError?: (msg: string) => void;
+  toastOnError?: boolean;
+}
+
+/**
+ * Canonical async IPC invocation wrapper with optional post-call refresh and
+ * `isMyGoRuntime()`-guarded error reporting. Invokes `call` directly so
+ * unit-test spies still record calls outside the MyGo runtime, while swallowing
+ * runtime-unavailable errors without unhandled rejections or spurious toasts.
+ */
+export async function invokeIpc(
+  call: () => Promise<unknown>,
+  opts?: InvokeIpcOptions,
+): Promise<boolean> {
+  try {
+    await call();
+    if (opts?.after) {
+      await opts.after();
+    }
+    return true;
+  } catch (err) {
+    if (isMyGoRuntime()) {
+      const msg = formatCallError(err);
+      opts?.onError?.(msg);
+      if (opts?.toastOnError && msg) {
+        pushToast(msg, "error");
+      }
+    }
+    return false;
   }
 }
 

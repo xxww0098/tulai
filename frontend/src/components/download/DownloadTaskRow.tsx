@@ -10,7 +10,7 @@ import {
   type MenuActionItem,
 } from "@/components/ui";
 import { cn } from "@/lib/cn";
-import { Download } from "@/lib/ipc";
+import { Download, invokeIpc } from "@/lib/ipc";
 import type { DownloadTaskDTO } from "@/store";
 import {
   computeTaskETA,
@@ -26,7 +26,6 @@ import {
   isTaskQueued,
   isValidHttpUrl,
   resolvedTaskTone,
-  runIpc,
   taskFraction,
   taskProgressTone,
 } from "./downloadFormat";
@@ -102,7 +101,10 @@ export function DownloadTaskRow({
             id: "pause",
             label: "暂停任务",
             icon: "pause",
-            onSelect: () => runIpc(() => Download.downloadRowAction(task.id, "pause")),
+            onSelect: () =>
+              void invokeIpc(() => Download.downloadRowAction(task.id, "pause"), {
+                toastOnError: true,
+              }),
           },
         ]
       : []),
@@ -112,7 +114,10 @@ export function DownloadTaskRow({
             id: "resume",
             label: "继续下载",
             icon: "play",
-            onSelect: () => runIpc(() => Download.downloadRowAction(task.id, "resume")),
+            onSelect: () =>
+              void invokeIpc(() => Download.downloadRowAction(task.id, "resume"), {
+                toastOnError: true,
+              }),
           },
         ]
       : []),
@@ -122,7 +127,10 @@ export function DownloadTaskRow({
             id: "retry",
             label: done ? "重新下载" : "重试任务",
             icon: "refresh-cw",
-            onSelect: () => runIpc(() => Download.downloadRowAction(task.id, "retry")),
+            onSelect: () =>
+              void invokeIpc(() => Download.downloadRowAction(task.id, "retry"), {
+                toastOnError: true,
+              }),
           },
         ]
       : []),
@@ -132,7 +140,10 @@ export function DownloadTaskRow({
             id: "open-browser",
             label: "在指纹浏览器打开",
             icon: "globe",
-            onSelect: () => runIpc(() => Download.openDownloadBrowser(task.url)),
+            onSelect: () =>
+              void invokeIpc(() => Download.openDownloadBrowser(task.url), {
+                toastOnError: true,
+              }),
           },
         ]
       : []),
@@ -142,13 +153,19 @@ export function DownloadTaskRow({
             id: "open",
             label: "打开文件",
             icon: "external-link",
-            onSelect: () => runIpc(() => Download.downloadRowAction(task.id, "open")),
+            onSelect: () =>
+              void invokeIpc(() => Download.downloadRowAction(task.id, "open"), {
+                toastOnError: true,
+              }),
           },
           {
             id: "reveal",
             label: "打开所在目录",
             icon: "folder-open",
-            onSelect: () => runIpc(() => Download.downloadRowAction(task.id, "reveal")),
+            onSelect: () =>
+              void invokeIpc(() => Download.downloadRowAction(task.id, "reveal"), {
+                toastOnError: true,
+              }),
           },
         ]
       : []),
@@ -172,7 +189,10 @@ export function DownloadTaskRow({
             id: "cancel",
             label: "移入回收站",
             icon: "trash-2",
-            onSelect: () => runIpc(() => Download.downloadRowAction(task.id, "cancel")),
+            onSelect: () =>
+              void invokeIpc(() => Download.downloadRowAction(task.id, "cancel"), {
+                toastOnError: true,
+              }),
           },
         ]
       : []),
@@ -181,7 +201,10 @@ export function DownloadTaskRow({
       label: "从列表移除",
       icon: "x",
       danger: true,
-      onSelect: () => runIpc(() => Download.downloadRowAction(task.id, "remove")),
+      onSelect: () =>
+        void invokeIpc(() => Download.downloadRowAction(task.id, "remove"), {
+          toastOnError: true,
+        }),
     },
   ];
 
@@ -207,7 +230,9 @@ export function DownloadTaskRow({
               checked={Boolean(task.checked)}
               aria-label={`选择任务 ${task.name || task.id}`}
               onCheckedChange={(checked) =>
-                runIpc(() => Download.toggleDownloadCheck(task.id, checked))
+                void invokeIpc(() => Download.toggleDownloadCheck(task.id, checked), {
+                  toastOnError: true,
+                })
               }
             />
           </div>
@@ -329,7 +354,11 @@ export function DownloadTaskRow({
                 size="xs"
                 variant="outline"
                 aria-label="暂停"
-                onClick={() => runIpc(() => Download.downloadRowAction(task.id, "pause"))}
+                onClick={() =>
+                  void invokeIpc(() => Download.downloadRowAction(task.id, "pause"), {
+                    toastOnError: true,
+                  })
+                }
               />
             </Tooltip>
           ) : null}
@@ -340,7 +369,11 @@ export function DownloadTaskRow({
                 size="xs"
                 variant="primary"
                 aria-label="继续"
-                onClick={() => runIpc(() => Download.downloadRowAction(task.id, "resume"))}
+                onClick={() =>
+                  void invokeIpc(() => Download.downloadRowAction(task.id, "resume"), {
+                    toastOnError: true,
+                  })
+                }
               />
             </Tooltip>
           ) : null}
@@ -351,7 +384,11 @@ export function DownloadTaskRow({
                 size="xs"
                 variant="outline"
                 aria-label="重试"
-                onClick={() => runIpc(() => Download.downloadRowAction(task.id, "retry"))}
+                onClick={() =>
+                  void invokeIpc(() => Download.downloadRowAction(task.id, "retry"), {
+                    toastOnError: true,
+                  })
+                }
               />
             </Tooltip>
           ) : null}
@@ -363,7 +400,11 @@ export function DownloadTaskRow({
                   size="xs"
                   variant="ghost"
                   aria-label="打开"
-                  onClick={() => runIpc(() => Download.downloadRowAction(task.id, "open"))}
+                  onClick={() =>
+                    void invokeIpc(() => Download.downloadRowAction(task.id, "open"), {
+                      toastOnError: true,
+                    })
+                  }
                 />
               </Tooltip>
               <Tooltip content="打开所在目录" side="top">
@@ -372,7 +413,11 @@ export function DownloadTaskRow({
                   size="xs"
                   variant="ghost"
                   aria-label="定位"
-                  onClick={() => runIpc(() => Download.downloadRowAction(task.id, "reveal"))}
+                  onClick={() =>
+                    void invokeIpc(() => Download.downloadRowAction(task.id, "reveal"), {
+                      toastOnError: true,
+                    })
+                  }
                 />
               </Tooltip>
             </>
@@ -383,7 +428,11 @@ export function DownloadTaskRow({
               size="xs"
               variant="ghost"
               aria-label="移除"
-              onClick={() => runIpc(() => Download.downloadRowAction(task.id, "remove"))}
+              onClick={() =>
+                void invokeIpc(() => Download.downloadRowAction(task.id, "remove"), {
+                  toastOnError: true,
+                })
+              }
               className="hover:text-status-danger"
             />
           </Tooltip>

@@ -1,5 +1,4 @@
-import { formatCallError, isMyGoRuntime } from "@/lib/ipc";
-import { showToast, type RenameStateDTO } from "@/store";
+import type { RenameStateDTO } from "@/store";
 
 export interface RenameModeDef {
   value: number;
@@ -97,20 +96,6 @@ export const EMPTY_RENAME_STATE: RenameStateDTO = {
   err: "",
   templateNames: DEFAULT_TEMPLATE_NAMES,
 };
-
-export function runIpc(fn: () => unknown): void {
-  try {
-    void Promise.resolve(fn()).catch((err) => {
-      if (isMyGoRuntime()) {
-        showToast(formatCallError(err), "error");
-      }
-    });
-  } catch (err) {
-    if (isMyGoRuntime()) {
-      showToast(formatCallError(err), "error");
-    }
-  }
-}
 
 export function resolveInsertTab(insertKind: string): "文本" | "序号" | "文件属性" {
   if (insertKind === "序号") return "序号";
