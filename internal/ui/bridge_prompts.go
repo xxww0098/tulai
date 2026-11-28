@@ -190,13 +190,3 @@ func (s *PromptsService) SetPromptSuffix(ctx context.Context, suffix string, use
 		a.emit("prompts", "workbench")
 	})
 }
-
-// ---- Test bridge wrappers ----
-
-func getPromptsStateBridge() PromptsStateDTO {
-	return (&PromptsService{app: getApp()}).GetPromptsState(context.Background())
-}
-
-func createNewPromptBridge(name, kindLbl, body string) {
-	(&PromptsService{app: getApp()}).CreateNewPrompt(context.Background(), name, kindLbl, body)
-}

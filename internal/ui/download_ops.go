@@ -18,6 +18,40 @@ import (
 	"github.com/xxww0098/tulai/internal/download"
 )
 
+type downloadState struct {
+	dlURLs          string
+	dlDir           string
+	dlDepth         float64
+	dlMinKB         float64
+	dlMaxKB         float64
+	dlMinWidth      float64
+	dlMaxWidth      float64
+	dlMinHeight     float64
+	dlMaxHeight     float64
+	dlBrowserMode   bool
+	dlBrowser       downloadBrowser
+	dlBrowserURL    string
+	dlBrowserBusy   bool
+	dlBrowserTask   *downloadTask
+	dlBrowserErr    string
+	dlBrowserCancel context.CancelFunc
+	dlHost          *download.HostLimiter
+	dlPathLock      *download.PathLocker
+	dlTasks         []*downloadTask
+	dlNextID        int
+	dlFilter        int
+	dlSearch        string
+	dlSearchOn      bool
+	dlComposerOn    bool
+	dlComposerErr   string
+	dlGuideOn       bool
+	dlGuideSearch   string
+	dlImport        *downloadImportState
+	dlImportNotice  string
+	dlGroupBySite   bool
+	dlSelectedID    int
+}
+
 type downloadImportState struct {
 	open        bool
 	name        string

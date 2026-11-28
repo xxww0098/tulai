@@ -15,6 +15,44 @@ import (
 	"github.com/xxww0098/tulai/internal/update"
 )
 
+type updateState struct {
+	updateBusy         bool
+	updateChecks       int
+	autoCheck          bool
+	updateMirror       string
+	updateNotice       string
+	updateNotes        string
+	updateDetailsOpen  bool
+	updateNotesOpen    bool
+	updateHidden       bool
+	updateErr          string
+	updateDeferred     bool
+	updatePending      bool
+	updateDownloading  bool
+	updatePhase        string
+	updateFraction     float64
+	updateDone         int64
+	updateTotal        int64
+	updateSpeed        int64
+	updateEta          int
+	updateSource       string
+	updateAssetName    string
+	updateLastAt       time.Time
+	updateProgressText string
+	updateCancel       context.CancelFunc
+	updateCancelled    bool
+	updateGen          uint64
+	updateAsset        string
+	updateAssetVersion string
+	updateAssetMode    update.Mode
+	updateAssetSHA256  string
+	updateQuitting     bool
+	updateInstalled    string
+	updateStop         chan struct{}
+	updateRel          update.Release
+	updateClient       *update.Client
+}
+
 const settingKernelAutoUpdate = "browser_kernel_auto_update"
 
 var (

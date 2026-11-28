@@ -337,17 +337,3 @@ func (s *SettingsService) SaveSettingsNow(ctx context.Context) {
 		s.app.emit("settings", "workbench")
 	})
 }
-
-// ---- Test bridge wrappers ----
-
-func getSettingsStateBridge() SettingsStateDTO {
-	return (&SettingsService{app: getApp()}).GetSettingsState(context.Background())
-}
-
-func setSettingFieldBridge(field, value string) {
-	(&SettingsService{app: getApp()}).SetSettingField(context.Background(), field, value)
-}
-
-func saveSettingsNowBridge() {
-	(&SettingsService{app: getApp()}).SaveSettingsNow(context.Background())
-}
