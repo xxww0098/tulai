@@ -24,7 +24,7 @@ import {
   type MenuActionItem,
 } from "@/components/ui";
 import { cn } from "@/lib/cn";
-import { Core, Prompts, isMyGoRuntime } from "@/lib/ipc";
+import { Core, Prompts, invokeIpc, isMyGoRuntime } from "@/lib/ipc";
 import { modKeyLabel, useEscapeHandler } from "@/lib/shortcuts";
 import { useSyncedDraft } from "@/lib/useSyncedDraft";
 import {
@@ -70,18 +70,6 @@ const DEFAULT_PROMPTS_STATE: PromptsStateDTO = {
   suffix: "",
   useSuffix: false,
 };
-
-function invokeSafe(call: () => Promise<unknown>, after?: () => Promise<unknown>): void {
-  try {
-    void Promise.resolve(call())
-      .then(() => (after ? after() : undefined))
-      .catch(() => {
-        // Ignore runtime-unavailable rejections outside MyGo WebView (e.g. Vite preview)
-      });
-  } catch {
-    // Ignore synchronous runtime-unavailable errors
-  }
-}
 
 async function copyToClipboard(text: string): Promise<boolean> {
   if (!text) return false;
@@ -249,7 +237,9 @@ export function PromptsPage() {
     st.suffix || "",
     "prompts-global-suffix",
     (next) => {
-      invokeSafe(() => Prompts.setPromptSuffix(next, Boolean(st.useSuffix)), refreshPrompts);
+      void invokeIpc(() => Prompts.setPromptSuffix(next, Boolean(st.useSuffix)), {
+        after: refreshPrompts,
+      });
     },
     { debounceMs: 120 },
   );
@@ -258,7 +248,7 @@ export function PromptsPage() {
     st.filter || "",
     "prompts-search-filter",
     (next) => {
-      invokeSafe(() => Prompts.setPromptFilter(next), refreshPrompts);
+      void invokeIpc(() => Prompts.setPromptFilter(next), { after: refreshPrompts });
     },
     { debounceMs: 90 },
   );
@@ -349,14 +339,16 @@ export function PromptsPage() {
   const handleToggleSuffix = useCallback(
     (checked: boolean) => {
       suffixDraft.flush();
-      invokeSafe(() => Prompts.setPromptSuffix(suffixDraft.value, checked), refreshPrompts);
+      void invokeIpc(() => Prompts.setPromptSuffix(suffixDraft.value, checked), {
+        after: refreshPrompts,
+      });
     },
     [suffixDraft],
   );
 
   const handleSelectTemplate = useCallback((id: string) => {
     setConfirmDelete(false);
-    invokeSafe(() => Prompts.selectPrompt(id), refreshPrompts);
+    void invokeIpc(() => Prompts.selectPrompt(id), { after: refreshPrompts });
   }, []);
 
   const applyTextToWorkbench = useCallback(
@@ -386,7 +378,7 @@ export function PromptsPage() {
 
   const handleRestoreBuiltin = useCallback(() => {
     setResetNonce((n) => n + 1);
-    invokeSafe(() => Prompts.restoreBuiltinPrompt(), refreshPrompts);
+    void invokeIpc(() => Prompts.restoreBuiltinPrompt(), { after: refreshPrompts });
   }, []);
 
   const handleDiscardEdits = useCallback(() => {
@@ -396,7 +388,7 @@ export function PromptsPage() {
 
   const handleDeleteUserPrompt = useCallback(() => {
     setConfirmDelete(false);
-    invokeSafe(() => Prompts.deleteUserPrompt(), refreshPrompts);
+    void invokeIpc(() => Prompts.deleteUserPrompt(), { after: refreshPrompts });
   }, []);
 
   const handleSaveEdits = useCallback(() => {
@@ -404,9 +396,9 @@ export function PromptsPage() {
     nameDraft.flush();
     textDraft.flush();
     const saveName = nameDraft.value.trim() || st.selectedName || "自定义提示词";
-    invokeSafe(
+    void invokeIpc(
       () => Prompts.savePromptEdits(saveName, draftKind, textDraft.value),
-      refreshPrompts,
+      { after: refreshPrompts },
     );
   }, [st.selectedId, st.selectedName, nameDraft, draftKind, textDraft]);
 
@@ -416,7 +408,9 @@ export function PromptsPage() {
     const body = textDraft.value.trim();
     if (!body) return;
     const baseName = (nameDraft.value.trim() || st.selectedName || "模板") + " 副本";
-    invokeSafe(() => Prompts.createNewPrompt(baseName, draftKind, body), refreshPrompts);
+    void invokeIpc(() => Prompts.createNewPrompt(baseName, draftKind, body), {
+      after: refreshPrompts,
+    });
     showToast(`已另存副本「${baseName}」`, "success");
   }, [draftKind, nameDraft, st.selectedName, textDraft]);
 
@@ -433,7 +427,7 @@ export function PromptsPage() {
     const kind = newKind;
     const body = newText;
     setNewOpen(false);
-    invokeSafe(() => Prompts.createNewPrompt(name, kind, body), refreshPrompts);
+    void invokeIpc(() => Prompts.createNewPrompt(name, kind, body), { after: refreshPrompts });
   }, [newName, newKind, newText]);
 
   // Cmd/Ctrl + S saves dirty edits in the prompt studio
@@ -552,7 +546,9 @@ export function PromptsPage() {
           disabled: !body.trim(),
           onSelect: () => {
             const copyName = `${item.name || item.label || "模板"} 副本`;
-            invokeSafe(() => Prompts.createNewPrompt(copyName, kLbl, body), refreshPrompts);
+            void invokeIpc(() => Prompts.createNewPrompt(copyName, kLbl, body), {
+              after: refreshPrompts,
+            });
             showToast(`已新建副本「${copyName}」`, "success");
           },
         },
@@ -568,7 +564,7 @@ export function PromptsPage() {
     setFilterKind("全部");
     if (searchDraft.value) {
       searchDraft.setValue("", true);
-      invokeSafe(() => Prompts.setPromptFilter(""), refreshPrompts);
+      void invokeIpc(() => Prompts.setPromptFilter(""), { after: refreshPrompts });
     }
   }, [searchDraft]);
 
@@ -621,9 +617,9 @@ export function PromptsPage() {
                     aria-label="清空全局后缀"
                     onClick={() => {
                       suffixDraft.setValue("", true);
-                      invokeSafe(
+                      void invokeIpc(
                         () => Prompts.setPromptSuffix("", Boolean(st.useSuffix)),
-                        refreshPrompts,
+                        { after: refreshPrompts },
                       );
                     }}
                     className="flex size-5 cursor-pointer items-center justify-center rounded-[6px] text-subtle transition-colors hover:bg-sunken hover:text-ink"
@@ -690,7 +686,7 @@ export function PromptsPage() {
                       aria-label="清空搜索"
                       onClick={() => {
                         searchDraft.setValue("", true);
-                        invokeSafe(() => Prompts.setPromptFilter(""), refreshPrompts);
+                        void invokeIpc(() => Prompts.setPromptFilter(""), { after: refreshPrompts });
                       }}
                       className="flex size-5 cursor-pointer items-center justify-center rounded-[6px] text-subtle transition-colors hover:bg-sunken hover:text-ink"
                     >

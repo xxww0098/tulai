@@ -1,15 +1,10 @@
 import { memo, useRef } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-// Brand marks from @lobehub/icons (MIT).
-import doubaoMark from "@/assets/providers/doubao-avatar.png";
-import geminiMark from "@/assets/providers/gemini-color.svg";
-import jimengMark from "@/assets/providers/jimeng-color.svg";
-import qwenMark from "@/assets/providers/qwen-color.svg";
-import qwenIntlMark from "@/assets/providers/qwen-intl-color.svg";
 import { AccountListFrame, AccountViewButton } from "@/components/primitives";
 import { Badge, Button, Icon, IconButton, Progress, Switch, Tooltip, TooltipGroup } from "@/components/ui";
 import { cn } from "@/lib/cn";
 import { Browser, Settings, Workbench, fireIpc, formatCallError, isMyGoRuntime } from "@/lib/ipc";
+import { PROVIDER_MARKS, getProviderMeta, resolveWorkbenchPlatform } from "@/lib/providers";
 import {
   buildDoubaoStatusTooltip,
   buildGeminiStatusTooltip,
@@ -44,7 +39,7 @@ import {
   summarizeGeminiPool,
   summarizeJimengPool,
   summarizeQwenPool,
-} from "@/lib/qwenStatus";
+} from "@/lib/accountQuota";
 import {
   TAB_BROWSER,
   goTab,
@@ -70,14 +65,6 @@ async function triggerAccountStatusSync(
     showToast(`无法同步${label}状态`, "error", formatCallError(err));
   }
 }
-
-const PROVIDER_MARKS: Record<string, string> = {
-  豆包: doubaoMark,
-  千问: qwenMark,
-  千问国际: qwenIntlMark,
-  Gemini: geminiMark,
-  即梦: jimengMark,
-};
 
 const MIN_CONCURRENCY_MAX = 2;
 const MAX_CONCURRENCY_MAX = 8;
@@ -679,9 +666,8 @@ export function AccountLanes({ wb: propWb }: { wb?: WorkbenchStateDTO } = {}) {
   const wb = propWb ?? storeWb;
   const listScrollRef = useRef<HTMLDivElement | null>(null);
 
-  const platform =
-    wb?.platform ||
-    (wb?.jimeng ? "即梦" : wb?.gemini ? "Gemini" : wb?.qwenIntl ? "千问国际" : wb?.qianwen ? "千问" : "豆包");
+  const platform = resolveWorkbenchPlatform(wb);
+  const providerMeta = getProviderMeta(platform);
   const platformMark = PROVIDER_MARKS[platform];
   const platformLanes = (wb?.lanes ?? []).filter((l) => l.platform === platform);
   const enabledCount = platformLanes.filter((l) => !l.disabled).length;
@@ -744,26 +730,7 @@ export function AccountLanes({ wb: propWb }: { wb?: WorkbenchStateDTO } = {}) {
     MAX_CONCURRENCY_MAX,
     Math.max(MIN_CONCURRENCY_MAX, wb.concurrencyMax || MIN_CONCURRENCY_MAX),
   );
-  const concurrencyAutoField =
-    platform === "千问"
-      ? "concurrencyAutoQianwen"
-      : platform === "千问国际"
-        ? "concurrencyAutoQwenIntl"
-        : platform === "Gemini"
-          ? "concurrencyAutoGemini"
-          : platform === "即梦"
-            ? "concurrencyAutoJimeng"
-            : "concurrencyAutoDoubao";
-  const concurrencyMaxField =
-    platform === "千问"
-      ? "concurrencyMaxQianwen"
-      : platform === "千问国际"
-        ? "concurrencyMaxQwenIntl"
-        : platform === "Gemini"
-          ? "concurrencyMaxGemini"
-          : platform === "即梦"
-            ? "concurrencyMaxJimeng"
-            : "concurrencyMaxDoubao";
+  const { concurrencyAutoField, concurrencyMaxField } = providerMeta;
 
   const handleToggleConcurrency = (checked: boolean) => {
     useAppStore.setState((cur) => ({

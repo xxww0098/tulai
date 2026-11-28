@@ -1,4 +1,6 @@
-export interface QwenQuotaLike {
+import { isQuotaTrackedPlatform } from "@/lib/providers";
+
+export interface AccountQuotaLike {
   platform: string;
   disabled?: boolean;
   creditsSynced?: boolean;
@@ -23,6 +25,13 @@ export interface QwenQuotaLike {
   usagePct?: number;
 }
 
+export interface AccountTooltipExtra {
+  todayCount?: number;
+  successToday?: number;
+  failedToday?: number;
+  cooldownAt?: string;
+}
+
 export interface DoubaoPoolSummary {
   totalAccounts: number;
   enabledAccounts: number;
@@ -33,20 +42,6 @@ export interface DoubaoPoolSummary {
   limitedCount: number;
   maxUsagePercent: number;
   resetCardSum: number;
-  earliestResetAt: number;
-  earliestResetLabel: string;
-}
-
-export interface QwenPoolSummary {
-  totalAccounts: number;
-  enabledAccounts: number;
-  syncedAccounts: number;
-  remainSum: number;
-  totalSum: number;
-  exhaustedCount: number;
-  vipCount: number;
-  costPerImage: number;
-  estImages: number;
   earliestResetAt: number;
   earliestResetLabel: string;
 }
@@ -65,7 +60,7 @@ export interface GeminiPoolSummary {
   earliestResetLabel: string;
 }
 
-export interface JimengPoolSummary {
+export interface CreditPoolSummary {
   totalAccounts: number;
   enabledAccounts: number;
   syncedAccounts: number;
@@ -79,27 +74,65 @@ export interface JimengPoolSummary {
   earliestResetLabel: string;
 }
 
-export function isDoubaoAccount(item: Pick<QwenQuotaLike, "platform">): boolean {
+export function isDoubaoAccount(item: Pick<AccountQuotaLike, "platform">): boolean {
   return item.platform === "豆包";
 }
 
-export function isQwenAccount(item: Pick<QwenQuotaLike, "platform">): boolean {
+export function isQwenAccount(item: Pick<AccountQuotaLike, "platform">): boolean {
   return item.platform === "千问";
 }
 
-export function isGeminiAccount(item: Pick<QwenQuotaLike, "platform">): boolean {
+export function isGeminiAccount(item: Pick<AccountQuotaLike, "platform">): boolean {
   return item.platform === "Gemini";
 }
 
-export function isJimengAccount(item: Pick<QwenQuotaLike, "platform">): boolean {
+export function isJimengAccount(item: Pick<AccountQuotaLike, "platform">): boolean {
   return item.platform === "即梦";
 }
 
-export function isQuotaTrackedAccount(item: Pick<QwenQuotaLike, "platform">): boolean {
-  return isQwenAccount(item) || isGeminiAccount(item) || isDoubaoAccount(item) || isJimengAccount(item);
+export function isQuotaTrackedAccount(item: Pick<AccountQuotaLike, "platform">): boolean {
+  return isQuotaTrackedPlatform(item.platform);
 }
 
-export function doubaoStatusTone(item: QwenQuotaLike): "danger" | "warn" | "ok" | "muted" {
+function appendTooltipExtraLines(lines: string[], extra?: AccountTooltipExtra): void {
+  if (!extra) return;
+  if (typeof extra.todayCount === "number") {
+    if (typeof extra.successToday === "number") {
+      lines.push(`今日出图：已派发 ${extra.todayCount} 次 · 成功 ${extra.successToday} 次`);
+    } else {
+      lines.push(`今日派发：${extra.todayCount} 次`);
+    }
+  }
+  if (extra.cooldownAt) {
+    lines.push(`冷却恢复：预计 ${extra.cooldownAt}`);
+  }
+}
+
+function pickEarliestReset(
+  item: Pick<AccountQuotaLike, "creditsResetAt" | "creditsResetLabel">,
+  currentAt: number,
+  currentLabel: string,
+): { earliestResetAt: number; earliestResetLabel: string } {
+  const resetAt = item.creditsResetAt ?? 0;
+  if (resetAt > 0 && (currentAt === 0 || resetAt < currentAt)) {
+    return {
+      earliestResetAt: resetAt,
+      earliestResetLabel: item.creditsResetLabel || "",
+    };
+  }
+  if (!currentLabel && item.creditsResetLabel) {
+    return {
+      earliestResetAt: currentAt,
+      earliestResetLabel: item.creditsResetLabel,
+    };
+  }
+  return {
+    earliestResetAt: currentAt,
+    earliestResetLabel: currentLabel,
+  };
+}
+
+export function doubaoStatusTone(item: AccountQuotaLike): "danger" | "warn" | "ok" | "muted" {
   if (!item.creditsSynced) return "muted";
   const remain = item.creditsRemain ?? -1;
   if (item.platformLimited || remain === 0) return "danger";
@@ -108,7 +141,7 @@ export function doubaoStatusTone(item: QwenQuotaLike): "danger" | "warn" | "ok" 
   return "ok";
 }
 
-export function doubaoProgressTone(item: QwenQuotaLike): "danger" | "warn" | "accent" {
+export function doubaoProgressTone(item: AccountQuotaLike): "danger" | "warn" | "accent" {
   const tone = doubaoStatusTone(item);
   const usagePercent = item.usagePercent ?? -1;
   if (tone === "danger" || (item.usagePct ?? 0) >= 95 || usagePercent >= 95) return "danger";
@@ -116,7 +149,7 @@ export function doubaoProgressTone(item: QwenQuotaLike): "danger" | "warn" | "ac
   return "accent";
 }
 
-export function formatDoubaoPrimary(item: QwenQuotaLike): string {
+export function formatDoubaoPrimary(item: AccountQuotaLike): string {
   if (!item.creditsSynced) return "状态未同步";
   if (item.platformLimited) return "已触发限额";
   const remain = item.creditsRemain ?? -1;
@@ -134,7 +167,7 @@ export function formatDoubaoPrimary(item: QwenQuotaLike): string {
   return "额度正常";
 }
 
-export function formatDoubaoCompactPill(item: QwenQuotaLike): string {
+export function formatDoubaoCompactPill(item: AccountQuotaLike): string {
   if (!item.creditsSynced) return "";
   if (item.platformLimited) return "限额";
   const remain = item.creditsRemain ?? -1;
@@ -145,7 +178,7 @@ export function formatDoubaoCompactPill(item: QwenQuotaLike): string {
   return "正常";
 }
 
-export function formatDoubaoMetaLine(item: QwenQuotaLike, todayCount?: number): string {
+export function formatDoubaoMetaLine(item: AccountQuotaLike, todayCount?: number): string {
   const parts: string[] = [];
   if (item.creditsSynced) {
     const remain = item.creditsRemain ?? -1;
@@ -183,13 +216,8 @@ export function formatDoubaoMetaLine(item: QwenQuotaLike, todayCount?: number): 
 }
 
 export function buildDoubaoStatusTooltip(
-  item: QwenQuotaLike,
-  extra?: {
-    todayCount?: number;
-    successToday?: number;
-    failedToday?: number;
-    cooldownAt?: string;
-  },
+  item: AccountQuotaLike,
+  extra?: AccountTooltipExtra,
 ): string {
   const lines: string[] = [];
   if (item.creditsSynced) {
@@ -220,22 +248,11 @@ export function buildDoubaoStatusTooltip(
     lines.push("豆包实时状态尚未同步，点击「同步」或完成一次出图后自动读取");
     lines.push("同步内容：订阅方案、付费剩余额度 / 免费窗口占用比、限额与频控状态、额度重置卡");
   }
-  if (extra) {
-    if (typeof extra.todayCount === "number") {
-      if (typeof extra.successToday === "number") {
-        lines.push(`今日出图：已派发 ${extra.todayCount} 次 · 成功 ${extra.successToday} 次`);
-      } else {
-        lines.push(`今日派发：${extra.todayCount} 次`);
-      }
-    }
-    if (extra.cooldownAt) {
-      lines.push(`冷却恢复：预计 ${extra.cooldownAt}`);
-    }
-  }
+  appendTooltipExtraLines(lines, extra);
   return lines.join("\n");
 }
 
-export function summarizeDoubaoPool(items: QwenQuotaLike[]): DoubaoPoolSummary {
+export function summarizeDoubaoPool(items: AccountQuotaLike[]): DoubaoPoolSummary {
   const doubao = items.filter(isDoubaoAccount);
   const enabled = doubao.filter((item) => !item.disabled);
   const scope = enabled.length > 0 ? enabled : doubao;
@@ -269,13 +286,11 @@ export function summarizeDoubaoPool(items: QwenQuotaLike[]): DoubaoPoolSummary {
     if ((item.resetCardCount ?? 0) > 0) {
       resetCardSum += item.resetCardCount ?? 0;
     }
-    const resetAt = item.creditsResetAt ?? 0;
-    if (resetAt > 0 && (earliestResetAt === 0 || resetAt < earliestResetAt)) {
-      earliestResetAt = resetAt;
-      earliestResetLabel = item.creditsResetLabel || "";
-    } else if (!earliestResetLabel && item.creditsResetLabel) {
-      earliestResetLabel = item.creditsResetLabel;
-    }
+    ({ earliestResetAt, earliestResetLabel } = pickEarliestReset(
+      item,
+      earliestResetAt,
+      earliestResetLabel,
+    ));
   }
 
   return {
@@ -293,7 +308,7 @@ export function summarizeDoubaoPool(items: QwenQuotaLike[]): DoubaoPoolSummary {
   };
 }
 
-export function isGeminiPercentQuota(item: Pick<QwenQuotaLike, "creditsCycle">): boolean {
+export function isGeminiPercentQuota(item: Pick<AccountQuotaLike, "creditsCycle">): boolean {
   return item.creditsCycle === "5h" || item.creditsCycle === "weekly";
 }
 
@@ -302,7 +317,7 @@ export function isPaidMemberTier(tier?: string): boolean {
   return t === "vip" || t === "pro" || t === "ultra" || t === "plus";
 }
 
-export function geminiQuotaTone(item: QwenQuotaLike): "danger" | "warn" | "ok" | "muted" {
+export function geminiQuotaTone(item: AccountQuotaLike): "danger" | "warn" | "ok" | "muted" {
   if (!item.creditsSynced) return "muted";
   const remain = item.creditsRemain ?? -1;
   if (remain < 0) return "muted";
@@ -311,14 +326,14 @@ export function geminiQuotaTone(item: QwenQuotaLike): "danger" | "warn" | "ok" |
   return "ok";
 }
 
-export function geminiProgressTone(item: QwenQuotaLike): "danger" | "warn" | "accent" {
+export function geminiProgressTone(item: AccountQuotaLike): "danger" | "warn" | "accent" {
   const tone = geminiQuotaTone(item);
   if (tone === "danger" || (item.usagePct ?? 0) >= 95) return "danger";
   if (tone === "warn" || (item.usagePct ?? 0) >= 80) return "warn";
   return "accent";
 }
 
-export function formatGeminiQuotaPrimary(item: QwenQuotaLike): string {
+export function formatGeminiQuotaPrimary(item: AccountQuotaLike): string {
   if (!item.creditsSynced) return "额度未同步";
   const remain = item.creditsRemain ?? -1;
   const total = item.creditsTotal ?? 0;
@@ -334,7 +349,7 @@ export function formatGeminiQuotaPrimary(item: QwenQuotaLike): string {
   return item.memberLabel ? `${item.memberLabel} · 已同步` : "已同步状态";
 }
 
-export function formatGeminiCompactPillQuota(item: QwenQuotaLike): string {
+export function formatGeminiCompactPillQuota(item: AccountQuotaLike): string {
   if (!item.creditsSynced) return "";
   const remain = item.creditsRemain ?? -1;
   const total = item.creditsTotal ?? 0;
@@ -353,7 +368,7 @@ export function formatGeminiCompactPillQuota(item: QwenQuotaLike): string {
   return "";
 }
 
-export function formatGeminiMetaLine(item: QwenQuotaLike, todayCount?: number): string {
+export function formatGeminiMetaLine(item: AccountQuotaLike, todayCount?: number): string {
   const parts: string[] = [];
   if (item.creditsSynced) {
     if (item.creditsCycleLabel) {
@@ -378,13 +393,8 @@ export function formatGeminiMetaLine(item: QwenQuotaLike, todayCount?: number): 
 }
 
 export function buildGeminiStatusTooltip(
-  item: QwenQuotaLike,
-  extra?: {
-    todayCount?: number;
-    successToday?: number;
-    failedToday?: number;
-    cooldownAt?: string;
-  },
+  item: AccountQuotaLike,
+  extra?: AccountTooltipExtra,
 ): string {
   const lines: string[] = [];
   if (item.creditsSynced) {
@@ -413,22 +423,11 @@ export function buildGeminiStatusTooltip(
     lines.push("Gemini 额度尚未同步，点击「同步」或完成一次出图后自动读取");
     lines.push("同步内容：实时剩余额度百分比 / AI 积分、窗口刷新时间、订阅套餐与默认账号用户名");
   }
-  if (extra) {
-    if (typeof extra.todayCount === "number") {
-      if (typeof extra.successToday === "number") {
-        lines.push(`今日出图：已派发 ${extra.todayCount} 次 · 成功 ${extra.successToday} 次`);
-      } else {
-        lines.push(`今日派发：${extra.todayCount} 次`);
-      }
-    }
-    if (extra.cooldownAt) {
-      lines.push(`冷却恢复：预计 ${extra.cooldownAt}`);
-    }
-  }
+  appendTooltipExtraLines(lines, extra);
   return lines.join("\n");
 }
 
-export function summarizeGeminiPool(items: QwenQuotaLike[]): GeminiPoolSummary {
+export function summarizeGeminiPool(items: AccountQuotaLike[]): GeminiPoolSummary {
   const gemini = items.filter(isGeminiAccount);
   const enabled = gemini.filter((item) => !item.disabled);
   const scope = enabled.length > 0 ? enabled : gemini;
@@ -460,13 +459,11 @@ export function summarizeGeminiPool(items: QwenQuotaLike[]): GeminiPoolSummary {
     } else if (remain === 0) {
       exhaustedCount += 1;
     }
-    const resetAt = item.creditsResetAt ?? 0;
-    if (resetAt > 0 && (earliestResetAt === 0 || resetAt < earliestResetAt)) {
-      earliestResetAt = resetAt;
-      earliestResetLabel = item.creditsResetLabel || "";
-    } else if (!earliestResetLabel && item.creditsResetLabel) {
-      earliestResetLabel = item.creditsResetLabel;
-    }
+    ({ earliestResetAt, earliestResetLabel } = pickEarliestReset(
+      item,
+      earliestResetAt,
+      earliestResetLabel,
+    ));
   }
 
   return {
@@ -484,7 +481,69 @@ export function summarizeGeminiPool(items: QwenQuotaLike[]): GeminiPoolSummary {
   };
 }
 
-export function qwenCreditTone(item: QwenQuotaLike): "danger" | "warn" | "ok" | "muted" {
+export function summarizeCreditPool(
+  items: AccountQuotaLike[],
+  opts: {
+    match: (item: AccountQuotaLike) => boolean;
+    isVip: (item: AccountQuotaLike) => boolean;
+    isExhausted?: (item: AccountQuotaLike, remain: number) => boolean;
+  },
+): CreditPoolSummary {
+  const matched = items.filter(opts.match);
+  const enabled = matched.filter((item) => !item.disabled);
+  const scope = enabled.length > 0 ? enabled : matched;
+  let syncedAccounts = 0;
+  let remainSum = 0;
+  let totalSum = 0;
+  let exhaustedCount = 0;
+  let vipCount = 0;
+  let costPerImage = 1;
+  let earliestResetAt = 0;
+  let earliestResetLabel = "";
+
+  for (const item of scope) {
+    if (!item.creditsSynced) continue;
+    syncedAccounts += 1;
+    if (opts.isVip(item)) {
+      vipCount += 1;
+    }
+    if (item.creditCost && item.creditCost > 0) {
+      costPerImage = item.creditCost;
+    }
+    const remain = item.creditsRemain ?? -1;
+    const total = item.creditsTotal ?? 0;
+    if (remain >= 0) {
+      remainSum += remain;
+      if (opts.isExhausted ? opts.isExhausted(item, remain) : remain === 0) {
+        exhaustedCount += 1;
+      }
+    }
+    if (total > 0) {
+      totalSum += total;
+    }
+    ({ earliestResetAt, earliestResetLabel } = pickEarliestReset(
+      item,
+      earliestResetAt,
+      earliestResetLabel,
+    ));
+  }
+
+  return {
+    totalAccounts: matched.length,
+    enabledAccounts: enabled.length,
+    syncedAccounts,
+    remainSum,
+    totalSum,
+    exhaustedCount,
+    vipCount,
+    costPerImage,
+    estImages: Math.floor(remainSum / Math.max(1, costPerImage)),
+    earliestResetAt,
+    earliestResetLabel,
+  };
+}
+
+export function qwenCreditTone(item: AccountQuotaLike): "danger" | "warn" | "ok" | "muted" {
   if (!item.creditsSynced) return "muted";
   const remain = item.creditsRemain ?? -1;
   if (remain === 0) return "danger";
@@ -492,14 +551,14 @@ export function qwenCreditTone(item: QwenQuotaLike): "danger" | "warn" | "ok" | 
   return "ok";
 }
 
-export function qwenProgressTone(item: QwenQuotaLike): "danger" | "warn" | "accent" {
+export function qwenProgressTone(item: AccountQuotaLike): "danger" | "warn" | "accent" {
   const tone = qwenCreditTone(item);
   if (tone === "danger" || (item.usagePct ?? 0) >= 95) return "danger";
   if (tone === "warn" || (item.usagePct ?? 0) >= 80) return "warn";
   return "accent";
 }
 
-export function formatQwenCreditsPrimary(item: QwenQuotaLike): string {
+export function formatQwenCreditsPrimary(item: AccountQuotaLike): string {
   if (!item.creditsSynced) return "积分未同步";
   const remain = item.creditsRemain ?? -1;
   const total = item.creditsTotal ?? 0;
@@ -512,14 +571,14 @@ export function formatQwenCreditsPrimary(item: QwenQuotaLike): string {
   return "积分未同步";
 }
 
-export function formatQwenCompactPillCredits(item: QwenQuotaLike): string {
+export function formatQwenCompactPillCredits(item: AccountQuotaLike): string {
   if (!item.creditsSynced) return "";
   const remain = item.creditsRemain ?? -1;
   if (remain < 0) return "";
   return `${remain}分`;
 }
 
-export function formatQwenMetaLine(item: QwenQuotaLike, todayCount?: number): string {
+export function formatQwenMetaLine(item: AccountQuotaLike, todayCount?: number): string {
   const parts: string[] = [];
   if (item.creditsSynced) {
     if (item.creditsResetLabel) {
@@ -550,13 +609,8 @@ export function formatQwenMetaLine(item: QwenQuotaLike, todayCount?: number): st
 }
 
 export function buildQwenStatusTooltip(
-  item: QwenQuotaLike,
-  extra?: {
-    todayCount?: number;
-    successToday?: number;
-    failedToday?: number;
-    cooldownAt?: string;
-  },
+  item: AccountQuotaLike,
+  extra?: AccountTooltipExtra,
 ): string {
   const lines: string[] = [];
   if (item.creditsSynced) {
@@ -591,79 +645,20 @@ export function buildQwenStatusTooltip(
     lines.push("千问积分尚未同步，点击「同步」或完成一次出图后自动读取");
     lines.push("参考规则：免费套餐每周期 40 积分（1 积分/张），突发并发上限 6（建议 1–2），会员不限并发");
   }
-  if (extra) {
-    if (typeof extra.todayCount === "number") {
-      if (typeof extra.successToday === "number") {
-        lines.push(`今日出图：已派发 ${extra.todayCount} 次 · 成功 ${extra.successToday} 次`);
-      } else {
-        lines.push(`今日派发：${extra.todayCount} 次`);
-      }
-    }
-    if (extra.cooldownAt) {
-      lines.push(`冷却恢复：预计 ${extra.cooldownAt}`);
-    }
-  }
+  appendTooltipExtraLines(lines, extra);
   return lines.join("\n");
 }
 
-export function summarizeQwenPool(items: QwenQuotaLike[]): QwenPoolSummary {
-  const qwen = items.filter(isQwenAccount);
-  const enabled = qwen.filter((item) => !item.disabled);
-  const scope = enabled.length > 0 ? enabled : qwen;
-  let syncedAccounts = 0;
-  let remainSum = 0;
-  let totalSum = 0;
-  let exhaustedCount = 0;
-  let vipCount = 0;
-  let costPerImage = 1;
-  let earliestResetAt = 0;
-  let earliestResetLabel = "";
-
-  for (const item of scope) {
-    if (!item.creditsSynced) continue;
-    syncedAccounts += 1;
-    if (item.memberTier === "vip" || (item.concurrencyLimit ?? 0) < 0) {
-      vipCount += 1;
-    }
-    if (item.creditCost && item.creditCost > 0) {
-      costPerImage = item.creditCost;
-    }
-    const remain = item.creditsRemain ?? -1;
-    const total = item.creditsTotal ?? 0;
-    if (remain >= 0) {
-      remainSum += remain;
-      if (remain === 0) exhaustedCount += 1;
-    }
-    if (total > 0) {
-      totalSum += total;
-    }
-    const resetAt = item.creditsResetAt ?? 0;
-    if (resetAt > 0 && (earliestResetAt === 0 || resetAt < earliestResetAt)) {
-      earliestResetAt = resetAt;
-      earliestResetLabel = item.creditsResetLabel || "";
-    } else if (!earliestResetLabel && item.creditsResetLabel) {
-      earliestResetLabel = item.creditsResetLabel;
-    }
-  }
-
-  return {
-    totalAccounts: qwen.length,
-    enabledAccounts: enabled.length,
-    syncedAccounts,
-    remainSum,
-    totalSum,
-    exhaustedCount,
-    vipCount,
-    costPerImage,
-    estImages: Math.floor(remainSum / Math.max(1, costPerImage)),
-    earliestResetAt,
-    earliestResetLabel,
-  };
+export function summarizeQwenPool(items: AccountQuotaLike[]): CreditPoolSummary {
+  return summarizeCreditPool(items, {
+    match: isQwenAccount,
+    isVip: (item) => item.memberTier === "vip" || (item.concurrencyLimit ?? 0) < 0,
+  });
 }
 
 export const JIMENG_MAX_BATCH_IMAGES = 6;
 
-export function jimengAffordableImages(item: QwenQuotaLike): number | null {
+export function jimengAffordableImages(item: AccountQuotaLike): number | null {
   if (!item.creditsSynced) return null;
   const remain = item.creditsRemain ?? -1;
   if (remain < 0) return null;
@@ -671,13 +666,13 @@ export function jimengAffordableImages(item: QwenQuotaLike): number | null {
   return Math.floor(remain / cost);
 }
 
-export function jimengEffectiveBatchLimit(item: QwenQuotaLike): number {
+export function jimengEffectiveBatchLimit(item: AccountQuotaLike): number {
   const est = jimengAffordableImages(item);
   if (est === null) return JIMENG_MAX_BATCH_IMAGES;
   return Math.max(0, Math.min(JIMENG_MAX_BATCH_IMAGES, est));
 }
 
-export function jimengCreditTone(item: QwenQuotaLike): "danger" | "warn" | "ok" | "muted" {
+export function jimengCreditTone(item: AccountQuotaLike): "danger" | "warn" | "ok" | "muted" {
   if (!item.creditsSynced) return "muted";
   const remain = item.creditsRemain ?? -1;
   const est = jimengAffordableImages(item);
@@ -686,14 +681,14 @@ export function jimengCreditTone(item: QwenQuotaLike): "danger" | "warn" | "ok" 
   return "ok";
 }
 
-export function jimengProgressTone(item: QwenQuotaLike): "danger" | "warn" | "accent" {
+export function jimengProgressTone(item: AccountQuotaLike): "danger" | "warn" | "accent" {
   const tone = jimengCreditTone(item);
   if (tone === "danger" || (item.usagePct ?? 0) >= 95) return "danger";
   if (tone === "warn" || (item.usagePct ?? 0) >= 80) return "warn";
   return "accent";
 }
 
-export function formatJimengCreditsPrimary(item: QwenQuotaLike): string {
+export function formatJimengCreditsPrimary(item: AccountQuotaLike): string {
   if (!item.creditsSynced) return "积分未同步";
   const remain = item.creditsRemain ?? -1;
   const total = item.creditsTotal ?? 0;
@@ -711,14 +706,14 @@ export function formatJimengCreditsPrimary(item: QwenQuotaLike): string {
   return "积分未同步";
 }
 
-export function formatJimengCompactPillCredits(item: QwenQuotaLike): string {
+export function formatJimengCompactPillCredits(item: AccountQuotaLike): string {
   if (!item.creditsSynced) return "";
   const remain = item.creditsRemain ?? -1;
   if (remain < 0) return "";
   return `${remain}分`;
 }
 
-export function formatJimengMetaLine(item: QwenQuotaLike, todayCount?: number): string {
+export function formatJimengMetaLine(item: AccountQuotaLike, todayCount?: number): string {
   const parts: string[] = [];
   if (item.creditsSynced) {
     if (item.creditsResetLabel) {
@@ -748,13 +743,8 @@ export function formatJimengMetaLine(item: QwenQuotaLike, todayCount?: number): 
 }
 
 export function buildJimengStatusTooltip(
-  item: QwenQuotaLike,
-  extra?: {
-    todayCount?: number;
-    successToday?: number;
-    failedToday?: number;
-    cooldownAt?: string;
-  },
+  item: AccountQuotaLike,
+  extra?: AccountTooltipExtra,
 ): string {
   const lines: string[] = [];
   if (item.creditsSynced) {
@@ -790,72 +780,14 @@ export function buildJimengStatusTooltip(
     lines.push("即梦积分尚未同步，点击「同步」或完成一次出图后自动读取");
     lines.push(`默认模型：图片生成 · Seedream 4.7 · 单批最多导入 ${JIMENG_MAX_BATCH_IMAGES} 张（积分不足时按剩余可生图张数自动缩减；比例与分辨率按工作台设置）`);
   }
-  if (extra) {
-    if (typeof extra.todayCount === "number") {
-      if (typeof extra.successToday === "number") {
-        lines.push(`今日出图：已派发 ${extra.todayCount} 次 · 成功 ${extra.successToday} 次`);
-      } else {
-        lines.push(`今日派发：${extra.todayCount} 次`);
-      }
-    }
-    if (extra.cooldownAt) {
-      lines.push(`冷却恢复：预计 ${extra.cooldownAt}`);
-    }
-  }
+  appendTooltipExtraLines(lines, extra);
   return lines.join("\n");
 }
 
-export function summarizeJimengPool(items: QwenQuotaLike[]): JimengPoolSummary {
-  const jimeng = items.filter(isJimengAccount);
-  const enabled = jimeng.filter((item) => !item.disabled);
-  const scope = enabled.length > 0 ? enabled : jimeng;
-  let syncedAccounts = 0;
-  let remainSum = 0;
-  let totalSum = 0;
-  let exhaustedCount = 0;
-  let vipCount = 0;
-  let costPerImage = 1;
-  let earliestResetAt = 0;
-  let earliestResetLabel = "";
-
-  for (const item of scope) {
-    if (!item.creditsSynced) continue;
-    syncedAccounts += 1;
-    if (isPaidMemberTier(item.memberTier)) {
-      vipCount += 1;
-    }
-    if (item.creditCost && item.creditCost > 0) {
-      costPerImage = item.creditCost;
-    }
-    const remain = item.creditsRemain ?? -1;
-    const total = item.creditsTotal ?? 0;
-    if (remain >= 0) {
-      remainSum += remain;
-      if (remain === 0 || jimengAffordableImages(item) === 0) exhaustedCount += 1;
-    }
-    if (total > 0) {
-      totalSum += total;
-    }
-    const resetAt = item.creditsResetAt ?? 0;
-    if (resetAt > 0 && (earliestResetAt === 0 || resetAt < earliestResetAt)) {
-      earliestResetAt = resetAt;
-      earliestResetLabel = item.creditsResetLabel || "";
-    } else if (!earliestResetLabel && item.creditsResetLabel) {
-      earliestResetLabel = item.creditsResetLabel;
-    }
-  }
-
-  return {
-    totalAccounts: jimeng.length,
-    enabledAccounts: enabled.length,
-    syncedAccounts,
-    remainSum,
-    totalSum,
-    exhaustedCount,
-    vipCount,
-    costPerImage,
-    estImages: Math.floor(remainSum / Math.max(1, costPerImage)),
-    earliestResetAt,
-    earliestResetLabel,
-  };
+export function summarizeJimengPool(items: AccountQuotaLike[]): CreditPoolSummary {
+  return summarizeCreditPool(items, {
+    match: isJimengAccount,
+    isVip: (item) => isPaidMemberTier(item.memberTier),
+    isExhausted: (item, remain) => remain === 0 || jimengAffordableImages(item) === 0,
+  });
 }

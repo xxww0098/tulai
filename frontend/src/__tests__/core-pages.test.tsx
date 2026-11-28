@@ -6,7 +6,7 @@ import { TooltipProvider } from "@/components/ui";
 import * as ipc from "@/lib/ipc";
 import * as imageLoader from "@/lib/dotmatrix/imageLoader";
 import { dispatchTopEscape } from "@/lib/shortcuts";
-import { buildJimengStatusTooltip, jimengEffectiveBatchLimit } from "@/lib/qwenStatus";
+import { buildJimengStatusTooltip, jimengEffectiveBatchLimit } from "@/lib/accountQuota";
 import { BrowserPage } from "@/pages/BrowserPage";
 import { PromptsPage } from "@/pages/PromptsPage";
 import { SettingsPage } from "@/pages/SettingsPage";

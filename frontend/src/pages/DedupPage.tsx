@@ -14,8 +14,8 @@ import {
 import { Badge, Button, DropZoneOverlay, Icon, IconButton, Progress, Switch, Tooltip } from "@/components/ui";
 import { toThumbUrl } from "@/lib/assets";
 import { cn } from "@/lib/cn";
-import { Core, Dedup, formatCallError, isMyGoRuntime, useFileDrop } from "@/lib/ipc";
-import { showToast, useDedup, usePageLoading, type DedupStateDTO } from "@/store";
+import { Core, Dedup, invokeIpc, useFileDrop } from "@/lib/ipc";
+import { useDedup, usePageLoading, type DedupStateDTO } from "@/store";
 
 const LEVEL_TABS = [
   { value: 0, label: "严格" },
@@ -46,20 +46,6 @@ const EMPTY_DEDUP_STATE: DedupStateDTO = {
   groups: [],
 };
 
-function runIpc(fn: () => unknown): void {
-  try {
-    void Promise.resolve(fn()).catch((err) => {
-      if (isMyGoRuntime()) {
-        showToast(formatCallError(err), "error");
-      }
-    });
-  } catch (err) {
-    if (isMyGoRuntime()) {
-      showToast(formatCallError(err), "error");
-    }
-  }
-}
-
 export function DedupPage() {
   const rawState = useDedup();
   const loading = usePageLoading("dedup");
@@ -70,7 +56,7 @@ export function DedupPage() {
     enabled: !Boolean(st.busy),
     onDrop: (paths) => {
       if (paths.length > 0) {
-        runIpc(() => Dedup.dedupIngestPaths(paths));
+        void invokeIpc(() => Dedup.dedupIngestPaths(paths), { toastOnError: true });
       }
     },
   });
@@ -102,7 +88,7 @@ export function DedupPage() {
               icon="plus"
               variant="outline"
               disabled={Boolean(st.busy)}
-              onClick={() => runIpc(() => Dedup.dedupAddFiles())}
+              onClick={() => void invokeIpc(() => Dedup.dedupAddFiles(), { toastOnError: true })}
             />
             <Button
               text="添加目录"
@@ -110,7 +96,7 @@ export function DedupPage() {
               icon="folder"
               variant="outline"
               disabled={Boolean(st.busy)}
-              onClick={() => runIpc(() => Dedup.dedupAddFolder())}
+              onClick={() => void invokeIpc(() => Dedup.dedupAddFolder(), { toastOnError: true })}
             />
             {st.itemCount > 0 ? (
               <Button
@@ -118,7 +104,7 @@ export function DedupPage() {
                 size="small"
                 variant="ghost"
                 disabled={Boolean(st.busy)}
-                onClick={() => runIpc(() => Dedup.dedupClear())}
+                onClick={() => void invokeIpc(() => Dedup.dedupClear(), { toastOnError: true })}
               />
             ) : null}
           </div>
@@ -132,7 +118,7 @@ export function DedupPage() {
             variant="primary"
             busy={Boolean(st.busy)}
             disabled={st.itemCount < 2 || Boolean(st.busy)}
-            onClick={() => runIpc(() => Dedup.dedupStart())}
+            onClick={() => void invokeIpc(() => Dedup.dedupStart(), { toastOnError: true })}
           />
         }
       />
@@ -151,7 +137,9 @@ export function DedupPage() {
                     label={tab.label}
                     active={st.level === tab.value}
                     disabled={Boolean(st.busy)}
-                    onClick={() => runIpc(() => Dedup.dedupSetLevel(tab.value))}
+                    onClick={() =>
+                      void invokeIpc(() => Dedup.dedupSetLevel(tab.value), { toastOnError: true })
+                    }
                   />
                 ))}
               </div>
@@ -168,7 +156,9 @@ export function DedupPage() {
                     disabled={Boolean(st.busy)}
                     aria-label="纯色图不区分颜色"
                     onCheckedChange={(checked) =>
-                      runIpc(() => Dedup.dedupSetFlatColor(checked))
+                      void invokeIpc(() => Dedup.dedupSetFlatColor(checked), {
+                        toastOnError: true,
+                      })
                     }
                   />
                 </div>
@@ -188,14 +178,14 @@ export function DedupPage() {
                   size="xs"
                   variant="outline"
                   disabled={Boolean(st.busy)}
-                  onClick={() => runIpc(() => Dedup.dedupPickOutDir())}
+                  onClick={() => void invokeIpc(() => Dedup.dedupPickOutDir(), { toastOnError: true })}
                 />
                 <Button
                   text="打开"
                   size="xs"
                   icon="folder-open"
                   variant="ghost"
-                  onClick={() => runIpc(() => Dedup.dedupOpenOutDir())}
+                  onClick={() => void invokeIpc(() => Dedup.dedupOpenOutDir(), { toastOnError: true })}
                 />
               </div>
             </div>
@@ -279,7 +269,9 @@ export function DedupPage() {
                     text={st.more ? "收起" : "展开"}
                     size="xs"
                     variant="ghost"
-                    onClick={() => runIpc(() => Dedup.dedupSetMore(!st.more))}
+                    onClick={() =>
+                      void invokeIpc(() => Dedup.dedupSetMore(!st.more), { toastOnError: true })
+                    }
                   />
                 ) : null}
                 {items.length > 0 ? (
@@ -322,7 +314,7 @@ export function DedupPage() {
                   icon="plus"
                   variant="outline"
                   disabled={Boolean(st.busy)}
-                  onClick={() => runIpc(() => Dedup.dedupAddFiles())}
+                  onClick={() => void invokeIpc(() => Dedup.dedupAddFiles(), { toastOnError: true })}
                 />
               </div>
             ) : (
@@ -500,7 +492,9 @@ export function DedupPage() {
                                   disabled={!clickable}
                                   onClick={() => {
                                     if (dup.path) {
-                                      runIpc(() => Core.revealPath(dup.path));
+                                      void invokeIpc(() => Core.revealPath(dup.path), {
+                                        toastOnError: true,
+                                      });
                                     }
                                   }}
                                   className={cn(

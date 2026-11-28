@@ -21,7 +21,8 @@ import {
 } from "@/components/ui";
 import { toThumbUrl } from "@/lib/assets";
 import { cn } from "@/lib/cn";
-import { Browser, Core, Workbench, isMyGoRuntime } from "@/lib/ipc";
+import { Browser, Core, Workbench, fireIpc, isMyGoRuntime } from "@/lib/ipc";
+import { resolveWorkbenchPlatform } from "@/lib/providers";
 import { useEscapeHandler } from "@/lib/shortcuts";
 import {
   clearWorkbenchResults,
@@ -37,10 +38,6 @@ import {
 import { DotMatrixImageBox } from "@/components/dotmatrix/DotMatrixImageBox";
 import { getBatchStaggerDelay } from "@/lib/dotmatrix/config";
 import { GenerationStageCard, areResultTilesEqual } from "./GenerationStageCard";
-
-function fireIpc(call: Promise<unknown>): void {
-  void call.catch(() => {});
-}
 
 async function copyTileImage(path: string): Promise<void> {
   if (!path || !isMyGoRuntime()) return;
@@ -132,7 +129,7 @@ function buildTileMenuItems(tile: ResultTileDTO, ctx: TileMenuContext): MenuActi
         label: "系统默认打开",
         icon: "external-link",
         onSelect: () => {
-          if (tile.path) fireIpc(Core.openPath(tile.path));
+          if (tile.path) fireIpc(() => Core.openPath(tile.path));
         },
       },
       {
@@ -140,7 +137,7 @@ function buildTileMenuItems(tile: ResultTileDTO, ctx: TileMenuContext): MenuActi
         label: "在文件夹中显示",
         icon: "folder-open",
         onSelect: () => {
-          if (tile.path) fireIpc(Core.revealPath(tile.path));
+          if (tile.path) fireIpc(() => Core.revealPath(tile.path));
         },
       },
     ]);
@@ -164,7 +161,7 @@ function buildTileMenuItems(tile: ResultTileDTO, ctx: TileMenuContext): MenuActi
         icon: "copy",
         onSelect: () => {
           if (!tile.path) return;
-          fireIpc(Core.copyText(tile.path));
+          fireIpc(() => Core.copyText(tile.path));
           showToast("已复制图片路径", "success");
         },
       },
@@ -176,7 +173,7 @@ function buildTileMenuItems(tile: ResultTileDTO, ctx: TileMenuContext): MenuActi
       label: "复制提示词",
       icon: "file-text",
       onSelect: () => {
-        fireIpc(Core.copyText(promptText));
+        fireIpc(() => Core.copyText(promptText));
         showToast("已复制提示词", "success");
       },
     });
@@ -193,7 +190,7 @@ function buildTileMenuItems(tile: ResultTileDTO, ctx: TileMenuContext): MenuActi
       onSelect: () => {
         clearHoverPreview();
         if (!tile.path) return;
-        fireIpc(Workbench.addWorkbenchSources([tile.path]));
+        fireIpc(() => Workbench.addWorkbenchSources([tile.path]));
         if (isFission || ctx.batchMode === 1) {
           showToast(isFission ? "已加入裂变母图" : "已加入参考图", "success");
         }
@@ -228,7 +225,7 @@ function buildTileMenuItems(tile: ResultTileDTO, ctx: TileMenuContext): MenuActi
       label: "替换原图",
       icon: "replace",
       onSelect: () => {
-        fireIpc(Workbench.replaceResultImage(tile.taskIndex));
+        fireIpc(() => Workbench.replaceResultImage(tile.taskIndex));
       },
     });
   }
@@ -238,7 +235,7 @@ function buildTileMenuItems(tile: ResultTileDTO, ctx: TileMenuContext): MenuActi
       label: tile.actionText,
       icon: "refresh-cw",
       onSelect: () => {
-        fireIpc(Workbench.retryTask(tile.taskIndex));
+        fireIpc(() => Workbench.retryTask(tile.taskIndex));
       },
     });
   }
@@ -328,7 +325,7 @@ const ResultTileCard = memo(
         return;
       }
       if (!live && tile.path) {
-        fireIpc(Workbench.setPreviewPath(tile.path));
+        fireIpc(() => Workbench.setPreviewPath(tile.path));
       }
     };
 
@@ -371,7 +368,7 @@ const ResultTileCard = memo(
                 if (kind === "done" && tile.canRewash && selectMode && onToggleSelect) {
                   onToggleSelect(tile.taskIndex, e.shiftKey);
                 } else if (!live && tile.path) {
-                  fireIpc(Workbench.setPreviewPath(tile.path));
+                  fireIpc(() => Workbench.setPreviewPath(tile.path));
                 }
               }
             }}
@@ -388,7 +385,7 @@ const ResultTileCard = memo(
                 errorText={tile.reason || tile.status || "生成失败"}
                 onRetry={
                   tile.actionText
-                    ? () => fireIpc(Workbench.retryTask(tile.taskIndex))
+                    ? () => fireIpc(() => Workbench.retryTask(tile.taskIndex))
                     : undefined
                 }
                 retryLabel={tile.actionText || "重试"}
@@ -459,7 +456,7 @@ const ResultTileCard = memo(
                     text={tile.actionText}
                     size="xs"
                     variant="outline"
-                    onClick={() => fireIpc(Workbench.retryTask(tile.taskIndex))}
+                    onClick={() => fireIpc(() => Workbench.retryTask(tile.taskIndex))}
                   />
                 ) : null}
                 {kind === "active" && tile.accountId > 0 ? (
@@ -467,7 +464,7 @@ const ResultTileCard = memo(
                     text={tile.status === "需要人工验证" ? "去验证" : "查看画面"}
                     size="xs"
                     variant="ghost"
-                    onClick={() => fireIpc(Browser.openBrowserDrawer(tile.accountId))}
+                    onClick={() => fireIpc(() => Browser.openBrowserDrawer(tile.accountId))}
                   />
                 ) : null}
               </div>
@@ -612,9 +609,7 @@ export function ResultGrid({ wb: propWb, starting = false }: { wb?: WorkbenchSta
 
   const mode = wb?.mode || "wash";
   const isWash = mode === "wash";
-  const activePlatform =
-    wb?.platform ||
-    (wb?.jimeng ? "即梦" : wb?.gemini ? "Gemini" : wb?.qwenIntl ? "千问国际" : wb?.qianwen ? "千问" : "豆包");
+  const activePlatform = resolveWorkbenchPlatform(wb);
   const scopeKey = `${activePlatform}:${mode}`;
 
   const runOnPage = Boolean(wb?.running && wb.runPage === wb.page);
@@ -846,7 +841,7 @@ export function ResultGrid({ wb: propWb, starting = false }: { wb?: WorkbenchSta
                 size="small"
                 icon="refresh-cw"
                 variant="outline"
-                onClick={() => fireIpc(Workbench.retryAllFailed())}
+                onClick={() => fireIpc(() => Workbench.retryAllFailed())}
               />
             ) : null}
             {hasPipelineWork && !wb.running && !starting ? (
@@ -873,7 +868,7 @@ export function ResultGrid({ wb: propWb, starting = false }: { wb?: WorkbenchSta
               size="small"
               icon="folder-open"
               variant="outline"
-              onClick={() => fireIpc(Workbench.openOutputFolder())}
+              onClick={() => fireIpc(() => Workbench.openOutputFolder())}
             />
           </div>
         }
@@ -902,7 +897,7 @@ export function ResultGrid({ wb: propWb, starting = false }: { wb?: WorkbenchSta
                     size="small"
                     icon="upload"
                     variant="outline"
-                    onClick={() => fireIpc(Workbench.pickPromptTextFile())}
+                    onClick={() => fireIpc(() => Workbench.pickPromptTextFile())}
                   />
                 }
               />
@@ -925,7 +920,7 @@ export function ResultGrid({ wb: propWb, starting = false }: { wb?: WorkbenchSta
                         size="small"
                         icon="trash"
                         variant="outline"
-                        onClick={() => fireIpc(Workbench.clearWashedWorkbenchSources())}
+                        onClick={() => fireIpc(() => Workbench.clearWashedWorkbenchSources())}
                       />
                     ) : null}
                     <Button
@@ -933,7 +928,7 @@ export function ResultGrid({ wb: propWb, starting = false }: { wb?: WorkbenchSta
                       size="small"
                       icon="plus"
                       variant="outline"
-                      onClick={() => fireIpc(Workbench.pickWorkbenchFiles())}
+                      onClick={() => fireIpc(() => Workbench.pickWorkbenchFiles())}
                     />
                   </div>
                 }
@@ -970,7 +965,7 @@ export function ResultGrid({ wb: propWb, starting = false }: { wb?: WorkbenchSta
                   size="small"
                   icon="plus"
                   variant="outline"
-                  onClick={() => fireIpc(Workbench.pickWorkbenchFiles())}
+                  onClick={() => fireIpc(() => Workbench.pickWorkbenchFiles())}
                 />
               }
             />
@@ -1085,7 +1080,7 @@ export function ResultGrid({ wb: propWb, starting = false }: { wb?: WorkbenchSta
                         onClick={() => {
                           const collapse = showDone;
                           setDoneCollapsed(collapse);
-                          fireIpc(Workbench.setResultsDoneOpen(!collapse));
+                          fireIpc(() => Workbench.setResultsDoneOpen(!collapse));
                         }}
                       />}
                     </div>
@@ -1203,7 +1198,7 @@ export function ResultGrid({ wb: propWb, starting = false }: { wb?: WorkbenchSta
                       size="small"
                       icon="refresh-cw"
                       variant="outline"
-                      onClick={() => fireIpc(Workbench.retryAllFailed())}
+                      onClick={() => fireIpc(() => Workbench.retryAllFailed())}
                     />
                   </div>
                   <div style={ISSUE_GRID_STYLE}>

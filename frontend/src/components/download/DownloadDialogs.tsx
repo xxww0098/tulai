@@ -14,7 +14,7 @@ import {
   Tooltip,
 } from "@/components/ui";
 import { cn } from "@/lib/cn";
-import { Download } from "@/lib/ipc";
+import { Download, invokeIpc } from "@/lib/ipc";
 import { useSyncedDraft, type UseSyncedDraftResult } from "@/lib/useSyncedDraft";
 import { TAB_SETTINGS, goTab, updateSettingField, type DownloadStateDTO } from "@/store";
 import {
@@ -22,7 +22,6 @@ import {
   countActiveFilterRules,
   countUrlLines,
   getInvalidFilterFields,
-  runIpc,
   validateDownloadFilters,
   type DownloadFilterValues,
 } from "./downloadFormat";
@@ -124,50 +123,50 @@ export function DownloadComposerDialog({
   const urlsDraft = useSyncedDraft(
     st.urls || "",
     "dl-urls",
-    (val) => runIpc(() => Download.setDownloadField("urls", val)),
+    (val) => void invokeIpc(() => Download.setDownloadField("urls", val), { toastOnError: true }),
     { debounceMs: 90 },
   );
 
   const depthDraft = useSyncedDraft(
     String(st.depth ?? 1),
     "dl-filter-depth",
-    (val) => runIpc(() => Download.setDownloadField("depth", val)),
+    (val) => void invokeIpc(() => Download.setDownloadField("depth", val), { toastOnError: true }),
     { debounceMs: 120 },
   );
   const minKbDraft = useSyncedDraft(
     String(st.minKb ?? 0),
     "dl-filter-minKB",
-    (val) => runIpc(() => Download.setDownloadField("minKB", val)),
+    (val) => void invokeIpc(() => Download.setDownloadField("minKB", val), { toastOnError: true }),
     { debounceMs: 120 },
   );
   const maxKbDraft = useSyncedDraft(
     String(st.maxKb ?? 0),
     "dl-filter-maxKB",
-    (val) => runIpc(() => Download.setDownloadField("maxKB", val)),
+    (val) => void invokeIpc(() => Download.setDownloadField("maxKB", val), { toastOnError: true }),
     { debounceMs: 120 },
   );
   const minWDraft = useSyncedDraft(
     String(st.minW ?? 0),
     "dl-filter-minW",
-    (val) => runIpc(() => Download.setDownloadField("minW", val)),
+    (val) => void invokeIpc(() => Download.setDownloadField("minW", val), { toastOnError: true }),
     { debounceMs: 120 },
   );
   const maxWDraft = useSyncedDraft(
     String(st.maxW ?? 0),
     "dl-filter-maxW",
-    (val) => runIpc(() => Download.setDownloadField("maxW", val)),
+    (val) => void invokeIpc(() => Download.setDownloadField("maxW", val), { toastOnError: true }),
     { debounceMs: 120 },
   );
   const minHDraft = useSyncedDraft(
     String(st.minH ?? 0),
     "dl-filter-minH",
-    (val) => runIpc(() => Download.setDownloadField("minH", val)),
+    (val) => void invokeIpc(() => Download.setDownloadField("minH", val), { toastOnError: true }),
     { debounceMs: 120 },
   );
   const maxHDraft = useSyncedDraft(
     String(st.maxH ?? 0),
     "dl-filter-maxH",
-    (val) => runIpc(() => Download.setDownloadField("maxH", val)),
+    (val) => void invokeIpc(() => Download.setDownloadField("maxH", val), { toastOnError: true }),
     { debounceMs: 120 },
   );
 
@@ -201,10 +200,14 @@ export function DownloadComposerDialog({
 
   const dismissAllErrors = () => {
     if (st.composerErr) {
-      runIpc(() => Download.setDownloadField("dismissComposerErr", "1"));
+      void invokeIpc(() => Download.setDownloadField("dismissComposerErr", "1"), {
+        toastOnError: true,
+      });
     }
     if (st.browserErr) {
-      runIpc(() => Download.setDownloadField("dismissBrowserErr", "1"));
+      void invokeIpc(() => Download.setDownloadField("dismissBrowserErr", "1"), {
+        toastOnError: true,
+      });
     }
   };
 
@@ -226,18 +229,22 @@ export function DownloadComposerDialog({
     flushFilterDrafts();
     urlsDraft.flush();
     if (st.browserErr) {
-      runIpc(() => Download.setDownloadField("dismissBrowserErr", "1"));
+      void invokeIpc(() => Download.setDownloadField("dismissBrowserErr", "1"), {
+        toastOnError: true,
+      });
     }
-    runIpc(() => Download.submitDownloadURLs(urlsDraft.value));
+    void invokeIpc(() => Download.submitDownloadURLs(urlsDraft.value), { toastOnError: true });
   };
 
   const handleOpenBrowser = () => {
     flushFilterDrafts();
     urlsDraft.flush();
     if (st.composerErr) {
-      runIpc(() => Download.setDownloadField("dismissComposerErr", "1"));
+      void invokeIpc(() => Download.setDownloadField("dismissComposerErr", "1"), {
+        toastOnError: true,
+      });
     }
-    runIpc(() => Download.openDownloadBrowser(urlsDraft.value));
+    void invokeIpc(() => Download.openDownloadBrowser(urlsDraft.value), { toastOnError: true });
   };
 
   const handleResetFilters = () => {
@@ -275,14 +282,14 @@ export function DownloadComposerDialog({
               size="small"
               icon="file-spreadsheet"
               variant="ghost"
-              onClick={() => runIpc(() => Download.pickDownloadSheet())}
+              onClick={() => void invokeIpc(() => Download.pickDownloadSheet(), { toastOnError: true })}
             />
             <Button
               text="站点说明"
               size="small"
               icon="book-open"
               variant="ghost"
-              onClick={() => runIpc(() => Download.openDownloadGuide(true))}
+              onClick={() => void invokeIpc(() => Download.openDownloadGuide(true), { toastOnError: true })}
             />
           </div>
           <div className="flex items-center gap-2">
@@ -417,7 +424,7 @@ export function DownloadComposerDialog({
             text="更改目录"
             size="xs"
             variant="outline"
-            onClick={() => runIpc(() => Download.downloadPickDir())}
+            onClick={() => void invokeIpc(() => Download.downloadPickDir(), { toastOnError: true })}
           />
         </InsetPillRow>
 
@@ -430,8 +437,9 @@ export function DownloadComposerDialog({
               checked={Boolean(st.browserMode)}
               aria-label="使用指纹浏览器登录抓取"
               onCheckedChange={(checked) =>
-                runIpc(() =>
-                  Download.setDownloadField("browserMode", checked ? "true" : "false"),
+                void invokeIpc(
+                  () => Download.setDownloadField("browserMode", checked ? "true" : "false"),
+                  { toastOnError: true },
                 )
               }
             />
@@ -685,7 +693,11 @@ export function DownloadImportDialog({
               icon="download"
               variant="primary"
               disabled={imageCount === 0}
-              onClick={() => runIpc(() => Download.downloadImportAction("submit", "", 0))}
+              onClick={() =>
+                void invokeIpc(() => Download.downloadImportAction("submit", "", 0), {
+                  toastOnError: true,
+                })
+              }
             />
           </div>
         </div>
@@ -703,7 +715,9 @@ export function DownloadImportDialog({
                   value={st.import?.sheet || sheets[0]}
                   options={sheets.map((name) => ({ value: name, label: name }))}
                   onValueChange={(val) =>
-                    runIpc(() => Download.downloadImportAction("sheet", val, 0))
+                    void invokeIpc(() => Download.downloadImportAction("sheet", val, 0), {
+                      toastOnError: true,
+                    })
                   }
                 />
               </div>
@@ -715,7 +729,9 @@ export function DownloadImportDialog({
                 label="按列创建子目录"
                 checked={Boolean(st.import?.folders)}
                 onCheckedChange={() =>
-                  runIpc(() => Download.downloadImportAction("toggleFolders", "", 0))
+                  void invokeIpc(() => Download.downloadImportAction("toggleFolders", "", 0), {
+                    toastOnError: true,
+                  })
                 }
               />
               {st.import?.folders && urlColCount <= 1 ? (
@@ -757,7 +773,10 @@ export function DownloadImportDialog({
                     label="网址列"
                     checked={Boolean(col.isUrl)}
                     onCheckedChange={() =>
-                      runIpc(() => Download.downloadImportAction("toggleURL", "", col.index))
+                      void invokeIpc(
+                        () => Download.downloadImportAction("toggleURL", "", col.index),
+                        { toastOnError: true },
+                      )
                     }
                   />
                   <Checkbox
@@ -765,7 +784,10 @@ export function DownloadImportDialog({
                     label="命名列"
                     checked={Boolean(col.isName)}
                     onCheckedChange={() =>
-                      runIpc(() => Download.downloadImportAction("toggleName", "", col.index))
+                      void invokeIpc(
+                        () => Download.downloadImportAction("toggleName", "", col.index),
+                        { toastOnError: true },
+                      )
                     }
                   />
                 </div>
@@ -793,7 +815,8 @@ export function DownloadGuideDialog({
   const guideSearchDraft = useSyncedDraft(
     st.guideSearch || "",
     "dl-guide-search",
-    (val) => runIpc(() => Download.setDownloadField("guideSearch", val)),
+    (val) =>
+      void invokeIpc(() => Download.setDownloadField("guideSearch", val), { toastOnError: true }),
     { debounceMs: 90 },
   );
 
@@ -820,7 +843,7 @@ export function DownloadGuideDialog({
 
   const handleOpenSiteInBrowser = (domain: string) => {
     if (!domain || !browserSupported) return;
-    runIpc(() => Download.openDownloadBrowser(`https://${domain}`));
+    void invokeIpc(() => Download.openDownloadBrowser(`https://${domain}`), { toastOnError: true });
     onClose();
   };
 

@@ -2,9 +2,8 @@ import { BentoCard, InsetPillRow, PillToggle } from "@/components/primitives";
 import { Badge, Button, Dialog, Progress } from "@/components/ui";
 import { normalizeInstallProgress } from "@/lib/browserRuntime";
 import { cn } from "@/lib/cn";
+import { PROVIDER_NAMES } from "@/lib/providers";
 import { closeWizardModal, runWizardAction, useWizard } from "@/store";
-
-const PLATFORMS = ["豆包", "千问", "千问国际", "Gemini", "即梦"];
 
 export function WizardView() {
   const st = useWizard();
@@ -60,7 +59,7 @@ export function WizardView() {
           >
             <div className="flex flex-col gap-3">
               <InsetPillRow className="flex-row flex-wrap gap-2">
-                {PLATFORMS.map((plat) => (
+                {PROVIDER_NAMES.map((plat) => (
                   <PillToggle
                     key={plat}
                     label={plat}

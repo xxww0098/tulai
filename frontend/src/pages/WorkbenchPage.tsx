@@ -23,7 +23,8 @@ import { ResultGrid } from "@/components/workbench/ResultGrid";
 import { WorkbenchDialogs } from "@/components/workbench/WorkbenchDialogs";
 import { toThumbUrl } from "@/lib/assets";
 import { cn } from "@/lib/cn";
-import { Prompts, Workbench, useFileDrop } from "@/lib/ipc";
+import { Prompts, Workbench, fireIpc, useFileDrop } from "@/lib/ipc";
+import { PROVIDER_NAMES, resolveProviderName, resolveWorkbenchPlatform } from "@/lib/providers";
 import { useSyncedDraft } from "@/lib/useSyncedDraft";
 import {
   TAB_FISSION,
@@ -40,21 +41,11 @@ import {
   type WorkbenchStateDTO,
 } from "@/store";
 
-function fireIpc(call: Promise<unknown>): void {
-  void call.catch(() => {});
-}
-
 function buildFallbackWorkbench(shell: ShellStateDTO): WorkbenchStateDTO {
   const mode =
     shell.tab === TAB_GEN ? "free" : shell.tab === TAB_FISSION ? "fission" : "wash";
   const page = shell.tab <= TAB_FISSION ? shell.tab : TAB_WASH;
-  const platform =
-    shell.platform === "千问" ||
-    shell.platform === "千问国际" ||
-    shell.platform === "Gemini" ||
-    shell.platform === "即梦"
-      ? shell.platform
-      : "豆包";
+  const platform = resolveProviderName(shell.platform);
   const qianwen = platform === "千问";
   const qwenIntl = platform === "千问国际";
   const gemini = platform === "Gemini";
@@ -67,7 +58,7 @@ function buildFallbackWorkbench(shell: ShellStateDTO): WorkbenchStateDTO {
     page,
     batchMode: 0,
     platform,
-    platforms: ["豆包", "千问", "千问国际", "Gemini", "即梦"],
+    platforms: [...PROVIDER_NAMES],
     doubao: platform === "豆包",
     qianwen,
     qwenIntl,
@@ -189,9 +180,7 @@ export function WorkbenchPage() {
     [rawWb, shell],
   );
 
-  const platform =
-    wb.platform ||
-    (wb.jimeng ? "即梦" : wb.gemini ? "Gemini" : wb.qwenIntl ? "千问国际" : wb.qianwen ? "千问" : "豆包");
+  const platform = resolveWorkbenchPlatform(wb);
   const mode = wb.mode || "wash";
   const isFree = mode === "free";
   const isWash = mode === "wash";
@@ -200,7 +189,7 @@ export function WorkbenchPage() {
   const isFreeImage = isFree && wb.batchMode === 1;
 
   const commitPrompt = useCallback((next: string) => {
-    fireIpc(Workbench.setWorkbenchField("prompts", next));
+    fireIpc(() => Workbench.setWorkbenchField("prompts", next));
   }, []);
 
   const promptDraft = useSyncedDraft(
@@ -216,7 +205,7 @@ export function WorkbenchPage() {
         promptDraft.flush();
       }
       setPromptResetTick((t) => t + 1);
-      fireIpc(Workbench.setWorkbenchField("batchMode", value));
+      fireIpc(() => Workbench.setWorkbenchField("batchMode", value));
     },
     [promptDraft, wb.prompts],
   );
@@ -224,7 +213,7 @@ export function WorkbenchPage() {
   const useSuffix = Boolean(wb.useSuffix);
   const commitSuffix = useCallback(
     (next: string) => {
-      fireIpc(Prompts.setPromptSuffix(next, useSuffix));
+      fireIpc(() => Prompts.setPromptSuffix(next, useSuffix));
     },
     [useSuffix],
   );
@@ -246,7 +235,7 @@ export function WorkbenchPage() {
     onDrop: (paths) => {
       if (paths.length > 0) {
         promptDraft.flush();
-        fireIpc(Workbench.addWorkbenchSources(paths));
+        fireIpc(() => Workbench.addWorkbenchSources(paths));
       }
     },
   });
@@ -277,7 +266,7 @@ export function WorkbenchPage() {
       if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
         if (!wb.running && wb.canStart) {
           e.preventDefault();
-          fireIpc(start());
+          fireIpc(() => start());
         }
       }
     };
@@ -311,7 +300,7 @@ export function WorkbenchPage() {
 
     const applyTemplate = (label: string) => {
       setPromptResetTick((t) => t + 1);
-      fireIpc(Workbench.applyWorkbenchPrompt(label));
+      fireIpc(() => Workbench.applyWorkbenchPrompt(label));
     };
 
     const toMenuItem = (item: PromptOptionDTO, prefix: string, idx: number): MenuActionItem => {
@@ -479,7 +468,7 @@ export function WorkbenchPage() {
           size="small"
           className="min-w-0 flex-1"
           onValueChange={(value) =>
-            fireIpc(Workbench.setOutputSize(value, "", ""))
+            fireIpc(() => Workbench.setOutputSize(value, "", ""))
           }
         />
         <Tooltip content={outputCapsTooltip} side="top">
@@ -488,7 +477,7 @@ export function WorkbenchPage() {
             data-testid="wb-output-caps-sync-btn"
             aria-label={`同步${platform}网页输出尺寸`}
             disabled={Boolean(wb.running || wb.outputCapsSyncing)}
-            onClick={() => fireIpc(Workbench.syncOutputCaps(platform))}
+            onClick={() => fireIpc(() => Workbench.syncOutputCaps(platform))}
             className={cn(
               "relative flex size-[26px] shrink-0 cursor-pointer items-center justify-center rounded-[8px] border transition-colors disabled:cursor-not-allowed disabled:opacity-40",
               isLiveOutputCaps
@@ -529,7 +518,7 @@ export function WorkbenchPage() {
                     aria-checked={active}
                     data-testid={`wb-output-res-${res}`}
                     disabled={Boolean(wb.running)}
-                    onClick={() => fireIpc(Workbench.setOutputResolution(res))}
+                    onClick={() => fireIpc(() => Workbench.setOutputResolution(res))}
                     className={cn(
                       "tnum flex h-full flex-1 cursor-pointer items-center justify-center rounded-[6px] px-1.5 text-[11px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-45",
                       active
@@ -553,7 +542,7 @@ export function WorkbenchPage() {
               size="small"
               className="min-w-0 flex-1"
               onValueChange={(value) =>
-                fireIpc(Workbench.setOutputResolution(value))
+                fireIpc(() => Workbench.setOutputResolution(value))
               }
             />
           )}
@@ -661,7 +650,7 @@ export function WorkbenchPage() {
                             aria-label="减少生成次数"
                             disabled={Boolean(wb.running) || repeatCount <= 1}
                             onClick={() =>
-                              fireIpc(
+                              fireIpc(() =>
                                 Workbench.setWorkbenchField(
                                   "repeatCount",
                                   String(Math.max(1, repeatCount - 1)),
@@ -684,7 +673,7 @@ export function WorkbenchPage() {
                             aria-label="增加生成次数"
                             disabled={Boolean(wb.running) || repeatCount >= 10}
                             onClick={() =>
-                              fireIpc(
+                              fireIpc(() =>
                                 Workbench.setWorkbenchField(
                                   "repeatCount",
                                   String(Math.min(10, repeatCount + 1)),
@@ -715,7 +704,7 @@ export function WorkbenchPage() {
                           checked={useSuffix}
                           onCheckedChange={(checked) => {
                             suffixDraft.flush();
-                            fireIpc(Prompts.setPromptSuffix(suffixDraft.value, checked));
+                            fireIpc(() => Prompts.setPromptSuffix(suffixDraft.value, checked));
                           }}
                         />
                         <div className="flex min-w-0 flex-1 items-center justify-end gap-1.5">
@@ -725,7 +714,7 @@ export function WorkbenchPage() {
                                 type="button"
                                 onClick={() => {
                                   suffixDraft.flush();
-                                  fireIpc(Prompts.setPromptSuffix(suffixDraft.value, true));
+                                  fireIpc(() => Prompts.setPromptSuffix(suffixDraft.value, true));
                                 }}
                                 className="min-w-0 flex-1 cursor-pointer truncate text-right text-[11px] text-muted transition-colors hover:text-ink"
                               >
@@ -749,7 +738,7 @@ export function WorkbenchPage() {
                                 "border-accent-border bg-accent-soft text-accent hover:bg-accent-soft/80",
                             )}
                             onClick={() =>
-                              fireIpc(Workbench.setWorkbenchField("structuredOpen", "true"))
+                              fireIpc(() => Workbench.setWorkbenchField("structuredOpen", "true"))
                             }
                           />
                         </div>
@@ -790,7 +779,7 @@ export function WorkbenchPage() {
                           size="small"
                           className="flex-1"
                           onValueChange={(value) =>
-                            fireIpc(Workbench.setWorkbenchField("washStyle", value))
+                            fireIpc(() => Workbench.setWorkbenchField("washStyle", value))
                           }
                         />
                       </div>
@@ -818,7 +807,7 @@ export function WorkbenchPage() {
                         onCheckedChange={(checked) => {
                           promptDraft.flush();
                           setPromptResetTick((t) => t + 1);
-                          fireIpc(
+                          fireIpc(() =>
                             Workbench.setWorkbenchField(
                               "skipImages",
                               checked ? "true" : "false",
@@ -884,7 +873,7 @@ export function WorkbenchPage() {
                                 disabled={Boolean(wb.running)}
                                 onClick={() => {
                                   promptDraft.flush();
-                                  fireIpc(Workbench.setWorkbenchField("detachTemplate", ""));
+                                  fireIpc(() => Workbench.setWorkbenchField("detachTemplate", ""));
                                 }}
                                 className="shrink-0 cursor-pointer rounded px-1 py-0.5 text-[11px] font-medium text-muted transition-colors hover:bg-sunken-hover hover:text-ink disabled:cursor-not-allowed disabled:opacity-45"
                               >
@@ -915,7 +904,7 @@ export function WorkbenchPage() {
                                 data-testid="wb-img-prompt-mode-btn"
                                 disabled={Boolean(wb.running)}
                                 onClick={() =>
-                                  fireIpc(
+                                  fireIpc(() =>
                                     Workbench.setWorkbenchField(
                                       "imagePromptMode",
                                       imagePromptMode === "per_line" ? "unified" : "per_line",
@@ -966,7 +955,7 @@ export function WorkbenchPage() {
                               disabled={Boolean(wb.running)}
                               onClick={() => {
                                 promptDraft.flush();
-                                fireIpc(Workbench.pickPromptTextFile());
+                                fireIpc(() => Workbench.pickPromptTextFile());
                               }}
                               className="inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-muted transition-colors hover:bg-sunken-hover hover:text-ink disabled:cursor-not-allowed disabled:opacity-45"
                             >
@@ -1014,7 +1003,7 @@ export function WorkbenchPage() {
                       variant="outline"
                       className="px-2"
                       aria-label={isFission ? "导入主图文件" : "导入图片文件"}
-                      onClick={() => fireIpc(Workbench.pickWorkbenchFiles())}
+                      onClick={() => fireIpc(() => Workbench.pickWorkbenchFiles())}
                     />
                     {!isFission ? (
                       <Button
@@ -1024,7 +1013,7 @@ export function WorkbenchPage() {
                         variant="outline"
                         className="px-2"
                         aria-label="导入图片文件夹"
-                        onClick={() => fireIpc(Workbench.pickWorkbenchFolder())}
+                        onClick={() => fireIpc(() => Workbench.pickWorkbenchFolder())}
                       />
                     ) : null}
                     {sourceCount > 0 ? (
@@ -1034,7 +1023,7 @@ export function WorkbenchPage() {
                           size={24}
                           variant="ghost"
                           aria-label="清空素材"
-                          onClick={() => fireIpc(Workbench.clearWorkbenchSources())}
+                          onClick={() => fireIpc(() => Workbench.clearWorkbenchSources())}
                         />
                       </Tooltip>
                     ) : null}
@@ -1057,7 +1046,7 @@ export function WorkbenchPage() {
                       text="移除已洗"
                       size="xs"
                       variant="ghost"
-                      onClick={() => fireIpc(Workbench.clearWashedWorkbenchSources())}
+                      onClick={() => fireIpc(() => Workbench.clearWashedWorkbenchSources())}
                     />
                   </div>
                 ) : null}
@@ -1072,7 +1061,7 @@ export function WorkbenchPage() {
                     <button
                       type="button"
                       data-testid="wb-sources-dropzone"
-                      onClick={() => fireIpc(Workbench.pickWorkbenchFiles())}
+                      onClick={() => fireIpc(() => Workbench.pickWorkbenchFiles())}
                       className={cn(
                         "flex min-h-[120px] w-full flex-1 cursor-pointer flex-col items-center justify-center gap-1 rounded-[12px] border border-dashed border-strong/80 bg-sunken/70 px-3 text-center transition-colors duration-150 hover:border-accent",
                         isFission && wb.skipImages && "opacity-60",
@@ -1145,13 +1134,13 @@ export function WorkbenchPage() {
                             tabIndex={0}
                             onClick={() => {
                               clearHoverPreview();
-                              fireIpc(Workbench.selectWorkbenchSource(item.index));
+                              fireIpc(() => Workbench.selectWorkbenchSource(item.index));
                             }}
                             onKeyDown={(e) => {
                               if (e.key === "Enter" || e.key === " ") {
                                 e.preventDefault();
                                 clearHoverPreview();
-                                fireIpc(Workbench.selectWorkbenchSource(item.index));
+                                fireIpc(() => Workbench.selectWorkbenchSource(item.index));
                               }
                             }}
                             className={cn(
@@ -1209,7 +1198,7 @@ export function WorkbenchPage() {
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   clearHoverPreview();
-                                  fireIpc(Workbench.removeWorkbenchSource(item.index));
+                                  fireIpc(() => Workbench.removeWorkbenchSource(item.index));
                                 }}
                                 className="absolute top-[3px] right-[3px] flex size-4 cursor-pointer items-center justify-center rounded-full bg-slate-900/65 text-white transition-colors hover:bg-rose-600"
                               >
@@ -1233,7 +1222,7 @@ export function WorkbenchPage() {
                   text={`管理全部 ${sourceCount} 张素材`}
                   size="xs"
                   variant="outline"
-                  onClick={() => fireIpc(Workbench.setGalleryOpen(true))}
+                  onClick={() => fireIpc(() => Workbench.setGalleryOpen(true))}
                   className="mt-2 w-full shrink-0"
                 />
               ) : null}
@@ -1250,7 +1239,7 @@ export function WorkbenchPage() {
                 size="default"
                 icon="square"
                 variant="secondary"
-                onClick={() => fireIpc(Workbench.stopTasks())}
+                onClick={() => fireIpc(() => Workbench.stopTasks())}
                 className="w-full"
               />
             ) : (
@@ -1261,7 +1250,7 @@ export function WorkbenchPage() {
                 icon="play"
                 variant="primary"
                 disabled={!wb.canStart || startingScope !== null}
-                onClick={() => fireIpc(start())}
+                onClick={() => fireIpc(() => start())}
                 className="tnum w-full"
               />
             )}

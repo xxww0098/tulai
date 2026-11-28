@@ -1,9 +1,9 @@
 import { Loader2 } from "lucide-react";
 import { DropdownMenu, Icon, IconButton, Tooltip, TooltipGroup } from "@/components/ui";
 import { cn } from "@/lib/cn";
-import { Rename } from "@/lib/ipc";
+import { Rename, invokeIpc } from "@/lib/ipc";
 import type { RenameStateDTO } from "@/store";
-import { SORT_OPTIONS, runIpc } from "./renameHelpers";
+import { SORT_OPTIONS } from "./renameHelpers";
 
 function AddFolderIcon() {
   return (
@@ -64,13 +64,15 @@ export function RenameFooterBar({ st }: { st: RenameStateDTO }) {
               id: "pick-folder-files",
               label: "导入文件夹内全部文件",
               icon: "folder-tree",
-              onSelect: () => runIpc(() => Rename.renamePickFolder(true)),
+              onSelect: () =>
+                void invokeIpc(() => Rename.renamePickFolder(true), { toastOnError: true }),
             },
             {
               id: "pick-folder-self",
               label: "添加文件夹本身",
               icon: "folder",
-              onSelect: () => runIpc(() => Rename.renamePickFolder(false)),
+              onSelect: () =>
+                void invokeIpc(() => Rename.renamePickFolder(false), { toastOnError: true }),
             },
           ]}
         />
@@ -82,7 +84,7 @@ export function RenameFooterBar({ st }: { st: RenameStateDTO }) {
             type="button"
             disabled={busy}
             aria-label="添加文件"
-            onClick={() => runIpc(() => Rename.renamePickFiles())}
+            onClick={() => void invokeIpc(() => Rename.renamePickFiles(), { toastOnError: true })}
             className="flex size-8 cursor-pointer items-center justify-center rounded-[6px] text-[#5F5F5F] transition-colors hover:bg-sunken hover:text-ink disabled:pointer-events-none disabled:opacity-45 dark:text-muted"
           >
             <AddFileFilledIcon />
@@ -96,7 +98,7 @@ export function RenameFooterBar({ st }: { st: RenameStateDTO }) {
             type="button"
             disabled={busy || rows.length === 0}
             aria-label="清空列表"
-            onClick={() => runIpc(() => Rename.renameClear())}
+            onClick={() => void invokeIpc(() => Rename.renameClear(), { toastOnError: true })}
             className="flex size-8 cursor-pointer items-center justify-center rounded-[6px] text-[#5F5F5F] transition-colors hover:bg-sunken hover:text-ink disabled:pointer-events-none disabled:opacity-45 dark:text-muted"
           >
             <ClearSweepIcon />
@@ -112,7 +114,7 @@ export function RenameFooterBar({ st }: { st: RenameStateDTO }) {
                 size={30}
                 disabled={busy}
                 aria-label="撤销上次"
-                onClick={() => runIpc(() => Rename.renameUndo())}
+                onClick={() => void invokeIpc(() => Rename.renameUndo(), { toastOnError: true })}
               />
               <span
                 aria-hidden="true"
@@ -143,7 +145,10 @@ export function RenameFooterBar({ st }: { st: RenameStateDTO }) {
             id: `sort-${opt.value}`,
             label: opt.label,
             icon: sortValue === opt.value ? "check" : undefined,
-            onSelect: () => runIpc(() => Rename.renameSetField("sortBy", opt.value)),
+            onSelect: () =>
+              void invokeIpc(() => Rename.renameSetField("sortBy", opt.value), {
+                toastOnError: true,
+              }),
           }))}
         />
 
@@ -161,7 +166,7 @@ export function RenameFooterBar({ st }: { st: RenameStateDTO }) {
         type="button"
         data-testid="rename-apply-btn"
         disabled={applyDisabled}
-        onClick={() => runIpc(() => Rename.renameApply())}
+        onClick={() => void invokeIpc(() => Rename.renameApply(), { toastOnError: true })}
         className={cn(
           "tnum inline-flex h-[34px] shrink-0 items-center gap-2 rounded-[5px] px-4 text-[13px] font-medium transition-colors select-none",
           applyDisabled

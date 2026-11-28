@@ -36,7 +36,8 @@ import {
   type LoadingPatternId,
   type PatternSpec,
 } from "@/lib/dotmatrix/config";
-import { Browser, Core, Settings, isMyGoRuntime } from "@/lib/ipc";
+import { Browser, Core, Settings, invokeIpc, isMyGoRuntime } from "@/lib/ipc";
+import { PROVIDERS } from "@/lib/providers";
 import type { BrowserRuntimeUpdateDTO } from "@/mygo";
 import { useSyncedDraft } from "@/lib/useSyncedDraft";
 import {
@@ -145,23 +146,6 @@ const DEFAULT_SETTINGS_STATE: SettingsStateDTO = {
 };
 
 type FlushRegistrar = (fn: () => void) => () => void;
-
-function invokeSafe(call: () => Promise<unknown>, after?: () => Promise<unknown>): Promise<boolean> {
-  try {
-    return Promise.resolve(call())
-      .then(async () => {
-        if (after) await after();
-        return true;
-      })
-      .catch(() => {
-        // Ignore runtime-unavailable rejections outside MyGo WebView (e.g. Vite preview)
-        return false;
-      });
-  } catch {
-    // Ignore synchronous runtime-unavailable errors
-    return Promise.resolve(false);
-  }
-}
 
 function SyncedSettingInput({
   field,
@@ -346,7 +330,7 @@ export function SettingsPage() {
       saveTimerRef.current = null;
     }
     setSaveState("saving");
-    void invokeSafe(() => Settings.setSettingField(field, value), refreshSettings).then((ok) => {
+    void invokeIpc(() => Settings.setSettingField(field, value), { after: refreshSettings }).then((ok) => {
       if (!mountedRef.current) return;
       if (!ok) {
         setSaveState("idle");
@@ -392,13 +376,13 @@ export function SettingsPage() {
       useAppStore.setState((cur) => ({
         settings: cur.settings ? { ...cur.settings, tab: tabNum } : { ...DEFAULT_SETTINGS_STATE, tab: tabNum },
       }));
-      void invokeSafe(() => Settings.setSettingField("tab", String(tabNum)), refreshSettings);
+      void invokeIpc(() => Settings.setSettingField("tab", String(tabNum)), { after: refreshSettings });
     },
     [flushAllDrafts],
   );
 
   const handlePickDir = useCallback((field: "outputPath" | "dlDir") => {
-    void invokeSafe(() => Settings.pickSettingDir(field), refreshSettings);
+    void invokeIpc(() => Settings.pickSettingDir(field), { after: refreshSettings });
   }, []);
 
   const strategyValue = STRATEGY_OPTIONS.some((o) => o.value === st.sendStrategy)
@@ -485,11 +469,11 @@ export function SettingsPage() {
   }, [browserSt.done, browserSt.total, browserSt.speed]);
 
   const handleInstallRuntime = useCallback(() => {
-    void invokeSafe(() => Browser.installBrowserRuntime(), refreshBrowser);
+    void invokeIpc(() => Browser.installBrowserRuntime(), { after: refreshBrowser });
   }, []);
 
   const handleRefreshBrowser = useCallback(() => {
-    void invokeSafe(() => Browser.refreshBrowsers(), refreshBrowser);
+    void invokeIpc(() => Browser.refreshBrowsers(), { after: refreshBrowser });
   }, []);
 
   return (
@@ -602,7 +586,7 @@ export function SettingsPage() {
                           ]}
                           value={sh.dark ? "dark" : "light"}
                           onValueChange={(value) =>
-                            invokeSafe(() => toggleDarkMode(value === "dark"))
+                            void invokeIpc(() => toggleDarkMode(value === "dark"))
                           }
                         />
                       </FormRow>
@@ -935,75 +919,28 @@ export function SettingsPage() {
                     <InsetPillRow>
                       <FormRow label="单日账号上限" hint="填 0 表示不限制">
                         <div className="grid grid-cols-[repeat(auto-fit,minmax(130px,1fr))] gap-2">
-                          <div className="flex flex-col gap-1 rounded-[10px] border border-hairline bg-card p-2">
-                            <span className="text-[11px] font-medium text-muted">豆包</span>
-                            <SyncedSettingInput
-                              field="dailyCapDoubao"
-                              serverValue={String(st.dailyCapDoubao)}
-                              syncKey="dailyCapDoubao"
-                              onCommit={commitSetting}
-                              registerFlush={registerFlush}
-                              numeric
-                              aria-label="豆包单日上限"
-                            />
-                            <span className="tnum text-[10px] text-subtle">
-                              {`免费动态限额 · ${st.concurrencyAuto ? `并发上限 ${st.concurrencyMax}` : "串行 1"}`}
-                            </span>
-                          </div>
-                          <div className="flex flex-col gap-1 rounded-[10px] border border-hairline bg-card p-2">
-                            <span className="text-[11px] font-medium text-muted">千问</span>
-                            <SyncedSettingInput
-                              field="dailyCapQianwen"
-                              serverValue={String(st.dailyCapQianwen)}
-                              syncKey="dailyCapQianwen"
-                              onCommit={commitSetting}
-                              registerFlush={registerFlush}
-                              numeric
-                              aria-label="千问单日上限"
-                            />
-                            <span className="tnum text-[10px] text-subtle">
-                              {`免费 40 积分/周期 · ${st.concurrencyAutoQianwen ? `并发上限 ${st.concurrencyMaxQianwen}` : "串行 1"}`}
-                            </span>
-                          </div>
-                          <div className="flex flex-col gap-1 rounded-[10px] border border-hairline bg-card p-2">
-                            <span className="text-[11px] font-medium text-muted">千问国际</span>
-                            <SyncedSettingInput
-                              field="dailyCapQwenIntl"
-                              serverValue={String(st.dailyCapQwenIntl)}
-                              syncKey="dailyCapQwenIntl"
-                              onCommit={commitSetting}
-                              registerFlush={registerFlush}
-                              numeric
-                              aria-label="千问国际单日上限"
-                            />
-                          </div>
-                          <div className="flex flex-col gap-1 rounded-[10px] border border-hairline bg-card p-2">
-                            <span className="text-[11px] font-medium text-muted">Gemini</span>
-                            <SyncedSettingInput
-                              field="dailyCapGemini"
-                              serverValue={String(st.dailyCapGemini)}
-                              syncKey="dailyCapGemini"
-                              onCommit={commitSetting}
-                              registerFlush={registerFlush}
-                              numeric
-                              aria-label="Gemini单日上限"
-                            />
-                          </div>
-                          <div className="flex flex-col gap-1 rounded-[10px] border border-hairline bg-card p-2">
-                            <span className="text-[11px] font-medium text-muted">即梦</span>
-                            <SyncedSettingInput
-                              field="dailyCapJimeng"
-                              serverValue={String(st.dailyCapJimeng)}
-                              syncKey="dailyCapJimeng"
-                              onCommit={commitSetting}
-                              registerFlush={registerFlush}
-                              numeric
-                              aria-label="即梦单日上限"
-                            />
-                            <span className="tnum text-[10px] text-subtle">
-                              {`单批≤6张 · ${st.concurrencyAutoJimeng ? `并发上限 ${st.concurrencyMaxJimeng}` : "串行 1"}`}
-                            </span>
-                          </div>
+                          {PROVIDERS.map((p) => (
+                            <div
+                              key={p.id}
+                              className="flex flex-col gap-1 rounded-[10px] border border-hairline bg-card p-2"
+                            >
+                              <span className="text-[11px] font-medium text-muted">{p.name}</span>
+                              <SyncedSettingInput
+                                field={p.dailyCapField}
+                                serverValue={String(st[p.settingsDailyCapKey])}
+                                syncKey={p.dailyCapField}
+                                onCommit={commitSetting}
+                                registerFlush={registerFlush}
+                                numeric
+                                aria-label={p.dailyCapLabel}
+                              />
+                              {p.dailyCapHint ? (
+                                <span className="tnum text-[10px] text-subtle">
+                                  {`${p.dailyCapHint} · ${st[p.settingsAutoKey] ? `并发上限 ${st[p.settingsMaxKey]}` : "串行 1"}`}
+                                </span>
+                              ) : null}
+                            </div>
+                          ))}
                         </div>
                       </FormRow>
                     </InsetPillRow>
@@ -1043,10 +980,15 @@ export function SettingsPage() {
                             disabled={browserSt.busy || browserSt.running}
                             onClick={async () => {
                               if (kernelUpdate) {
-                                const ok = await invokeSafe(() => Browser.applyBrowserRuntimeUpdate(kernelUpdate.id), refreshBrowser);
+                                const ok = await invokeIpc(
+                                  () => Browser.applyBrowserRuntimeUpdate(kernelUpdate.id),
+                                  { after: refreshBrowser },
+                                );
                                 if (!ok) setKernelCheck((n) => n + 1);
                               } else {
-                                await invokeSafe(() => Browser.updateBrowserRuntime(), refreshBrowser);
+                                await invokeIpc(() => Browser.updateBrowserRuntime(), {
+                                  after: refreshBrowser,
+                                });
                               }
                             }} />
                         ) : null}
@@ -1265,7 +1207,7 @@ export function SettingsPage() {
                           variant="outline"
                           busy={Boolean(upd.checking)}
                           disabled={Boolean(upd.downloading)}
-                          onClick={() => invokeSafe(() => Core.updateAction("check"))}
+                          onClick={() => void invokeIpc(() => Core.updateAction("check"))}
                         />
                         {upd.version ? (
                           <Button
@@ -1282,7 +1224,7 @@ export function SettingsPage() {
                             variant="primary"
                             busy={Boolean(upd.downloading)}
                             disabled={Boolean(upd.downloading || upd.deferred)}
-                            onClick={() => invokeSafe(() => Core.updateAction("install"))}
+                            onClick={() => void invokeIpc(() => Core.updateAction("install"))}
                           />
                         ) : null}
                       </div>
@@ -1404,7 +1346,7 @@ export function SettingsPage() {
                                   text={updateProg.phase === "deferred" ? "取消等待" : "取消"}
                                   size="xs"
                                   variant="ghost"
-                                  onClick={() => invokeSafe(() => Core.updateAction("cancel"))}
+                                  onClick={() => void invokeIpc(() => Core.updateAction("cancel"))}
                                 />
                               ) : null}
                             </div>

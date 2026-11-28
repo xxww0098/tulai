@@ -3,9 +3,9 @@ import { RenameFooterBar } from "@/components/rename/RenameFooterBar";
 import { RenameModeTabs } from "@/components/rename/RenameModeTabs";
 import { RenamePreviewTable } from "@/components/rename/RenamePreviewTable";
 import { RenameRulePanels } from "@/components/rename/RenameRulePanels";
-import { EMPTY_RENAME_STATE, runIpc } from "@/components/rename/renameHelpers";
+import { EMPTY_RENAME_STATE } from "@/components/rename/renameHelpers";
 import { DropZoneOverlay } from "@/components/ui";
-import { Rename, useFileDrop } from "@/lib/ipc";
+import { Rename, invokeIpc, useFileDrop } from "@/lib/ipc";
 import { showToast, usePageLoading, useRename } from "@/store";
 
 export function RenamePage() {
@@ -17,7 +17,7 @@ export function RenamePage() {
     enabled: !Boolean(st.busy),
     onDrop: (paths) => {
       if (paths.length > 0) {
-        runIpc(() => Rename.renameIngestPaths(paths));
+        void invokeIpc(() => Rename.renameIngestPaths(paths), { toastOnError: true });
       }
     },
   });
@@ -57,7 +57,7 @@ export function RenamePage() {
         .filter((p): p is string => Boolean(p));
       if (paths.length > 0) {
         e.preventDefault();
-        runIpc(() => Rename.renameIngestPaths(paths));
+        void invokeIpc(() => Rename.renameIngestPaths(paths), { toastOnError: true });
         return;
       }
     }
@@ -69,7 +69,7 @@ export function RenamePage() {
       .filter((l) => /^(\/|[A-Za-z]:[\\/]|\\\\)/.test(l));
     if (lines.length > 0) {
       e.preventDefault();
-      runIpc(() => Rename.renameIngestPaths(lines));
+      void invokeIpc(() => Rename.renameIngestPaths(lines), { toastOnError: true });
     }
   };
 

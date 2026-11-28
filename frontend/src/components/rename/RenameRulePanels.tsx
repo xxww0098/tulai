@@ -9,7 +9,7 @@ import {
   Tooltip,
 } from "@/components/ui";
 import { cn } from "@/lib/cn";
-import { Rename } from "@/lib/ipc";
+import { Rename, invokeIpc } from "@/lib/ipc";
 import { useSyncedDraft } from "@/lib/useSyncedDraft";
 import { showToast, type RenameRuleDTO, type RenameStateDTO } from "@/store";
 import {
@@ -22,7 +22,6 @@ import {
   isRegexFind,
   resolveInsertTab,
   resolvePositionValue,
-  runIpc,
   toggleRegexFind,
 } from "./renameHelpers";
 
@@ -80,16 +79,18 @@ function RenameRuleRow({
     const nextTpl = patch.template ?? rule.template;
     const nextCount = patch.count ?? countRef.current;
     const nextOffset = patch.offset ?? offsetRef.current;
-    runIpc(() =>
-      Rename.renameSetRule(
-        rule.index,
-        nextFind,
-        nextWith,
-        nextText,
-        nextTpl,
-        nextCount,
-        nextOffset,
-      ),
+    void invokeIpc(
+      () =>
+        Rename.renameSetRule(
+          rule.index,
+          nextFind,
+          nextWith,
+          nextText,
+          nextTpl,
+          nextCount,
+          nextOffset,
+        ),
+      { toastOnError: true },
     );
   };
 
@@ -338,7 +339,9 @@ function RenameRuleRow({
             size={24}
             disabled={busy}
             aria-label="删除规则"
-            onClick={() => runIpc(() => Rename.renameRemoveRule(rule.index))}
+            onClick={() =>
+              void invokeIpc(() => Rename.renameRemoveRule(rule.index), { toastOnError: true })
+            }
           />
         </Tooltip>
       ) : null}
@@ -414,25 +417,25 @@ export function RenameRulePanels({
   const insertIndexDraft = useSyncedDraft(
     String(st.index ?? 1),
     "rn-insert-index",
-    (val) => runIpc(() => Rename.renameSetField("index", val)),
+    (val) => void invokeIpc(() => Rename.renameSetField("index", val), { toastOnError: true }),
     { debounceMs: 90 },
   );
   const insertTextDraft = useSyncedDraft(
     st.text || "",
     "rn-insert-text",
-    (val) => runIpc(() => Rename.renameSetField("text", val)),
+    (val) => void invokeIpc(() => Rename.renameSetField("text", val), { toastOnError: true }),
     { debounceMs: 90 },
   );
   const insertPrefixDraft = useSyncedDraft(
     st.prefix || "",
     "rn-insert-prefix",
-    (val) => runIpc(() => Rename.renameSetField("prefix", val)),
+    (val) => void invokeIpc(() => Rename.renameSetField("prefix", val), { toastOnError: true }),
     { debounceMs: 90 },
   );
   const insertSuffixDraft = useSyncedDraft(
     st.suffix || "",
     "rn-insert-suffix",
-    (val) => runIpc(() => Rename.renameSetField("suffix", val)),
+    (val) => void invokeIpc(() => Rename.renameSetField("suffix", val), { toastOnError: true }),
     { debounceMs: 90 },
   );
 
@@ -440,19 +443,19 @@ export function RenameRulePanels({
   const numPrefixDraft = useSyncedDraft(
     st.numPrefix || "",
     "rn-num-prefix",
-    (val) => runIpc(() => Rename.renameSetField("numPrefix", val)),
+    (val) => void invokeIpc(() => Rename.renameSetField("numPrefix", val), { toastOnError: true }),
     { debounceMs: 90 },
   );
   const numSuffixDraft = useSyncedDraft(
     st.numSuffix || "",
     "rn-num-suffix",
-    (val) => runIpc(() => Rename.renameSetField("numSuffix", val)),
+    (val) => void invokeIpc(() => Rename.renameSetField("numSuffix", val), { toastOnError: true }),
     { debounceMs: 90 },
   );
   const numStartDraft = useSyncedDraft(
     String(st.numStart ?? 1),
     "rn-num-start",
-    (val) => runIpc(() => Rename.renameSetField("numStart", val)),
+    (val) => void invokeIpc(() => Rename.renameSetField("numStart", val), { toastOnError: true }),
     { debounceMs: 90 },
   );
   const numWidthDraft = useSyncedDraft(
@@ -460,7 +463,9 @@ export function RenameRulePanels({
     "rn-num-width",
     (val) => {
       const parsed = Math.max(0, Number.parseInt(val, 10) || 0);
-      runIpc(() => Rename.renameSetField("numWidth", String(parsed)));
+      void invokeIpc(() => Rename.renameSetField("numWidth", String(parsed)), {
+        toastOnError: true,
+      });
     },
     { debounceMs: 90 },
   );
@@ -469,25 +474,25 @@ export function RenameRulePanels({
   const aiPromptDraft = useSyncedDraft(
     st.aiPrompt || "",
     "rn-ai-prompt",
-    (val) => runIpc(() => Rename.renameSetField("aiPrompt", val)),
+    (val) => void invokeIpc(() => Rename.renameSetField("aiPrompt", val), { toastOnError: true }),
     { debounceMs: 90 },
   );
   const aiUrlDraft = useSyncedDraft(
     st.aiUrl || "",
     "rn-ai-url",
-    (val) => runIpc(() => Rename.renameSetField("aiUrl", val)),
+    (val) => void invokeIpc(() => Rename.renameSetField("aiUrl", val), { toastOnError: true }),
     { debounceMs: 90 },
   );
   const aiKeyDraft = useSyncedDraft(
     st.aiKey || "",
     "rn-ai-key",
-    (val) => runIpc(() => Rename.renameSetField("aiKey", val)),
+    (val) => void invokeIpc(() => Rename.renameSetField("aiKey", val), { toastOnError: true }),
     { debounceMs: 90 },
   );
   const aiModelDraft = useSyncedDraft(
     st.aiModel || "",
     "rn-ai-model",
-    (val) => runIpc(() => Rename.renameSetField("aiModel", val)),
+    (val) => void invokeIpc(() => Rename.renameSetField("aiModel", val), { toastOnError: true }),
     { debounceMs: 90 },
   );
 
@@ -512,7 +517,7 @@ export function RenameRulePanels({
     activeNumFormat !== "阿拉伯数字";
 
   const handleSelectNumFormat = (fmt: string) => {
-    runIpc(() => Rename.renameSetField("numFormat", fmt));
+    void invokeIpc(() => Rename.renameSetField("numFormat", fmt), { toastOnError: true });
     if (
       (fmt === "英文大写" || fmt === "英文小写") &&
       (Number.parseInt(numStartDraft.value, 10) || 0) < 1
@@ -531,24 +536,26 @@ export function RenameRulePanels({
     if (kind === "文本") {
       if (st.prefix) insertPrefixDraft.setValue("", true);
       if (st.suffix) insertSuffixDraft.setValue("", true);
-      runIpc(() => Rename.renameSetField("insertKind", "文本"));
+      void invokeIpc(() => Rename.renameSetField("insertKind", "文本"), { toastOnError: true });
     } else if (kind === "序号") {
       if (st.prefix) insertPrefixDraft.setValue("", true);
       if (st.suffix) insertSuffixDraft.setValue("", true);
-      runIpc(() => Rename.renameSetField("insertKind", "序号"));
+      void invokeIpc(() => Rename.renameSetField("insertKind", "序号"), { toastOnError: true });
     } else {
-      runIpc(() => Rename.renameSetField("insertKind", activeAttrKind));
+      void invokeIpc(() => Rename.renameSetField("insertKind", activeAttrKind), {
+        toastOnError: true,
+      });
     }
   };
 
   const triggerAISuggest = () => {
     aiPromptDraft.flush();
     if (!st.aiUrl.trim() || !st.aiKey.trim() || !st.aiModel.trim()) {
-      runIpc(() => Rename.renameSetField("aiSettings", "true"));
+      void invokeIpc(() => Rename.renameSetField("aiSettings", "true"), { toastOnError: true });
       showToast("请先填写模型接口地址、API Key 和模型名称", "warning");
       return;
     }
-    runIpc(() => Rename.renameSuggestAI());
+    void invokeIpc(() => Rename.renameSuggestAI(), { toastOnError: true });
   };
 
   // Mode 1 (手动编辑) has its own ultra-slim centered tip strip matching screenshot 5
@@ -607,13 +614,16 @@ export function RenameRulePanels({
               checked={Boolean(st.includeExt)}
               disabled={busy}
               onCheckedChange={(checked) =>
-                runIpc(() => Rename.renameSetField("includeExt", checked ? "true" : "false"))
+                void invokeIpc(
+                  () => Rename.renameSetField("includeExt", checked ? "true" : "false"),
+                  { toastOnError: true },
+                )
               }
             />
             <button
               type="button"
               disabled={busy}
-              onClick={() => runIpc(() => Rename.renameAddRule())}
+              onClick={() => void invokeIpc(() => Rename.renameAddRule(), { toastOnError: true })}
               className="inline-flex h-[32px] cursor-pointer items-center gap-1.5 rounded-[5px] border border-[#8BA3EA] bg-card px-3 text-xs font-medium text-[#4169E1] transition-colors hover:bg-[#F5F8FF] disabled:pointer-events-none disabled:opacity-45 dark:border-accent-border dark:text-accent dark:hover:bg-accent-soft"
             >
               <Icon name="plus" size={14} />
@@ -658,8 +668,9 @@ export function RenameRulePanels({
                 type="button"
                 data-testid="rename-ai-settings-btn"
                 onClick={() =>
-                  runIpc(() =>
-                    Rename.renameSetField("aiSettings", st.aiSettings ? "false" : "true"),
+                  void invokeIpc(
+                    () => Rename.renameSetField("aiSettings", st.aiSettings ? "false" : "true"),
+                    { toastOnError: true },
                   )
                 }
                 className="group inline-flex min-w-[136px] max-w-[240px] cursor-pointer items-center justify-between gap-3 border-b border-[#8C8C8C] pb-1 text-[13px] text-[#1F2937] transition-colors hover:border-[#374151] dark:border-strong dark:text-ink dark:hover:border-muted"
@@ -747,12 +758,14 @@ export function RenameRulePanels({
                   aiUrlDraft.flush();
                   aiKeyDraft.flush();
                   aiModelDraft.flush();
-                  runIpc(() =>
-                    Rename.renameSaveAIModel(
-                      aiUrlDraft.value,
-                      aiKeyDraft.value,
-                      aiModelDraft.value,
-                    ),
+                  void invokeIpc(
+                    () =>
+                      Rename.renameSaveAIModel(
+                        aiUrlDraft.value,
+                        aiKeyDraft.value,
+                        aiModelDraft.value,
+                      ),
+                    { toastOnError: true },
                   );
                 }}
               />
@@ -785,7 +798,11 @@ export function RenameRulePanels({
                 disabled={busy}
                 tone="rose"
                 testIdPrefix="rename-insert-pos"
-                onChange={(pos) => runIpc(() => Rename.renameSetField("position", pos))}
+                onChange={(pos) =>
+                  void invokeIpc(() => Rename.renameSetField("position", pos), {
+                    toastOnError: true,
+                  })
+                }
               />
             </div>
           </div>
@@ -1009,7 +1026,9 @@ export function RenameRulePanels({
                   icon: activeAttrKind === opt.value ? "check" : undefined,
                   onSelect: () => {
                     setLastAttrKind(opt.value);
-                    runIpc(() => Rename.renameSetField("insertKind", opt.value));
+                    void invokeIpc(() => Rename.renameSetField("insertKind", opt.value), {
+                      toastOnError: true,
+                    });
                   },
                 }))}
               />

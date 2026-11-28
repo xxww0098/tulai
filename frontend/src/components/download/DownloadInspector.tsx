@@ -1,6 +1,6 @@
 import { BentoCard, InsetPillRow, OutlineBadge, StatusBadge } from "@/components/primitives";
 import { Button, Icon, IconButton, Progress } from "@/components/ui";
-import { Core, Download } from "@/lib/ipc";
+import { Core, Download, invokeIpc } from "@/lib/ipc";
 import type { DownloadTaskDTO } from "@/store";
 import {
   computeTaskETA,
@@ -17,7 +17,6 @@ import {
   isTaskQueued,
   isValidHttpUrl,
   resolvedTaskTone,
-  runIpc,
   taskFraction,
   taskProgressTone,
 } from "./downloadFormat";
@@ -130,8 +129,9 @@ export function DownloadInspector({
                 <button
                   type="button"
                   onClick={() =>
-                    runIpc(() =>
-                      task.dir ? Core.openPath(task.dir) : Download.downloadOpenDir(),
+                    void invokeIpc(
+                      () => (task.dir ? Core.openPath(task.dir) : Download.downloadOpenDir()),
+                      { toastOnError: true },
                     )
                   }
                   className="inline-flex cursor-pointer items-center gap-1 text-[10.5px] font-medium text-accent hover:underline"
@@ -191,7 +191,11 @@ export function DownloadInspector({
                   variant="outline"
                   busy={browserBusy}
                   disabled={browserBusy}
-                  onClick={() => runIpc(() => Download.openDownloadBrowser(task.url))}
+                  onClick={() =>
+                    void invokeIpc(() => Download.openDownloadBrowser(task.url), {
+                      toastOnError: true,
+                    })
+                  }
                 />
               </div>
             ) : null}
@@ -207,7 +211,11 @@ export function DownloadInspector({
             size="xs"
             icon="pause"
             variant="outline"
-            onClick={() => runIpc(() => Download.downloadRowAction(task.id, "pause"))}
+            onClick={() =>
+              void invokeIpc(() => Download.downloadRowAction(task.id, "pause"), {
+                toastOnError: true,
+              })
+            }
           />
         ) : null}
         {paused ? (
@@ -216,7 +224,11 @@ export function DownloadInspector({
             size="xs"
             icon="play"
             variant="primary"
-            onClick={() => runIpc(() => Download.downloadRowAction(task.id, "resume"))}
+            onClick={() =>
+              void invokeIpc(() => Download.downloadRowAction(task.id, "resume"), {
+                toastOnError: true,
+              })
+            }
           />
         ) : null}
         {failed || canceled || done ? (
@@ -225,7 +237,11 @@ export function DownloadInspector({
             size="xs"
             icon="refresh-cw"
             variant={failed ? "primary" : "outline"}
-            onClick={() => runIpc(() => Download.downloadRowAction(task.id, "retry"))}
+            onClick={() =>
+              void invokeIpc(() => Download.downloadRowAction(task.id, "retry"), {
+                toastOnError: true,
+              })
+            }
           />
         ) : null}
         {hasValidPath ? (
@@ -235,14 +251,22 @@ export function DownloadInspector({
               size="xs"
               icon="external-link"
               variant="secondary"
-              onClick={() => runIpc(() => Download.downloadRowAction(task.id, "open"))}
+              onClick={() =>
+                void invokeIpc(() => Download.downloadRowAction(task.id, "open"), {
+                  toastOnError: true,
+                })
+              }
             />
             <Button
               text="定位"
               size="xs"
               icon="folder-open"
               variant="secondary"
-              onClick={() => runIpc(() => Download.downloadRowAction(task.id, "reveal"))}
+              onClick={() =>
+                void invokeIpc(() => Download.downloadRowAction(task.id, "reveal"), {
+                  toastOnError: true,
+                })
+              }
             />
           </>
         ) : null}
@@ -252,7 +276,11 @@ export function DownloadInspector({
             size="xs"
             icon="ban"
             variant="ghost"
-            onClick={() => runIpc(() => Download.downloadRowAction(task.id, "cancel"))}
+            onClick={() =>
+              void invokeIpc(() => Download.downloadRowAction(task.id, "cancel"), {
+                toastOnError: true,
+              })
+            }
           />
         ) : null}
         <Button
@@ -260,7 +288,11 @@ export function DownloadInspector({
           size="xs"
           icon="trash-2"
           variant="ghost"
-          onClick={() => runIpc(() => Download.downloadRowAction(task.id, "remove"))}
+          onClick={() =>
+            void invokeIpc(() => Download.downloadRowAction(task.id, "remove"), {
+              toastOnError: true,
+            })
+          }
           className="ml-auto hover:text-status-danger"
         />
       </div>
