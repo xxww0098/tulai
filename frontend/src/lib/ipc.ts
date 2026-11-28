@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
-import { isCallError, isMyGo, onFileDrop as mygoOnFileDrop } from "mygo-runtime";
+import { isCallError, isMyGo, onFileDrop as mygoOnFileDrop, runtime } from "mygo-runtime";
 import { pushToast } from "@/components/ui/Toaster";
 import {
   Browser,
@@ -45,6 +45,14 @@ export function isMyGoRuntime(): boolean {
     return isMyGo();
   } catch {
     return false;
+  }
+}
+
+export function getRuntimePlatform(): string {
+  try {
+    return isMyGo() ? runtime().platform : "";
+  } catch {
+    return "";
   }
 }
 

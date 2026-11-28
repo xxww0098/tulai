@@ -1,4 +1,4 @@
-import { isMyGo, runtime } from "mygo-runtime";
+import { getRuntimePlatform } from "@/lib/ipc";
 
 let cachedMediaOrigin = "";
 
@@ -10,12 +10,8 @@ export function setMediaOrigin(origin: string | undefined): void {
 
 export function getMediaOrigin(): string {
   if (cachedMediaOrigin) return cachedMediaOrigin;
-  try {
-    if (isMyGo() && runtime().platform === "win32") {
-      return "http://tulaimedia.localhost";
-    }
-  } catch {
-    // Running outside MyGo (e.g. Vite browser preview or Vitest)
+  if (getRuntimePlatform() === "win32") {
+    return "http://tulaimedia.localhost";
   }
   return "tulaimedia://localhost";
 }
