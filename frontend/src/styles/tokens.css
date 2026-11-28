@@ -8,6 +8,8 @@
   --bg-rail-hover: #E2E5EB;
   --bg-rail-active: #FFFFFF;
   --border-rail: #E2E6EC;
+  --border-rail-active: #DFE3EA;
+  --border-rail-submenu: #D8DDE6;
   --rail-text: #0F172A;
   --rail-muted: #475569;
 
@@ -130,6 +132,8 @@
   --bg-rail-hover: #171E2C;
   --bg-rail-active: #1D2536;
   --border-rail: #1D2536;
+  --border-rail-active: #263147;
+  --border-rail-submenu: #1E273B;
   --rail-text: #F1F5F9;
   --rail-muted: #94A3B8;
 
@@ -200,6 +204,8 @@
   --color-rail-hover: var(--bg-rail-hover);
   --color-rail-active: var(--bg-rail-active);
   --color-rail-border: var(--border-rail);
+  --color-rail-active-border: var(--border-rail-active);
+  --color-rail-submenu-border: var(--border-rail-submenu);
   --color-card: var(--bg-card);
   --color-card-header: var(--bg-card-header);
   --color-sunken: var(--bg-sunken);
