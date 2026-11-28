@@ -1,13 +1,19 @@
+import { useCallback } from "react";
 import { BentoCard, InsetPillRow, PillToggle } from "@/components/primitives";
 import { Badge, Button, Dialog, Progress } from "@/components/ui";
 import { normalizeInstallProgress } from "@/lib/browserRuntime";
 import { cn } from "@/lib/cn";
 import { PROVIDER_NAMES } from "@/lib/providers";
+import { useEscapeHandler } from "@/lib/shortcuts";
 import { closeWizardModal, runWizardAction, useWizard } from "@/store";
 
 export function WizardView() {
   const st = useWizard();
   const dlProgress = normalizeInstallProgress(st.runtimePercent);
+  const handleClose = useCallback(() => {
+    void closeWizardModal();
+  }, []);
+  useEscapeHandler("wizard-dialog", Boolean(st.on), handleClose, 40);
 
   return (
     <Dialog
