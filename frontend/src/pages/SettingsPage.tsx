@@ -83,13 +83,13 @@ export function SettingsPage() {
     };
   }, [flushAllDrafts]);
 
-  const commitSetting = useCallback((field: string, value: string) => {
+  const runSettingSave = useCallback((action: () => Promise<void>) => {
     if (saveTimerRef.current !== null) {
       clearTimeout(saveTimerRef.current);
       saveTimerRef.current = null;
     }
     setSaveState("saving");
-    void invokeIpc(() => Settings.setSettingField(field, value), { after: refreshSettings }).then((ok) => {
+    void invokeIpc(action, { after: refreshSettings }).then((ok) => {
       if (!mountedRef.current) return;
       if (!ok) {
         setSaveState("idle");
@@ -104,6 +104,17 @@ export function SettingsPage() {
       }, 1800);
     });
   }, []);
+
+  const commitSetting = useCallback(
+    (field: string, value: string) => runSettingSave(() => Settings.setSettingField(field, value)),
+    [runSettingSave],
+  );
+
+  const commitProviderSetting = useCallback(
+    (providerId: string, field: string, value: string) =>
+      runSettingSave(() => Settings.setProviderSetting(providerId, field, value)),
+    [runSettingSave],
+  );
 
   const activeDotEffect = getDotMatrixEffectSpec(
     settingsSlice ? st.dotMatrixEffect : sh.dotMatrixEffect,
@@ -251,6 +262,7 @@ export function SettingsPage() {
                 <AccountsTasksTab
                   st={st}
                   commitSetting={commitSetting}
+                  commitProviderSetting={commitProviderSetting}
                   registerFlush={registerFlush}
                 />
               ) : null}

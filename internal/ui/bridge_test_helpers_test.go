@@ -1,6 +1,10 @@
 package ui
 
-import "context"
+import (
+	"context"
+
+	"github.com/xxww0098/tulai/internal/provider"
+)
 
 func getBrowserStateBridge() BrowserStateDTO {
 	return (&BrowserService{app: getApp()}).GetBrowserState(context.Background())
@@ -60,6 +64,10 @@ func getSettingsStateBridge() SettingsStateDTO {
 
 func setSettingFieldBridge(field, value string) {
 	(&SettingsService{app: getApp()}).SetSettingField(context.Background(), field, value)
+}
+
+func setProviderSettingBridge(id provider.ID, field, value string) {
+	(&SettingsService{app: getApp()}).SetProviderSetting(context.Background(), string(id), field, value)
 }
 
 func saveSettingsNowBridge() {

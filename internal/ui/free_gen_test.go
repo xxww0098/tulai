@@ -10,6 +10,7 @@ import (
 	"golang.org/x/text/encoding/unicode"
 
 	"github.com/xxww0098/tulai/internal/prompts"
+	"github.com/xxww0098/tulai/internal/provider"
 	"github.com/xxww0098/tulai/internal/store"
 	"github.com/xxww0098/tulai/internal/tasks"
 )
@@ -184,7 +185,7 @@ func TestImportPromptTextFileAndQianwenNativeRatio(t *testing.T) {
 	svc.SetOutputSize(ctx, "16:9（宽屏）", "", "")
 
 	wbQ := svc.GetWorkbenchState(ctx)
-	if !wbQ.Qianwen || wbQ.OutputPreset != "16:9（宽屏）" || wbQ.OutputRatio != "16:9" {
+	if !wbQ.EnabledProviders[string(provider.Qianwen)] || wbQ.OutputPreset != "16:9（宽屏）" || wbQ.OutputRatio != "16:9" {
 		t.Fatalf("unexpected Qianwen output ratio state: preset=%q ratio=%q", wbQ.OutputPreset, wbQ.OutputRatio)
 	}
 	qOpts := a.taskOptions([]string{"千问"}, []string{"多啦A梦"}, nil)

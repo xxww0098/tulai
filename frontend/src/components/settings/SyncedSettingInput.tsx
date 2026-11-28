@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { Input, type InputProps } from "@/components/ui";
 import { cn } from "@/lib/cn";
+import { buildDefaultProviderSettings } from "@/lib/providers";
 import { useSyncedDraft } from "@/lib/useSyncedDraft";
 import type { SettingsStateDTO } from "@/store";
 
@@ -27,24 +28,16 @@ export const DEFAULT_SETTINGS_STATE: SettingsStateDTO = {
   downloadRateKb: 0,
   removeWatermark: false,
   autoDeleteHistory: false,
-  concurrencyAuto: false,
-  concurrencyMax: 2,
-  concurrencyAutoQianwen: false,
-  concurrencyMaxQianwen: 2,
-  concurrencyAutoQwenIntl: false,
-  concurrencyMaxQwenIntl: 2,
-  concurrencyAutoGemini: false,
-  concurrencyMaxGemini: 2,
-  concurrencyAutoJimeng: false,
-  concurrencyMaxJimeng: 2,
+  providers: buildDefaultProviderSettings({
+    doubao: { concurrencyAuto: false, dailyCap: 0 },
+    qianwen: { concurrencyAuto: false, dailyCap: 0 },
+    qwen_intl: { concurrencyAuto: false, dailyCap: 100 },
+    gemini: { concurrencyAuto: false, dailyCap: 100 },
+    jimeng: { concurrencyAuto: false, dailyCap: 100 },
+  }),
   sendStrategy: "顺序循环",
   retryCount: 0,
   sendWait: 0,
-  dailyCapDoubao: 0,
-  dailyCapQianwen: 0,
-  dailyCapQwenIntl: 100,
-  dailyCapGemini: 100,
-  dailyCapJimeng: 100,
   waitBefore: 0,
   waitResult: true,
   waitResultSeconds: 60,

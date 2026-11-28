@@ -16,7 +16,6 @@ func TestAllOrderAndMetadataUniqueness(t *testing.T) {
 	seenNames := map[string]bool{}
 	seenCapKeys := map[string]bool{}
 	seenOutKeys := map[string]bool{}
-	seenFields := map[string]bool{}
 
 	for i, s := range all {
 		if s.ID != wantIDs[i] || s.Name != wantNames[i] {
@@ -32,13 +31,6 @@ func TestAllOrderAndMetadataUniqueness(t *testing.T) {
 		seenNames[s.Name] = true
 		seenCapKeys[s.DailyCapSettingKey()] = true
 		seenOutKeys[s.OutputCapsSettingKey()] = true
-
-		for _, f := range []string{s.ConcurrencyAutoField, s.ConcurrencyMaxField, s.DailyCapField} {
-			if f == "" || seenFields[f] {
-				t.Fatalf("invalid or duplicate setting field %q in %s", f, s.ID)
-			}
-			seenFields[f] = true
-		}
 	}
 	if !slices.Equal(Names(), wantNames) {
 		t.Fatalf("Names() = %v, want %v", Names(), wantNames)
@@ -164,40 +156,24 @@ func TestHostURLAndRegionBlockedHelpers(t *testing.T) {
 	}
 }
 
-func TestParseSettingField(t *testing.T) {
+func TestParseSettingKind(t *testing.T) {
 	cases := []struct {
-		field  string
-		wantID ID
-		kind   SettingKind
-		ok     bool
+		field string
+		kind  SettingKind
+		ok    bool
 	}{
-		{"concurrencyAuto", Doubao, SettingConcurrencyAuto, true},
-		{"concurrencyMax", Doubao, SettingConcurrencyMax, true},
-		{"concurrencyAutoDoubao", Doubao, SettingConcurrencyAuto, true},
-		{"concurrencyMaxDoubao", Doubao, SettingConcurrencyMax, true},
-		{"dailyCapDoubao", Doubao, SettingDailyCap, true},
-		{"concurrencyAutoQianwen", Qianwen, SettingConcurrencyAuto, true},
-		{"concurrencyMaxQianwen", Qianwen, SettingConcurrencyMax, true},
-		{"dailyCapQianwen", Qianwen, SettingDailyCap, true},
-		{"concurrencyAutoQwenIntl", QwenIntl, SettingConcurrencyAuto, true},
-		{"concurrencyMaxQwenIntl", QwenIntl, SettingConcurrencyMax, true},
-		{"dailyCapQwenIntl", QwenIntl, SettingDailyCap, true},
-		{"concurrencyAutoGemini", Gemini, SettingConcurrencyAuto, true},
-		{"concurrencyMaxGemini", Gemini, SettingConcurrencyMax, true},
-		{"dailyCapGemini", Gemini, SettingDailyCap, true},
-		{"concurrencyAutoJimeng", Jimeng, SettingConcurrencyAuto, true},
-		{"concurrencyMaxJimeng", Jimeng, SettingConcurrencyMax, true},
-		{"dailyCapJimeng", Jimeng, SettingDailyCap, true},
-		{"outputPath", "", "", false},
-		{"", "", "", false},
+		{"concurrencyAuto", SettingConcurrencyAuto, true},
+		{"concurrencyMax", SettingConcurrencyMax, true},
+		{"dailyCap", SettingDailyCap, true},
+		{"concurrencyAutoDoubao", "", false},
+		{"dailyCapJimeng", "", false},
+		{"outputPath", "", false},
+		{"", "", false},
 	}
 	for _, tc := range cases {
-		got, ok := ParseSettingField(tc.field)
-		if ok != tc.ok {
-			t.Fatalf("ParseSettingField(%q) ok = %v, want %v", tc.field, ok, tc.ok)
-		}
-		if ok && (got.Provider.ID != tc.wantID || got.Kind != tc.kind) {
-			t.Fatalf("ParseSettingField(%q) = (%s, %s), want (%s, %s)", tc.field, got.Provider.ID, got.Kind, tc.wantID, tc.kind)
+		got, ok := ParseSettingKind(tc.field)
+		if ok != tc.ok || got != tc.kind {
+			t.Fatalf("ParseSettingKind(%q) = (%s, %v), want (%s, %v)", tc.field, got, ok, tc.kind, tc.ok)
 		}
 	}
 }

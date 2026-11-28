@@ -14,41 +14,34 @@ type SettingsService struct {
 	app *App
 }
 
+// ProviderSettingDTO carries per-provider concurrency and daily-cap settings keyed by provider.ID.
+type ProviderSettingDTO struct {
+	ConcurrencyAuto bool `json:"concurrencyAuto"`
+	ConcurrencyMax  int  `json:"concurrencyMax"`
+	DailyCap        int  `json:"dailyCap"`
+}
+
 // SettingsStateDTO represents all configurable application preferences.
 type SettingsStateDTO struct {
-	Tab                int    `json:"tab"` // 0: 常规与输出 1: 账号与任务 2: 网络与高级 3: 关于与更新
-	OutputPath         string `json:"outputPath"`
-	ResolvedOutput     string `json:"resolvedOutput"`
-	GenAutoNumber      bool   `json:"genAutoNumber"`
-	WashAutoNumber     bool   `json:"washAutoNumber"`
-	NumPrefix          string `json:"numPrefix"`
-	NumStart           int    `json:"numStart"`
-	NumWidth           int    `json:"numWidth"`
-	DlDir              string `json:"dlDir"`
-	ResolvedDlDir      string `json:"resolvedDlDir"`
-	DownloadConc       int    `json:"downloadConc"`
-	DownloadRetries    int    `json:"downloadRetries"`
-	DownloadRateKB     int    `json:"downloadRateKb"`
-	RemoveWatermark    bool   `json:"removeWatermark"`
-	AutoDeleteHistory  bool   `json:"autoDeleteHistory"`
-	ConcurrencyAuto         bool   `json:"concurrencyAuto"`
-	ConcurrencyMax          int    `json:"concurrencyMax"`
-	ConcurrencyAutoQianwen  bool   `json:"concurrencyAutoQianwen"`
-	ConcurrencyMaxQianwen   int    `json:"concurrencyMaxQianwen"`
-	ConcurrencyAutoQwenIntl bool   `json:"concurrencyAutoQwenIntl"`
-	ConcurrencyMaxQwenIntl  int    `json:"concurrencyMaxQwenIntl"`
-	ConcurrencyAutoGemini   bool   `json:"concurrencyAutoGemini"`
-	ConcurrencyMaxGemini    int    `json:"concurrencyMaxGemini"`
-	ConcurrencyAutoJimeng   bool   `json:"concurrencyAutoJimeng"`
-	ConcurrencyMaxJimeng    int    `json:"concurrencyMaxJimeng"`
-	SendStrategy       string `json:"sendStrategy"`
-	RetryCount         int    `json:"retryCount"`
-	SendWait           int    `json:"sendWait"`
-	DailyCapDoubao     int    `json:"dailyCapDoubao"`
-	DailyCapQianwen    int    `json:"dailyCapQianwen"`
-	DailyCapQwenIntl   int    `json:"dailyCapQwenIntl"`
-	DailyCapGemini     int    `json:"dailyCapGemini"`
-	DailyCapJimeng     int    `json:"dailyCapJimeng"`
+	Tab                int                           `json:"tab"` // 0: 常规与输出 1: 账号与任务 2: 网络与高级 3: 关于与更新
+	OutputPath         string                        `json:"outputPath"`
+	ResolvedOutput     string                        `json:"resolvedOutput"`
+	GenAutoNumber      bool                          `json:"genAutoNumber"`
+	WashAutoNumber     bool                          `json:"washAutoNumber"`
+	NumPrefix          string                        `json:"numPrefix"`
+	NumStart           int                           `json:"numStart"`
+	NumWidth           int                           `json:"numWidth"`
+	DlDir              string                        `json:"dlDir"`
+	ResolvedDlDir      string                        `json:"resolvedDlDir"`
+	DownloadConc       int                           `json:"downloadConc"`
+	DownloadRetries    int                           `json:"downloadRetries"`
+	DownloadRateKB     int                           `json:"downloadRateKb"`
+	RemoveWatermark    bool                          `json:"removeWatermark"`
+	AutoDeleteHistory  bool                          `json:"autoDeleteHistory"`
+	Providers          map[string]ProviderSettingDTO `json:"providers"`
+	SendStrategy       string                        `json:"sendStrategy"`
+	RetryCount         int                           `json:"retryCount"`
+	SendWait           int                           `json:"sendWait"`
 	WaitBefore         int    `json:"waitBefore"`
 	WaitResult         bool   `json:"waitResult"`
 	WaitResultSeconds  int    `json:"waitResultSeconds"`
@@ -75,10 +68,27 @@ type SettingsStateDTO struct {
 	DotMatrixEffect    string `json:"dotMatrixEffect"`
 }
 
+func (a *App) buildProviderSettingsDTO() map[string]ProviderSettingDTO {
+	all := provider.All()
+	out := make(map[string]ProviderSettingDTO, len(all))
+	for _, spec := range all {
+		out[string(spec.ID)] = ProviderSettingDTO{
+			ConcurrencyAuto: a.concurrencyAutoFor(spec.Name),
+			ConcurrencyMax:  a.concurrencyMaxFor(spec.Name),
+			DailyCap:        a.shownDailyCapFor(spec.Name),
+		}
+	}
+	return out
+}
+
 // GetSettingsState returns the current application settings snapshot.
 func (s *SettingsService) GetSettingsState(ctx context.Context) SettingsStateDTO {
 	if s.app == nil {
-		return SettingsStateDTO{Version: currentVersion(), DotMatrixEffect: defaultDotMatrixEffect}
+		return SettingsStateDTO{
+			Providers:       map[string]ProviderSettingDTO{},
+			Version:         currentVersion(),
+			DotMatrixEffect: defaultDotMatrixEffect,
+		}
 	}
 	out, err := callValue(s.app, ctx, func() SettingsStateDTO {
 		a := s.app
@@ -102,24 +112,10 @@ func (s *SettingsService) GetSettingsState(ctx context.Context) SettingsStateDTO
 			DownloadRateKB:     int(a.downloadRateKB),
 			RemoveWatermark:    a.removeWatermark,
 			AutoDeleteHistory:  a.autoDeleteHistory,
-			ConcurrencyAuto:         a.concurrencyAutoFor(provider.NameDoubao),
-			ConcurrencyMax:          a.concurrencyMaxFor(provider.NameDoubao),
-			ConcurrencyAutoQianwen:  a.concurrencyAutoFor(provider.NameQianwen),
-			ConcurrencyMaxQianwen:   a.concurrencyMaxFor(provider.NameQianwen),
-			ConcurrencyAutoQwenIntl: a.concurrencyAutoFor(provider.NameQwenIntl),
-			ConcurrencyMaxQwenIntl:  a.concurrencyMaxFor(provider.NameQwenIntl),
-			ConcurrencyAutoGemini:   a.concurrencyAutoFor(provider.NameGemini),
-			ConcurrencyMaxGemini:    a.concurrencyMaxFor(provider.NameGemini),
-			ConcurrencyAutoJimeng:   a.concurrencyAutoFor(provider.NameJimeng),
-			ConcurrencyMaxJimeng:    a.concurrencyMaxFor(provider.NameJimeng),
+			Providers:          a.buildProviderSettingsDTO(),
 			SendStrategy:       a.sendStrategy,
 			RetryCount:         int(a.retryCount),
 			SendWait:           int(a.sendWait),
-			DailyCapDoubao:     a.shownDailyCap(),
-			DailyCapQianwen:    a.shownDailyCapFor(provider.NameQianwen),
-			DailyCapQwenIntl:   a.shownDailyCapFor(provider.NameQwenIntl),
-			DailyCapGemini:     a.shownDailyCapFor(provider.NameGemini),
-			DailyCapJimeng:     a.shownDailyCapFor(provider.NameJimeng),
 			WaitBefore:         int(a.waitBefore),
 			WaitResult:         a.waitResult,
 			WaitResultSeconds:  int(a.waitResultS),
@@ -147,23 +143,27 @@ func (s *SettingsService) GetSettingsState(ctx context.Context) SettingsStateDTO
 		}
 	})
 	if err != nil {
-		return SettingsStateDTO{Version: currentVersion(), DotMatrixEffect: defaultDotMatrixEffect}
+		return SettingsStateDTO{
+			Providers:       map[string]ProviderSettingDTO{},
+			Version:         currentVersion(),
+			DotMatrixEffect: defaultDotMatrixEffect,
+		}
 	}
 	return out
 }
 
-func (a *App) setProviderSettingField(sf provider.SettingField, value string) {
-	cfg := a.providerCfg(sf.Provider.ID)
-	switch sf.Kind {
+func (a *App) setProviderSetting(spec provider.Spec, kind provider.SettingKind, value string) {
+	cfg := a.providerCfg(spec.ID)
+	switch kind {
 	case provider.SettingConcurrencyAuto:
 		cfg.concurrencyAuto = value == "true" || value == "1"
 		if a.engine != nil {
-			a.engine.SetConcurrency(sf.Provider.Name, a.taskConcurrencyFor(sf.Provider.Name))
+			a.engine.SetConcurrency(spec.Name, a.taskConcurrencyFor(spec.Name))
 		}
 	case provider.SettingConcurrencyMax:
 		cfg.concurrencyMax = clampInt(parseIntDefault(value, tasks.PlatformInFlight), tasks.PlatformInFlight, tasks.MaxPlatformInFlight)
 		if a.engine != nil {
-			a.engine.SetConcurrency(sf.Provider.Name, a.taskConcurrencyFor(sf.Provider.Name))
+			a.engine.SetConcurrency(spec.Name, a.taskConcurrencyFor(spec.Name))
 		}
 	case provider.SettingDailyCap:
 		cfg.dailyCap = clampInt(parseIntDefault(value, 0), 0, 200)
@@ -173,101 +173,96 @@ func (a *App) setProviderSettingField(sf provider.SettingField, value string) {
 
 func (a *App) setSettingFieldInternal(field, value string) {
 	emitBrowsers := false
-	if sf, ok := provider.ParseSettingField(field); ok {
-		a.setProviderSettingField(sf, value)
-		emitBrowsers = true
-	} else {
-		switch field {
-		case "tab":
-			a.settingsTab = clampInt(parseIntDefault(value, 0), 0, 3)
-		case "outputPath":
-			a.outputPath = strings.TrimSpace(value)
-		case "genAutoNumber":
-			a.genAutoNumber = value == "true" || value == "1"
-		case "washAutoNumber":
-			a.washAutoNumber = value == "true" || value == "1"
-		case "numPrefix":
-			a.numPrefix = value
-		case "numStart":
-			a.numStart = float64(clampInt(parseIntDefault(value, 1), 0, 9_000_000_000_000_000))
-		case "numWidth":
-			a.numWidth = float64(clampInt(parseIntDefault(value, 0), 0, 16))
-		case "dlDir":
-			a.dlDir = strings.TrimSpace(value)
-		case "downloadConc":
-			a.downloadConc = float64(clampInt(parseIntDefault(value, 4), 1, 8))
-		case "downloadRetries":
-			a.downloadRetries = float64(clampInt(parseIntDefault(value, 1), 0, 10))
-		case "downloadRateKB", "downloadRateKb":
-			a.downloadRateKB = float64(clampInt(parseIntDefault(value, 0), 0, 102400))
-		case "removeWatermark":
-			a.removeWatermark = value == "true" || value == "1"
-		case "autoDeleteHistory":
-			a.autoDeleteHistory = value == "true" || value == "1"
-		case "sendStrategy":
-			a.sendStrategy = pickStr(value, "顺序循环", []string{"顺序循环", "随机循环"})
-		case "retryCount":
-			a.retryCount = float64(clampInt(parseIntDefault(value, 0), 0, 20))
-		case "sendWait":
-			a.sendWait = float64(clampInt(parseIntDefault(value, 0), 0, 600))
-		case "waitBefore":
-			a.waitBefore = float64(clampInt(parseIntDefault(value, 0), 0, 60))
-		case "waitResult":
-			a.waitResult = value == "true" || value == "1"
-		case "waitResultSeconds":
-			a.waitResultS = float64(clampInt(parseIntDefault(value, 60), 10, 1800))
-		case "taskSwitch":
-			a.taskSwitch = value == "true" || value == "1"
-		case "switchCount":
-			a.switchCount = float64(clampInt(parseIntDefault(value, 1), 1, 9999))
-		case "startBrowserIdx":
-			a.startBrowserIdx = float64(clampInt(parseIntDefault(value, 1), 1, 999))
-		case "taskBrowserVisible":
-			vis := value == "true" || value == "1"
-			if a.store != nil {
-				a.store.SetInt(settingTaskBrowserVisible, boolInt(vis))
-			}
-			if a.manager != nil {
-				a.manager.SetTaskVisible(vis)
-			}
-		case "riskyWords":
-			a.riskyWords = value
-		case "resetRiskyWords":
-			a.riskyWords = tasks.RiskySetting()
-		case "proxyCustom":
-			a.proxyCustom = value == "true" || value == "1"
-			a.persistProxy()
-			emitBrowsers = true
-		case "proxyURL", "proxyUrl":
-			a.proxyURL = strings.TrimSpace(value)
-			a.persistProxy()
-			emitBrowsers = true
-		case "captchaEnabled":
-			a.captchaEnabled = value == "true" || value == "1"
-		case "captchaBackend":
-			a.captchaBackend = pickStr(value, "free", []string{"free", "custom", "ikunocr"})
-			a.captchaChoice = a.captchaBackend
-		case "customURL", "customUrl":
-			a.customURL = value
-		case "customKey":
-			a.customKey = value
-		case "customModel":
-			a.customModel = value
-		case "ikunocrKey":
-			a.ikunocrKey = value
-		case "kernelAutoUpdate":
-			if a.store != nil {
-				a.store.SetInt(settingKernelAutoUpdate, boolInt(value == "true" || value == "1"))
-			}
-		case "autoCheck":
-			a.autoCheck = value == "true" || value == "1"
-			a.persistUpdatePrefs()
-		case "updateMirror":
-			a.updateMirror = strings.TrimSpace(value)
-			a.persistUpdatePrefs()
-		case "dotMatrixEffect":
-			a.dotMatrixEffect = normalizeDotMatrixEffect(value)
+	switch field {
+	case "tab":
+		a.settingsTab = clampInt(parseIntDefault(value, 0), 0, 3)
+	case "outputPath":
+		a.outputPath = strings.TrimSpace(value)
+	case "genAutoNumber":
+		a.genAutoNumber = value == "true" || value == "1"
+	case "washAutoNumber":
+		a.washAutoNumber = value == "true" || value == "1"
+	case "numPrefix":
+		a.numPrefix = value
+	case "numStart":
+		a.numStart = float64(clampInt(parseIntDefault(value, 1), 0, 9_000_000_000_000_000))
+	case "numWidth":
+		a.numWidth = float64(clampInt(parseIntDefault(value, 0), 0, 16))
+	case "dlDir":
+		a.dlDir = strings.TrimSpace(value)
+	case "downloadConc":
+		a.downloadConc = float64(clampInt(parseIntDefault(value, 4), 1, 8))
+	case "downloadRetries":
+		a.downloadRetries = float64(clampInt(parseIntDefault(value, 1), 0, 10))
+	case "downloadRateKb":
+		a.downloadRateKB = float64(clampInt(parseIntDefault(value, 0), 0, 102400))
+	case "removeWatermark":
+		a.removeWatermark = value == "true" || value == "1"
+	case "autoDeleteHistory":
+		a.autoDeleteHistory = value == "true" || value == "1"
+	case "sendStrategy":
+		a.sendStrategy = pickStr(value, "顺序循环", []string{"顺序循环", "随机循环"})
+	case "retryCount":
+		a.retryCount = float64(clampInt(parseIntDefault(value, 0), 0, 20))
+	case "sendWait":
+		a.sendWait = float64(clampInt(parseIntDefault(value, 0), 0, 600))
+	case "waitBefore":
+		a.waitBefore = float64(clampInt(parseIntDefault(value, 0), 0, 60))
+	case "waitResult":
+		a.waitResult = value == "true" || value == "1"
+	case "waitResultSeconds":
+		a.waitResultS = float64(clampInt(parseIntDefault(value, 60), 10, 1800))
+	case "taskSwitch":
+		a.taskSwitch = value == "true" || value == "1"
+	case "switchCount":
+		a.switchCount = float64(clampInt(parseIntDefault(value, 1), 1, 9999))
+	case "startBrowserIdx":
+		a.startBrowserIdx = float64(clampInt(parseIntDefault(value, 1), 1, 999))
+	case "taskBrowserVisible":
+		vis := value == "true" || value == "1"
+		if a.store != nil {
+			a.store.SetInt(settingTaskBrowserVisible, boolInt(vis))
 		}
+		if a.manager != nil {
+			a.manager.SetTaskVisible(vis)
+		}
+	case "riskyWords":
+		a.riskyWords = value
+	case "resetRiskyWords":
+		a.riskyWords = tasks.RiskySetting()
+	case "proxyCustom":
+		a.proxyCustom = value == "true" || value == "1"
+		a.persistProxy()
+		emitBrowsers = true
+	case "proxyUrl":
+		a.proxyURL = strings.TrimSpace(value)
+		a.persistProxy()
+		emitBrowsers = true
+	case "captchaEnabled":
+		a.captchaEnabled = value == "true" || value == "1"
+	case "captchaBackend":
+		a.captchaBackend = pickStr(value, "free", []string{"free", "custom", "ikunocr"})
+		a.captchaChoice = a.captchaBackend
+	case "customUrl":
+		a.customURL = value
+	case "customKey":
+		a.customKey = value
+	case "customModel":
+		a.customModel = value
+	case "ikunocrKey":
+		a.ikunocrKey = value
+	case "kernelAutoUpdate":
+		if a.store != nil {
+			a.store.SetInt(settingKernelAutoUpdate, boolInt(value == "true" || value == "1"))
+		}
+	case "autoCheck":
+		a.autoCheck = value == "true" || value == "1"
+		a.persistUpdatePrefs()
+	case "updateMirror":
+		a.updateMirror = strings.TrimSpace(value)
+		a.persistUpdatePrefs()
+	case "dotMatrixEffect":
+		a.dotMatrixEffect = normalizeDotMatrixEffect(value)
 	}
 	a.saveSettings()
 	if emitBrowsers {
@@ -284,6 +279,26 @@ func (s *SettingsService) SetSettingField(ctx context.Context, field, value stri
 	}
 	_ = s.app.call(ctx, func() {
 		s.app.setSettingFieldInternal(field, value)
+	})
+}
+
+// SetProviderSetting updates one per-provider preference field and persists settings to SQLite.
+func (s *SettingsService) SetProviderSetting(ctx context.Context, providerID, field, value string) {
+	if s.app == nil {
+		return
+	}
+	spec, ok := provider.ByID(provider.ID(strings.TrimSpace(providerID)))
+	if !ok {
+		return
+	}
+	kind, ok := provider.ParseSettingKind(field)
+	if !ok {
+		return
+	}
+	_ = s.app.call(ctx, func() {
+		s.app.setProviderSetting(spec, kind, value)
+		s.app.saveSettings()
+		s.app.emit("settings", "shell", "workbench", "browsers")
 	})
 }
 

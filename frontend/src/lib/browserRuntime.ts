@@ -1,3 +1,4 @@
+import { buildDefaultProviderSettings } from "@/lib/providers";
 import type { BrowserStateDTO } from "@/store";
 
 export const DEFAULT_BROWSER_STATE: BrowserStateDTO = {
@@ -27,14 +28,7 @@ export const DEFAULT_BROWSER_STATE: BrowserStateDTO = {
   dlBrowserBusy: false,
   dlBrowserOpen: false,
   dlBrowserUrl: "",
-  doubaoConcurrencyAuto: true,
-  doubaoConcurrencyMax: 2,
-  qianwenConcurrencyAuto: true,
-  qianwenConcurrencyMax: 2,
-  geminiConcurrencyAuto: true,
-  geminiConcurrencyMax: 2,
-  jimengConcurrencyAuto: true,
-  jimengConcurrencyMax: 2,
+  providers: buildDefaultProviderSettings(),
 };
 
 export function formatBytes(n: number): string {

@@ -139,11 +139,7 @@ type WorkbenchStateDTO struct {
 	BatchMode        int               `json:"batchMode"` // 0 text / 1 image
 	Platform         string            `json:"platform"`
 	Platforms        []string          `json:"platforms"`
-	Doubao           bool              `json:"doubao"`
-	Qianwen          bool              `json:"qianwen"`
-	QwenIntl         bool              `json:"qwenIntl"`
-	Gemini           bool              `json:"gemini"`
-	Jimeng           bool              `json:"jimeng"`
+	EnabledProviders map[string]bool   `json:"enabledProviders"`
 	Prompts          string            `json:"prompts"`
 	PromptChoice     string            `json:"promptChoice"`
 	PromptOptions    []string          `json:"promptOptions"`

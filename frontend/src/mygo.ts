@@ -180,14 +180,7 @@ export interface BrowserStateDTO {
   dlBrowserBusy: boolean;
   dlBrowserOpen: boolean;
   dlBrowserUrl: string;
-  doubaoConcurrencyAuto: boolean;
-  doubaoConcurrencyMax: number;
-  qianwenConcurrencyAuto: boolean;
-  qianwenConcurrencyMax: number;
-  geminiConcurrencyAuto: boolean;
-  geminiConcurrencyMax: number;
-  jimengConcurrencyAuto: boolean;
-  jimengConcurrencyMax: number;
+  providers: Record<string, ProviderSettingDTO>;
 }
 
 /** DedupFileItemDTO represents one queued input image for deduplication. */
@@ -576,6 +569,13 @@ export interface PromptsStateDTO {
   useSuffix: boolean;
 }
 
+/** ProviderSettingDTO carries per-provider concurrency and daily-cap settings keyed by provider.ID. */
+export interface ProviderSettingDTO {
+  concurrencyAuto: boolean;
+  concurrencyMax: number;
+  dailyCap: number;
+}
+
 /** RenameRowDTO represents one file row and its live planned target name. */
 export interface RenameRowDTO {
   index: number;
@@ -682,24 +682,10 @@ export interface SettingsStateDTO {
   downloadRateKb: number;
   removeWatermark: boolean;
   autoDeleteHistory: boolean;
-  concurrencyAuto: boolean;
-  concurrencyMax: number;
-  concurrencyAutoQianwen: boolean;
-  concurrencyMaxQianwen: number;
-  concurrencyAutoQwenIntl: boolean;
-  concurrencyMaxQwenIntl: number;
-  concurrencyAutoGemini: boolean;
-  concurrencyMaxGemini: number;
-  concurrencyAutoJimeng: boolean;
-  concurrencyMaxJimeng: number;
+  providers: Record<string, ProviderSettingDTO>;
   sendStrategy: string;
   retryCount: number;
   sendWait: number;
-  dailyCapDoubao: number;
-  dailyCapQianwen: number;
-  dailyCapQwenIntl: number;
-  dailyCapGemini: number;
-  dailyCapJimeng: number;
   waitBefore: number;
   waitResult: boolean;
   waitResultSeconds: number;
@@ -844,11 +830,7 @@ export interface WorkbenchStateDTO {
   batchMode: number;
   platform: string;
   platforms: string[];
-  doubao: boolean;
-  qianwen: boolean;
-  qwenIntl: boolean;
-  gemini: boolean;
-  jimeng: boolean;
+  enabledProviders: Record<string, boolean>;
   prompts: string;
   promptChoice: string;
   promptOptions: string[];
@@ -1380,6 +1362,8 @@ export const Settings = {
   pickSettingFile: bind<[string], void>("Settings.PickSettingFile", (field: string) => [field]),
   /** SaveSettingsNow explicitly flushes settings to SQLite and shows a confirmation toast. */
   saveSettingsNow: bind<[], void>("Settings.SaveSettingsNow", () => []),
+  /** SetProviderSetting updates one per-provider preference field and persists settings to SQLite. */
+  setProviderSetting: bind<[string, string, string], void>("Settings.SetProviderSetting", (providerID: string, field: string, value: string) => [providerID, field, value]),
   /** SetSettingField updates one preference field and persists settings to SQLite. */
   setSettingField: bind<[string, string], void>("Settings.SetSettingField", (field: string, value: string) => [field, value]),
 } as const;

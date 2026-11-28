@@ -16,9 +16,11 @@ vi.mock("mygo-runtime", async (importOriginal) => {
 import {
   DEFAULT_PLATFORMS,
   PROVIDERS,
+  buildDefaultProviderSettings,
   findProvider,
   getProviderMark,
   getProviderMeta,
+  getProviderSetting,
   isQuotaTrackedPlatform,
   resolveProviderName,
   resolveWorkbenchPlatform,
@@ -119,11 +121,10 @@ describe("providers SSOT", () => {
       { id: "jimeng", name: "即梦" },
     ]);
     expect(findProvider("qwen_intl")).toMatchObject({
+      id: "qwen_intl",
       name: "千问国际",
       quotaTracked: false,
-      concurrencyAutoField: "concurrencyAutoQwenIntl",
-      concurrencyMaxField: "concurrencyMaxQwenIntl",
-      dailyCapField: "dailyCapQwenIntl",
+      dailyCapLabel: "千问国际单日上限",
     });
     expect(getProviderMeta("unknown").name).toBe("豆包");
     expect(resolveProviderName("gemini")).toBe("Gemini");
@@ -133,13 +134,21 @@ describe("providers SSOT", () => {
     expect(
       resolveWorkbenchPlatform({
         platform: "",
-        doubao: false,
-        qianwen: false,
-        qwenIntl: true,
-        gemini: false,
-        jimeng: false,
+        enabledProviders: {
+          doubao: false,
+          qianwen: false,
+          qwen_intl: true,
+          gemini: false,
+          jimeng: false,
+        },
       }),
     ).toBe("千问国际");
+    const defaults = buildDefaultProviderSettings({ qwen_intl: { dailyCap: 42 } });
+    expect(getProviderSetting(defaults, "千问国际")).toEqual({
+      concurrencyAuto: true,
+      concurrencyMax: 2,
+      dailyCap: 42,
+    });
   });
 });
 

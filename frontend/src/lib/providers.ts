@@ -4,7 +4,7 @@ import geminiMark from "@/assets/providers/gemini-color.svg";
 import jimengMark from "@/assets/providers/jimeng-color.svg";
 import qwenMark from "@/assets/providers/qwen-color.svg";
 import qwenIntlMark from "@/assets/providers/qwen-intl-color.svg";
-import type { PlatformNavDTO, WorkbenchStateDTO } from "@/mygo";
+import type { PlatformNavDTO, ProviderSettingDTO, WorkbenchStateDTO } from "@/mygo";
 
 export type ProviderId = "doubao" | "qianwen" | "qwen_intl" | "gemini" | "jimeng";
 export type ProviderName = "豆包" | "千问" | "千问国际" | "Gemini" | "即梦";
@@ -14,28 +14,6 @@ export interface ProviderMeta {
   readonly name: ProviderName;
   readonly mark: string;
   readonly quotaTracked: boolean;
-  readonly concurrencyAutoField: string;
-  readonly concurrencyMaxField: string;
-  readonly dailyCapField: string;
-  readonly settingsAutoKey:
-    | "concurrencyAuto"
-    | "concurrencyAutoQianwen"
-    | "concurrencyAutoQwenIntl"
-    | "concurrencyAutoGemini"
-    | "concurrencyAutoJimeng";
-  readonly settingsMaxKey:
-    | "concurrencyMax"
-    | "concurrencyMaxQianwen"
-    | "concurrencyMaxQwenIntl"
-    | "concurrencyMaxGemini"
-    | "concurrencyMaxJimeng";
-  readonly settingsDailyCapKey:
-    | "dailyCapDoubao"
-    | "dailyCapQianwen"
-    | "dailyCapQwenIntl"
-    | "dailyCapGemini"
-    | "dailyCapJimeng";
-  readonly wbFlagKey: "doubao" | "qianwen" | "qwenIntl" | "gemini" | "jimeng";
   readonly dailyCapLabel: string;
   readonly dailyCapHint?: string;
 }
@@ -50,13 +28,6 @@ export const PROVIDERS: readonly ProviderMeta[] = [
     name: "豆包",
     mark: doubaoMark,
     quotaTracked: true,
-    concurrencyAutoField: "concurrencyAutoDoubao",
-    concurrencyMaxField: "concurrencyMaxDoubao",
-    dailyCapField: "dailyCapDoubao",
-    settingsAutoKey: "concurrencyAuto",
-    settingsMaxKey: "concurrencyMax",
-    settingsDailyCapKey: "dailyCapDoubao",
-    wbFlagKey: "doubao",
     dailyCapLabel: "豆包单日上限",
     dailyCapHint: "免费动态限额",
   },
@@ -65,13 +36,6 @@ export const PROVIDERS: readonly ProviderMeta[] = [
     name: "千问",
     mark: qwenMark,
     quotaTracked: true,
-    concurrencyAutoField: "concurrencyAutoQianwen",
-    concurrencyMaxField: "concurrencyMaxQianwen",
-    dailyCapField: "dailyCapQianwen",
-    settingsAutoKey: "concurrencyAutoQianwen",
-    settingsMaxKey: "concurrencyMaxQianwen",
-    settingsDailyCapKey: "dailyCapQianwen",
-    wbFlagKey: "qianwen",
     dailyCapLabel: "千问单日上限",
     dailyCapHint: "免费 40 积分/周期",
   },
@@ -80,13 +44,6 @@ export const PROVIDERS: readonly ProviderMeta[] = [
     name: "千问国际",
     mark: qwenIntlMark,
     quotaTracked: false,
-    concurrencyAutoField: "concurrencyAutoQwenIntl",
-    concurrencyMaxField: "concurrencyMaxQwenIntl",
-    dailyCapField: "dailyCapQwenIntl",
-    settingsAutoKey: "concurrencyAutoQwenIntl",
-    settingsMaxKey: "concurrencyMaxQwenIntl",
-    settingsDailyCapKey: "dailyCapQwenIntl",
-    wbFlagKey: "qwenIntl",
     dailyCapLabel: "千问国际单日上限",
   },
   {
@@ -94,13 +51,6 @@ export const PROVIDERS: readonly ProviderMeta[] = [
     name: "Gemini",
     mark: geminiMark,
     quotaTracked: true,
-    concurrencyAutoField: "concurrencyAutoGemini",
-    concurrencyMaxField: "concurrencyMaxGemini",
-    dailyCapField: "dailyCapGemini",
-    settingsAutoKey: "concurrencyAutoGemini",
-    settingsMaxKey: "concurrencyMaxGemini",
-    settingsDailyCapKey: "dailyCapGemini",
-    wbFlagKey: "gemini",
     dailyCapLabel: "Gemini单日上限",
   },
   {
@@ -108,13 +58,6 @@ export const PROVIDERS: readonly ProviderMeta[] = [
     name: "即梦",
     mark: jimengMark,
     quotaTracked: true,
-    concurrencyAutoField: "concurrencyAutoJimeng",
-    concurrencyMaxField: "concurrencyMaxJimeng",
-    dailyCapField: "dailyCapJimeng",
-    settingsAutoKey: "concurrencyAutoJimeng",
-    settingsMaxKey: "concurrencyMaxJimeng",
-    settingsDailyCapKey: "dailyCapJimeng",
-    wbFlagKey: "jimeng",
     dailyCapLabel: "即梦单日上限",
     dailyCapHint: "单批≤6张",
   },
@@ -171,14 +114,43 @@ export function isQuotaTrackedPlatform(idOrName?: string | null): boolean {
   return findProvider(idOrName)?.quotaTracked ?? false;
 }
 
+export const DEFAULT_PROVIDER_SETTING: ProviderSettingDTO = {
+  concurrencyAuto: true,
+  concurrencyMax: 2,
+  dailyCap: 100,
+};
+
+export function buildDefaultProviderSettings(
+  overrides: Partial<Record<ProviderId, Partial<ProviderSettingDTO>>> = {},
+): Record<string, ProviderSettingDTO> {
+  return Object.fromEntries(
+    PROVIDERS.map((p) => [
+      p.id,
+      {
+        ...DEFAULT_PROVIDER_SETTING,
+        ...(p.id === "doubao" ? { dailyCap: 0 } : undefined),
+        ...overrides[p.id],
+      },
+    ]),
+  );
+}
+
+export function getProviderSetting(
+  providers: Record<string, ProviderSettingDTO> | undefined,
+  idOrName?: string | null,
+): ProviderSettingDTO {
+  const id = findProvider(idOrName)?.id ?? idOrName ?? DEFAULT_PROVIDER.id;
+  return providers?.[id] ?? DEFAULT_PROVIDER_SETTING;
+}
+
 export function resolveWorkbenchPlatform(
-  wb?: Pick<WorkbenchStateDTO, "platform" | "doubao" | "qianwen" | "qwenIntl" | "gemini" | "jimeng"> | null,
+  wb?: Pick<WorkbenchStateDTO, "platform" | "enabledProviders"> | null,
 ): ProviderName {
   const byPlatform = findProvider(wb?.platform);
   if (byPlatform) return byPlatform.name;
-  if (wb?.jimeng) return "即梦";
-  if (wb?.gemini) return "Gemini";
-  if (wb?.qwenIntl) return "千问国际";
-  if (wb?.qianwen) return "千问";
+  for (let i = PROVIDERS.length - 1; i >= 0; i--) {
+    const p = PROVIDERS[i];
+    if (wb?.enabledProviders?.[p.id]) return p.name;
+  }
   return DEFAULT_PROVIDER.name;
 }

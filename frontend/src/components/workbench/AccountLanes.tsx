@@ -97,30 +97,46 @@ export function AccountLanes({ wb: propWb }: { wb?: WorkbenchStateDTO } = {}) {
     MAX_CONCURRENCY_MAX,
     Math.max(MIN_CONCURRENCY_MAX, wb.concurrencyMax || MIN_CONCURRENCY_MAX),
   );
-  const { concurrencyAutoField, concurrencyMaxField } = providerMeta;
+
+  const updateProviderConcurrencyInStore = (
+    cur: ReturnType<typeof useAppStore.getState>,
+    patch: Partial<{ concurrencyAuto: boolean; concurrencyMax: number }>,
+  ) => ({
+    workbench: cur.workbench ? { ...cur.workbench, ...patch } : cur.workbench,
+    settings: cur.settings
+      ? {
+          ...cur.settings,
+          providers: {
+            ...cur.settings.providers,
+            [providerMeta.id]: {
+              ...(cur.settings.providers?.[providerMeta.id] ?? {
+                concurrencyAuto,
+                concurrencyMax,
+                dailyCap: 100,
+              }),
+              ...patch,
+            },
+          },
+        }
+      : cur.settings,
+  });
 
   const handleToggleConcurrency = (checked: boolean) => {
-    useAppStore.setState((cur) => ({
-      workbench: cur.workbench ? { ...cur.workbench, concurrencyAuto: checked } : cur.workbench,
-      settings:
-        platform === "豆包" && cur.settings
-          ? { ...cur.settings, concurrencyAuto: checked }
-          : cur.settings,
-    }));
-    fireIpc(() => Settings.setSettingField(concurrencyAutoField, checked ? "true" : "false"));
+    useAppStore.setState((cur) =>
+      updateProviderConcurrencyInStore(cur, { concurrencyAuto: checked }),
+    );
+    fireIpc(() =>
+      Settings.setProviderSetting(providerMeta.id, "concurrencyAuto", checked ? "true" : "false"),
+    );
   };
 
   const handleSetConcurrencyMax = (nextRaw: number) => {
     const next = Math.min(MAX_CONCURRENCY_MAX, Math.max(MIN_CONCURRENCY_MAX, nextRaw));
     if (next === concurrencyMax) return;
-    useAppStore.setState((cur) => ({
-      workbench: cur.workbench ? { ...cur.workbench, concurrencyMax: next } : cur.workbench,
-      settings:
-        platform === "豆包" && cur.settings
-          ? { ...cur.settings, concurrencyMax: next }
-          : cur.settings,
-    }));
-    fireIpc(() => Settings.setSettingField(concurrencyMaxField, String(next)));
+    useAppStore.setState((cur) =>
+      updateProviderConcurrencyInStore(cur, { concurrencyMax: next }),
+    );
+    fireIpc(() => Settings.setProviderSetting(providerMeta.id, "concurrencyMax", String(next)));
   };
 
   const summaryText = (() => {

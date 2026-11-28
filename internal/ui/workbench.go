@@ -8,6 +8,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/xxww0098/tulai/internal/provider"
 	"github.com/xxww0098/tulai/internal/tasks"
 )
 
@@ -52,11 +53,7 @@ type WorkbenchInput struct {
 	HasImages    bool
 	HasPrompts   bool
 	AutoPlatform bool
-	WantDoubao   bool
-	WantQianwen  bool
-	WantQwenIntl bool
-	WantGemini   bool
-	WantJimeng   bool
+	Wanted       map[provider.ID]bool
 	OnlyPlatform string
 	Accounts     []AccountSnap
 	Now          time.Time
@@ -83,20 +80,8 @@ func PlanWorkbench(in WorkbenchInput) WorkbenchPlan {
 		if in.AutoPlatform {
 			return wizardValidPlatform(platform)
 		}
-		switch platform {
-		case "豆包":
-			return in.WantDoubao
-		case "千问":
-			return in.WantQianwen
-		case "千问国际":
-			return in.WantQwenIntl
-		case "Gemini":
-			return in.WantGemini
-		case "即梦":
-			return in.WantJimeng
-		default:
-			return false
-		}
+		spec, ok := provider.ByName(platform)
+		return ok && in.Wanted[spec.ID]
 	}
 	platforms := platformsFromAccounts(in.Accounts, in.Now, want)
 	if len(platforms) == 0 {
@@ -137,20 +122,10 @@ func platformsFromAccounts(accounts []AccountSnap, now time.Time, want func(stri
 		}
 	}
 	var out []string
-	if has["豆包"] {
-		out = append(out, "豆包")
-	}
-	if has["千问"] {
-		out = append(out, "千问")
-	}
-	if has["千问国际"] {
-		out = append(out, "千问国际")
-	}
-	if has["Gemini"] {
-		out = append(out, "Gemini")
-	}
-	if has["即梦"] {
-		out = append(out, "即梦")
+	for _, spec := range provider.All() {
+		if has[spec.Name] {
+			out = append(out, spec.Name)
+		}
 	}
 	return out
 }

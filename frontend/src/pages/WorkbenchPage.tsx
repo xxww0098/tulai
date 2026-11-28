@@ -24,7 +24,7 @@ import { WorkbenchDialogs } from "@/components/workbench/WorkbenchDialogs";
 import { toThumbUrl } from "@/lib/assets";
 import { cn } from "@/lib/cn";
 import { Prompts, Workbench, fireIpc, useFileDrop } from "@/lib/ipc";
-import { PROVIDER_NAMES, resolveProviderName, resolveWorkbenchPlatform } from "@/lib/providers";
+import { PROVIDERS, PROVIDER_NAMES, resolveProviderName, resolveWorkbenchPlatform } from "@/lib/providers";
 import { useSyncedDraft } from "@/lib/useSyncedDraft";
 import {
   TAB_FISSION,
@@ -46,10 +46,9 @@ function buildFallbackWorkbench(shell: ShellStateDTO): WorkbenchStateDTO {
     shell.tab === TAB_GEN ? "free" : shell.tab === TAB_FISSION ? "fission" : "wash";
   const page = shell.tab <= TAB_FISSION ? shell.tab : TAB_WASH;
   const platform = resolveProviderName(shell.platform);
-  const qianwen = platform === "千问";
-  const qwenIntl = platform === "千问国际";
-  const gemini = platform === "Gemini";
-  const jimeng = platform === "即梦";
+  const enabledProviders = Object.fromEntries(
+    PROVIDERS.map((p) => [p.id, platform === p.name]),
+  );
   const startLabel =
     mode === "wash" ? "开始洗图" : mode === "fission" ? "开始裂变" : "开始文生图";
 
@@ -59,11 +58,7 @@ function buildFallbackWorkbench(shell: ShellStateDTO): WorkbenchStateDTO {
     batchMode: 0,
     platform,
     platforms: [...PROVIDER_NAMES],
-    doubao: platform === "豆包",
-    qianwen,
-    qwenIntl,
-    gemini,
-    jimeng,
+    enabledProviders,
     prompts: "",
     promptChoice: "",
     promptOptions: [],

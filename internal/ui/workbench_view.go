@@ -17,6 +17,7 @@ func emptyWorkbenchState() WorkbenchStateDTO {
 	return WorkbenchStateDTO{
 		Platform:          "豆包",
 		Platforms:         []string{},
+		EnabledProviders:  map[string]bool{},
 		PromptOptions:     []string{},
 		PromptTemplates:   []PromptOptionDTO{},
 		WashStyleOptions:  []string{},
@@ -366,17 +367,19 @@ func (a *App) buildWorkbenchState() WorkbenchStateDTO {
 		rewashUndoCount = a.rewashUndo.count
 	}
 
+	allProviders := provider.All()
+	enabledProviders := make(map[string]bool, len(allProviders))
+	for _, spec := range allProviders {
+		enabledProviders[string(spec.ID)] = a.stageEnabled(spec.Name)
+	}
+
 	return WorkbenchStateDTO{
 		Mode:                  mode,
 		Page:                  a.statePage,
 		BatchMode:             a.batchMode,
 		Platform:              selectedPlatform,
 		Platforms:             planPlatforms,
-		Doubao:                a.stageEnabled(provider.NameDoubao),
-		Qianwen:               a.stageEnabled(provider.NameQianwen),
-		QwenIntl:              a.stageEnabled(provider.NameQwenIntl),
-		Gemini:                a.stageEnabled(provider.NameGemini),
-		Jimeng:                a.stageEnabled(provider.NameJimeng),
+		EnabledProviders:      enabledProviders,
 		Prompts:               a.prompts,
 		PromptChoice:          curChoice,
 		PromptOptions:         optLabels,

@@ -15,6 +15,7 @@ import (
 
 	"github.com/xxww0098/tulai/internal/browser"
 	"github.com/xxww0098/tulai/internal/logging"
+	"github.com/xxww0098/tulai/internal/provider"
 	"github.com/xxww0098/tulai/internal/store"
 	"github.com/xxww0098/tulai/internal/tasks"
 	"github.com/xxww0098/tulai/internal/ui"
@@ -168,11 +169,11 @@ func TestServicesWorkbenchModesSourcesAndRewash(t *testing.T) {
 
 	// Switching to 千问 / 千问国际 opens independent workspaces without Doubao's sources, and switching back restores them
 	svcs.Workbench.SetPlatformSelected(ctx, "千问", true)
-	if wbQ := svcs.Workbench.GetWorkbenchState(ctx); wbQ.SourcesTotal != 0 || len(wbQ.Sources) != 0 || wbQ.Platform != "千问" || !wbQ.Qianwen || wbQ.QwenIntl {
+	if wbQ := svcs.Workbench.GetWorkbenchState(ctx); wbQ.SourcesTotal != 0 || len(wbQ.Sources) != 0 || wbQ.Platform != "千问" || !wbQ.EnabledProviders[string(provider.Qianwen)] || wbQ.EnabledProviders[string(provider.QwenIntl)] {
 		t.Fatalf("expected qianwen workspace isolated from doubao sources, got %+v", wbQ)
 	}
 	svcs.Workbench.SetPlatformSelected(ctx, "千问国际", true)
-	if wbI := svcs.Workbench.GetWorkbenchState(ctx); wbI.SourcesTotal != 0 || len(wbI.Sources) != 0 || wbI.Platform != "千问国际" || !wbI.QwenIntl || wbI.Qianwen || wbI.Doubao {
+	if wbI := svcs.Workbench.GetWorkbenchState(ctx); wbI.SourcesTotal != 0 || len(wbI.Sources) != 0 || wbI.Platform != "千问国际" || !wbI.EnabledProviders[string(provider.QwenIntl)] || wbI.EnabledProviders[string(provider.Qianwen)] || wbI.EnabledProviders[string(provider.Doubao)] {
 		t.Fatalf("expected qwen_intl workspace isolated, got %+v", wbI)
 	}
 	svcs.Workbench.SetWorkbenchField(ctx, "prompts", "international prompt only")
@@ -275,17 +276,17 @@ func TestServicesThemeLogsWizardAndSettings(t *testing.T) {
 	svcs.Settings.SetSettingField(ctx, "outputPath", outDir)
 	svcs.Settings.SetSettingField(ctx, "sendStrategy", "随机循环")
 	svcs.Settings.SetSettingField(ctx, "captchaBackend", "ikunocr")
-	svcs.Settings.SetSettingField(ctx, "concurrencyAutoDoubao", "true")
-	svcs.Settings.SetSettingField(ctx, "concurrencyMaxDoubao", "5")
-	svcs.Settings.SetSettingField(ctx, "concurrencyAutoQianwen", "false")
-	svcs.Settings.SetSettingField(ctx, "concurrencyMaxQianwen", "3")
-	svcs.Settings.SetSettingField(ctx, "concurrencyAutoQwenIntl", "true")
-	svcs.Settings.SetSettingField(ctx, "concurrencyMaxQwenIntl", "4")
-	svcs.Settings.SetSettingField(ctx, "dailyCapQianwen", "60")
-	svcs.Settings.SetSettingField(ctx, "dailyCapQwenIntl", "80")
+	svcs.Settings.SetProviderSetting(ctx, string(provider.Doubao), "concurrencyAuto", "true")
+	svcs.Settings.SetProviderSetting(ctx, string(provider.Doubao), "concurrencyMax", "5")
+	svcs.Settings.SetProviderSetting(ctx, string(provider.Qianwen), "concurrencyAuto", "false")
+	svcs.Settings.SetProviderSetting(ctx, string(provider.Qianwen), "concurrencyMax", "3")
+	svcs.Settings.SetProviderSetting(ctx, string(provider.QwenIntl), "concurrencyAuto", "true")
+	svcs.Settings.SetProviderSetting(ctx, string(provider.QwenIntl), "concurrencyMax", "4")
+	svcs.Settings.SetProviderSetting(ctx, string(provider.Qianwen), "dailyCap", "60")
+	svcs.Settings.SetProviderSetting(ctx, string(provider.QwenIntl), "dailyCap", "80")
 	svcs.Settings.SaveSettingsNow(ctx)
 	cfg := svcs.Settings.GetSettingsState(ctx)
-	if cfg.OutputPath != outDir || cfg.SendStrategy != "随机循环" || cfg.CaptchaBackend != "ikunocr" || !cfg.ConcurrencyAuto || cfg.ConcurrencyMax != 5 || cfg.DailyCapQianwen != 60 || cfg.DailyCapQwenIntl != 80 {
+	if cfg.OutputPath != outDir || cfg.SendStrategy != "随机循环" || cfg.CaptchaBackend != "ikunocr" || !cfg.Providers[string(provider.Doubao)].ConcurrencyAuto || cfg.Providers[string(provider.Doubao)].ConcurrencyMax != 5 || cfg.Providers[string(provider.Qianwen)].DailyCap != 60 || cfg.Providers[string(provider.QwenIntl)].DailyCap != 80 {
 		t.Fatalf("settings mismatch: %+v", cfg)
 	}
 	svcs.Workbench.SetPlatformSelected(ctx, "豆包", true)
@@ -304,7 +305,7 @@ func TestServicesThemeLogsWizardAndSettings(t *testing.T) {
 		t.Fatalf("qwen_intl workbench concurrency mismatch: auto=%v max=%d", wbIntl.ConcurrencyAuto, wbIntl.ConcurrencyMax)
 	}
 	// Turning Qwen ON leaves Doubao and QwenIntl untouched
-	svcs.Settings.SetSettingField(ctx, "concurrencyAutoQianwen", "true")
+	svcs.Settings.SetProviderSetting(ctx, string(provider.Qianwen), "concurrencyAuto", "true")
 	svcs.Workbench.SetPlatformSelected(ctx, "千问", true)
 	if wbQ := svcs.Workbench.GetWorkbenchState(ctx); !wbQ.ConcurrencyAuto || wbQ.ConcurrencyMax != 3 {
 		t.Fatalf("expected qianwen concurrency (true, 3), got (%v, %d)", wbQ.ConcurrencyAuto, wbQ.ConcurrencyMax)
@@ -369,9 +370,11 @@ func TestServicesDTOJSONCamelCaseContract(t *testing.T) {
 	checkKeys("RenameStateDTO", svcs.Rename.GetRenameState(ctx), "aiUrl", "aiKey", "aiModel", "rows", "rules")
 	checkKeys("BrowserDrawerDTO", svcs.Browser.GetBrowserDrawerState(ctx), "accountId", "frameVersion", "frameUrl")
 	checkKeys("ImageEditStateDTO", svcs.ImageEdit.GetImageEditState(ctx), "origUrl", "previewUrl", "origVersion", "outVersion", "showCropUi", "cropAspect")
-	checkKeys("BrowserStateDTO", svcs.Browser.GetBrowserState(ctx), "missingHint", "sharedExitHints", "checkedCount", "doubaoConcurrencyAuto", "doubaoConcurrencyMax", "qianwenConcurrencyAuto", "qianwenConcurrencyMax", "geminiConcurrencyAuto", "geminiConcurrencyMax")
-	checkKeys("WorkbenchStateDTO", svcs.Workbench.GetWorkbenchState(ctx), "laneCollapsed", "concurrencyAuto", "concurrencyMax", "promptTemplates")
-	checkKeys("SettingsStateDTO", svcs.Settings.GetSettingsState(ctx), "downloadRateKb", "proxyUrl", "customUrl", "sendStrategy", "captchaBackend", "dotMatrixEffect", "concurrencyAutoQianwen", "concurrencyMaxQianwen", "concurrencyAutoQwenIntl", "concurrencyMaxQwenIntl")
+	bs := svcs.Browser.GetBrowserState(ctx)
+	checkKeys("BrowserStateDTO", bs, "missingHint", "sharedExitHints", "checkedCount", "providers")
+	checkKeys("ProviderSettingDTO", bs.Providers[string(provider.Doubao)], "concurrencyAuto", "concurrencyMax", "dailyCap")
+	checkKeys("WorkbenchStateDTO", svcs.Workbench.GetWorkbenchState(ctx), "enabledProviders", "laneCollapsed", "concurrencyAuto", "concurrencyMax", "promptTemplates")
+	checkKeys("SettingsStateDTO", svcs.Settings.GetSettingsState(ctx), "downloadRateKb", "proxyUrl", "customUrl", "sendStrategy", "captchaBackend", "dotMatrixEffect", "providers")
 	if br := svcs.Browser.GetBrowserState(ctx); len(br.Rows) > 0 {
 		checkKeys("BrowserRowDTO", br.Rows[0], "creditsSynced", "creditsRemain", "creditsTotal", "creditCost", "creditsResetAt", "creditsResetLabel", "creditsCycle", "creditsCycleLabel", "memberTier", "memberLabel", "concurrencyLimit", "concurrencyLabel", "watermarkFree", "usagePercent", "platformLimited", "limitTips", "resetCardCount", "creditsSyncedAt", "creditsSyncedLabel")
 	}

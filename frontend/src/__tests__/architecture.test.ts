@@ -116,6 +116,17 @@ describe("frontend architecture guardrails", () => {
     const uniqueFields: (keyof (typeof PROVIDERS)[number])[] = [
       "id",
       "name",
+      "dailyCapLabel",
+    ];
+    for (const key of uniqueFields) {
+      const values = PROVIDERS.map((p) => p[key]);
+      expect(values.every((v) => typeof v === "string" && v.length > 0)).toBe(true);
+      expect(new Set(values).size).toBe(PROVIDERS.length);
+    }
+
+    const providersSrc = tsEntries.find(([k]) => toRel(k) === "lib/providers.ts")?.[1] ?? "";
+    const mygoSrc = tsEntries.find(([k]) => toRel(k) === "mygo.ts")?.[1] ?? "";
+    for (const forbidden of [
       "concurrencyAutoField",
       "concurrencyMaxField",
       "dailyCapField",
@@ -123,11 +134,10 @@ describe("frontend architecture guardrails", () => {
       "settingsMaxKey",
       "settingsDailyCapKey",
       "wbFlagKey",
-    ];
-    for (const key of uniqueFields) {
-      const values = PROVIDERS.map((p) => p[key]);
-      expect(values.every((v) => typeof v === "string" && v.length > 0)).toBe(true);
-      expect(new Set(values).size).toBe(PROVIDERS.length);
+    ]) {
+      expect(providersSrc).not.toContain(forbidden);
     }
+    expect(mygoSrc).toContain("interface ProviderSettingDTO");
+    expect(mygoSrc).toContain("setProviderSetting:");
   });
 });

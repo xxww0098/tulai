@@ -6,6 +6,7 @@ import qwenMark from "@/assets/providers/qwen-color.svg";
 import { HoverPreviewHost, clearHoverPreview } from "@/components/HoverPreview";
 import { TooltipProvider } from "@/components/ui";
 import { Browser, Core, ImageEdit, Prompts, Settings, Workbench, events } from "@/lib/ipc";
+import { buildDefaultProviderSettings, getProviderMeta } from "@/lib/providers";
 import { dispatchTopEscape } from "@/lib/shortcuts";
 import { WorkbenchPage } from "@/pages/WorkbenchPage";
 import {
@@ -135,28 +136,22 @@ function makeTile(overrides: Partial<ResultTileDTO> = {}): ResultTileDTO {
 }
 
 function makeWorkbench(overrides: Partial<WorkbenchStateDTO> = {}): WorkbenchStateDTO {
-  const inferredPlatform =
-    overrides.platform ??
-    (overrides.jimeng
-      ? "即梦"
-      : overrides.gemini
-        ? "Gemini"
-        : overrides.qwenIntl
-          ? "千问国际"
-          : overrides.qianwen
-            ? "千问"
-            : "豆包");
+  const platform = overrides.platform ?? "豆包";
+  const activeId = getProviderMeta(platform).id;
+  const enabledProviders: Record<string, boolean> = overrides.enabledProviders ?? {
+    doubao: activeId === "doubao",
+    qianwen: activeId === "qianwen",
+    qwen_intl: activeId === "qwen_intl",
+    gemini: activeId === "gemini",
+    jimeng: activeId === "jimeng",
+  };
   return {
     mode: "wash",
     page: TAB_WASH,
     batchMode: 0,
-    platform: inferredPlatform,
+    platform,
     platforms: ["豆包", "千问", "千问国际", "Gemini", "即梦"],
-    doubao: true,
-    qianwen: false,
-    qwenIntl: false,
-    gemini: false,
-    jimeng: false,
+    enabledProviders,
     prompts: "提取主画，纯白背景",
     promptChoice: "",
     promptOptions: ["电商白底", "极简棚拍"],
@@ -319,6 +314,7 @@ beforeEach(() => {
   } as never);
   vi.spyOn(Prompts, "setPromptSuffix").mockResolvedValue(undefined);
   vi.spyOn(Settings, "setSettingField").mockResolvedValue(undefined);
+  vi.spyOn(Settings, "setProviderSetting").mockResolvedValue(undefined);
   vi.spyOn(Core, "openPath").mockResolvedValue(undefined);
   vi.spyOn(Core, "revealPath").mockResolvedValue(undefined);
   vi.spyOn(Core, "copyText").mockResolvedValue(undefined);
@@ -841,11 +837,10 @@ describe("AccountLanes", () => {
     ).toBeDisabled();
   });
 
-  it("toggles independent Doubao/Qwen auto-concurrency and adjusts per-platform max within [2, 8] inside lane header", () => {
+  it("toggles independent Doubao/Qwen auto-concurrency and adjusts per-platform max inside lane header", () => {
     renderWorkbench(
       makeWorkbench({
-        doubao: true,
-        qianwen: false,
+        platform: "豆包",
         lanes: [makeLane({ id: 1, title: "豆包主号" }), makeLane({ id: 2, title: "豆包副号" })],
         concurrencyAuto: true,
         concurrencyMax: 2,
@@ -860,49 +855,48 @@ describe("AccountLanes", () => {
     expect(within(ctrl).getByTestId("lanes-concurrency-dec")).toBeDisabled();
     expect(within(ctrl).getByTestId("lanes-concurrency-inc")).not.toBeDisabled();
 
-    // Doubao increment 2 -> 3 -> 4 uses Doubao-scoped keys
+    // Doubao increment 2 -> 3 -> 4 uses provider-scoped IPC
     fireEvent.click(within(ctrl).getByTestId("lanes-concurrency-inc"));
-    expect(Settings.setSettingField).toHaveBeenCalledWith("concurrencyMaxDoubao", "3");
+    expect(Settings.setProviderSetting).toHaveBeenCalledWith("doubao", "concurrencyMax", "3");
     expect(within(ctrl).getByTestId("lanes-concurrency-max")).toHaveTextContent("3");
     expect(within(ctrl).getByTestId("lanes-concurrency-dec")).not.toBeDisabled();
 
     fireEvent.click(within(ctrl).getByTestId("lanes-concurrency-inc"));
-    expect(Settings.setSettingField).toHaveBeenCalledWith("concurrencyMaxDoubao", "4");
+    expect(Settings.setProviderSetting).toHaveBeenCalledWith("doubao", "concurrencyMax", "4");
     expect(within(ctrl).getByTestId("lanes-concurrency-max")).toHaveTextContent("4");
 
     // Decrement 4 -> 3
     fireEvent.click(within(ctrl).getByTestId("lanes-concurrency-dec"));
-    expect(Settings.setSettingField).toHaveBeenCalledWith("concurrencyMaxDoubao", "3");
+    expect(Settings.setProviderSetting).toHaveBeenCalledWith("doubao", "concurrencyMax", "3");
     expect(within(ctrl).getByTestId("lanes-concurrency-max")).toHaveTextContent("3");
 
     // Upper bound 8 disables increment
     act(() => {
       useAppStore.setState({
-        workbench: makeWorkbench({ doubao: true, qianwen: false, concurrencyAuto: true, concurrencyMax: 8 }),
+        workbench: makeWorkbench({ platform: "豆包", concurrencyAuto: true, concurrencyMax: 8 }),
       });
     });
     expect(within(ctrl).getByTestId("lanes-concurrency-max")).toHaveTextContent("8");
     expect(within(ctrl).getByTestId("lanes-concurrency-inc")).toBeDisabled();
 
-    // Turning off Doubao auto-concurrency hides stepper and persists Doubao key
+    // Turning off Doubao auto-concurrency hides stepper and persists Doubao setting
     fireEvent.click(toggle);
-    expect(Settings.setSettingField).toHaveBeenCalledWith("concurrencyAutoDoubao", "false");
+    expect(Settings.setProviderSetting).toHaveBeenCalledWith("doubao", "concurrencyAuto", "false");
     expect(toggle).toHaveAttribute("aria-checked", "false");
     expect(within(ctrl).queryByTestId("lanes-concurrency-stepper")).not.toBeInTheDocument();
 
-    // Turning back on restores stepper and persists Doubao key
+    // Turning back on restores stepper and persists Doubao setting
     fireEvent.click(toggle);
-    expect(Settings.setSettingField).toHaveBeenCalledWith("concurrencyAutoDoubao", "true");
+    expect(Settings.setProviderSetting).toHaveBeenCalledWith("doubao", "concurrencyAuto", "true");
     expect(toggle).toHaveAttribute("aria-checked", "true");
     expect(within(ctrl).getByTestId("lanes-concurrency-stepper")).toBeInTheDocument();
 
-    // Switch to Qwen: writes independent Qwen-scoped keys
-    vi.mocked(Settings.setSettingField).mockClear();
+    // Switch to Qwen: writes independent Qwen-scoped settings
+    vi.mocked(Settings.setProviderSetting).mockClear();
     act(() => {
       useAppStore.setState({
         workbench: makeWorkbench({
-          doubao: false,
-          qianwen: true,
+          platform: "千问",
           lanes: [makeLane({ id: 9, platform: "千问", title: "千问主号" })],
           concurrencyAuto: false,
           concurrencyMax: 3,
@@ -913,11 +907,11 @@ describe("AccountLanes", () => {
     expect(within(ctrl).queryByTestId("lanes-concurrency-stepper")).not.toBeInTheDocument();
 
     fireEvent.click(toggle);
-    expect(Settings.setSettingField).toHaveBeenCalledWith("concurrencyAutoQianwen", "true");
+    expect(Settings.setProviderSetting).toHaveBeenCalledWith("qianwen", "concurrencyAuto", "true");
     expect(within(ctrl).getByTestId("lanes-concurrency-max")).toHaveTextContent("3");
 
     fireEvent.click(within(ctrl).getByTestId("lanes-concurrency-inc"));
-    expect(Settings.setSettingField).toHaveBeenCalledWith("concurrencyMaxQianwen", "4");
+    expect(Settings.setProviderSetting).toHaveBeenCalledWith("qianwen", "concurrencyMax", "4");
     expect(within(ctrl).getByTestId("lanes-concurrency-max")).toHaveTextContent("4");
   });
 
@@ -1015,8 +1009,7 @@ describe("AccountLanes", () => {
 
     const { rerender } = renderWorkbench(
       makeWorkbench({
-        doubao: false,
-        qianwen: true,
+        platform: "千问",
         lanes,
         laneCollapsed: false,
         concurrencyAuto: true,
@@ -1041,8 +1034,7 @@ describe("AccountLanes", () => {
     act(() => {
       useAppStore.setState({
         workbench: makeWorkbench({
-          doubao: false,
-          qianwen: true,
+          platform: "千问",
           lanes,
           laneCollapsed: true,
         }),
@@ -1097,9 +1089,6 @@ describe("AccountLanes", () => {
     const { rerender } = renderWorkbench(
       makeWorkbench({
         platform: "Gemini",
-        doubao: false,
-        qianwen: false,
-        gemini: true,
         lanes,
         laneCollapsed: false,
         concurrencyAuto: true,
@@ -1124,9 +1113,6 @@ describe("AccountLanes", () => {
       useAppStore.setState({
         workbench: makeWorkbench({
           platform: "Gemini",
-          doubao: false,
-          qianwen: false,
-          gemini: true,
           lanes,
           laneCollapsed: true,
         }),
@@ -1145,9 +1131,6 @@ describe("AccountLanes", () => {
       useAppStore.setState({
         workbench: makeWorkbench({
           platform: "Gemini",
-          doubao: false,
-          qianwen: false,
-          gemini: true,
           laneCollapsed: false,
           lanes: [
             makeLane({
@@ -1226,9 +1209,6 @@ describe("AccountLanes", () => {
     const { rerender } = renderWorkbench(
       makeWorkbench({
         platform: "豆包",
-        doubao: true,
-        qianwen: false,
-        gemini: false,
         lanes,
         laneCollapsed: false,
         concurrencyAuto: true,
@@ -1253,9 +1233,6 @@ describe("AccountLanes", () => {
       useAppStore.setState({
         workbench: makeWorkbench({
           platform: "豆包",
-          doubao: true,
-          qianwen: false,
-          gemini: false,
           lanes,
           laneCollapsed: true,
         }),
@@ -2151,14 +2128,7 @@ describe("WorkbenchDialogs & Upgraded Lightbox", () => {
         dlBrowserBusy: false,
         dlBrowserOpen: false,
         dlBrowserUrl: "",
-        doubaoConcurrencyAuto: true,
-        doubaoConcurrencyMax: 2,
-        qianwenConcurrencyAuto: true,
-        qianwenConcurrencyMax: 2,
-        geminiConcurrencyAuto: true,
-        geminiConcurrencyMax: 2,
-        jimengConcurrencyAuto: true,
-        jimengConcurrencyMax: 2,
+        providers: buildDefaultProviderSettings(),
       });
 
       const inflight = refreshTopics("shell,workbench");
@@ -2195,8 +2165,7 @@ describe("WorkbenchDialogs & Upgraded Lightbox", () => {
 
     const { rerender } = renderWorkbench(
       makeWorkbench({
-        doubao: true,
-        qianwen: false,
+        platform: "豆包",
         prompts: "豆包洗图提示词",
         sources: [doubaoSrc],
         sourcesTotal: 1,
@@ -2221,8 +2190,7 @@ describe("WorkbenchDialogs & Upgraded Lightbox", () => {
     act(() => {
       useAppStore.setState({
         workbench: makeWorkbench({
-          doubao: false,
-          qianwen: true,
+          platform: "千问",
           prompts: "千问洗图提示词",
           sources: [qwenSrc],
           sourcesTotal: 1,
@@ -2255,8 +2223,7 @@ describe("WorkbenchDialogs & Upgraded Lightbox", () => {
         mode: "free",
         page: TAB_GEN,
         batchMode: 0,
-        doubao: true,
-        qianwen: false,
+        platform: "豆包",
         prompts: "多啦A梦\n蜡笔小新\n多啦A梦",
         outputPreset: "自动",
         outputPresets: ["自动", "1:1（正方形）", "16:9（宽屏）"],
@@ -2316,8 +2283,7 @@ describe("WorkbenchDialogs & Upgraded Lightbox", () => {
           templateLocked: true,
           plannedTasks: 1,
           promptUnitCount: 1,
-          doubao: false,
-          qianwen: true,
+          platform: "千问",
           outputPreset: "3:4（标准竖）",
           outputPresets: ["3:4（标准竖）", "1:1（正方形）", "16:9（宽屏）"],
           outputAutoLabel: "",
@@ -2350,8 +2316,7 @@ describe("WorkbenchDialogs & Upgraded Lightbox", () => {
           mode: "free",
           page: TAB_GEN,
           batchMode: 1,
-          doubao: false,
-          qianwen: true,
+          platform: "千问",
           prompts: "水彩插画风\n油画厚涂风",
           imagePromptMode: "unified",
           sources: [makeSource({ index: 0, name: "参考图1.png" })],
@@ -2384,8 +2349,7 @@ describe("WorkbenchDialogs & Upgraded Lightbox", () => {
           mode: "wash",
           page: TAB_WASH,
           running: true,
-          doubao: false,
-          qianwen: true,
+          platform: "千问",
           outputPreset: "16:9（宽屏）",
           outputPresets: ["原比例", "1:1（正方形）", "16:9（宽屏）"],
           outputMode: "宽高比",
@@ -2495,16 +2459,13 @@ describe("WorkbenchDialogs & Upgraded Lightbox", () => {
     expect(screen.queryByText("作为参考图")).not.toBeInTheDocument();
   });
 
-  it("isolates 千问国际 lanes and dispatches concurrencyAutoQwenIntl / concurrencyMaxQwenIntl", () => {
-    const setSettingSpy = vi.spyOn(Settings, "setSettingField").mockResolvedValue(undefined);
+  it("isolates 千问国际 lanes and dispatches SetProviderSetting(qwen_intl)", () => {
+    const setProviderSpy = vi.spyOn(Settings, "setProviderSetting").mockResolvedValue(undefined);
     renderWorkbench(
       makeWorkbench({
         mode: "free",
         page: TAB_GEN,
         platform: "千问国际",
-        doubao: false,
-        qianwen: false,
-        qwenIntl: true,
         concurrencyAuto: true,
         concurrencyMax: 3,
         lanes: [
@@ -2518,23 +2479,19 @@ describe("WorkbenchDialogs & Upgraded Lightbox", () => {
     expect(screen.queryByTestId("lane-row-10")).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId("lanes-concurrency-inc"));
-    expect(setSettingSpy).toHaveBeenCalledWith("concurrencyMaxQwenIntl", "4");
+    expect(setProviderSpy).toHaveBeenCalledWith("qwen_intl", "concurrencyMax", "4");
 
     fireEvent.click(screen.getByTestId("lanes-concurrency-switch"));
-    expect(setSettingSpy).toHaveBeenCalledWith("concurrencyAutoQwenIntl", "false");
+    expect(setProviderSpy).toHaveBeenCalledWith("qwen_intl", "concurrencyAuto", "false");
   });
 
-  it("isolates Gemini lanes and dispatches concurrencyAutoGemini / concurrencyMaxGemini", () => {
-    const setSettingSpy = vi.spyOn(Settings, "setSettingField").mockResolvedValue(undefined);
+  it("isolates Gemini lanes and dispatches SetProviderSetting(gemini)", () => {
+    const setProviderSpy = vi.spyOn(Settings, "setProviderSetting").mockResolvedValue(undefined);
     renderWorkbench(
       makeWorkbench({
         mode: "free",
         page: TAB_GEN,
         platform: "Gemini",
-        doubao: false,
-        qianwen: false,
-        qwenIntl: false,
-        gemini: true,
         concurrencyAuto: true,
         concurrencyMax: 3,
         outputPresets: ["原比例", "1:1（正方形）", "4:3（标准横）", "3:4（标准竖）", "16:9（宽屏）", "9:16（竖屏）"],
@@ -2550,25 +2507,20 @@ describe("WorkbenchDialogs & Upgraded Lightbox", () => {
     expect(screen.queryByTestId("lane-row-10")).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId("lanes-concurrency-inc"));
-    expect(setSettingSpy).toHaveBeenCalledWith("concurrencyMaxGemini", "4");
+    expect(setProviderSpy).toHaveBeenCalledWith("gemini", "concurrencyMax", "4");
 
     fireEvent.click(screen.getByTestId("lanes-concurrency-switch"));
-    expect(setSettingSpy).toHaveBeenCalledWith("concurrencyAutoGemini", "false");
+    expect(setProviderSpy).toHaveBeenCalledWith("gemini", "concurrencyAuto", "false");
   });
 
-  it("isolates 即梦 lanes, shows credit summary & sync button, and dispatches concurrencyAutoJimeng / concurrencyMaxJimeng", () => {
-    const setSettingSpy = vi.spyOn(Settings, "setSettingField").mockResolvedValue(undefined);
+  it("isolates 即梦 lanes, shows credit summary & sync button, and dispatches SetProviderSetting(jimeng)", () => {
+    const setProviderSpy = vi.spyOn(Settings, "setProviderSetting").mockResolvedValue(undefined);
     const syncSpy = vi.spyOn(Browser, "syncJimengStatus").mockResolvedValue(undefined);
     renderWorkbench(
       makeWorkbench({
         mode: "wash",
         page: TAB_WASH,
         platform: "即梦",
-        doubao: false,
-        qianwen: false,
-        qwenIntl: false,
-        gemini: false,
-        jimeng: true,
         concurrencyAuto: true,
         concurrencyMax: 3,
         lanes: [
@@ -2597,10 +2549,10 @@ describe("WorkbenchDialogs & Upgraded Lightbox", () => {
     expect(syncSpy).toHaveBeenCalledWith([40]);
 
     fireEvent.click(screen.getByTestId("lanes-concurrency-inc"));
-    expect(setSettingSpy).toHaveBeenCalledWith("concurrencyMaxJimeng", "4");
+    expect(setProviderSpy).toHaveBeenCalledWith("jimeng", "concurrencyMax", "4");
 
     fireEvent.click(screen.getByTestId("lanes-concurrency-switch"));
-    expect(setSettingSpy).toHaveBeenCalledWith("concurrencyAutoJimeng", "false");
+    expect(setProviderSpy).toHaveBeenCalledWith("jimeng", "concurrencyAuto", "false");
   });
 
   it("renders dynamic provider webpage output size, resolution pills, and live sync trigger for 即梦", () => {
@@ -2612,8 +2564,6 @@ describe("WorkbenchDialogs & Upgraded Lightbox", () => {
         mode: "wash",
         page: TAB_WASH,
         platform: "即梦",
-        doubao: false,
-        jimeng: true,
         outputPreset: "智能比例",
         outputPresets: ["智能比例", "21:9（超宽屏）", "16:9（宽屏）", "3:4（标准竖）"],
         outputRatios: ["21:9", "16:9", "3:4"],
@@ -2646,8 +2596,6 @@ describe("WorkbenchDialogs & Upgraded Lightbox", () => {
           mode: "wash",
           page: TAB_WASH,
           platform: "豆包",
-          doubao: true,
-          jimeng: false,
           outputPreset: "自动",
           outputPresets: ["自动", "1:1（正方形）", "16:9（宽屏）"],
           outputResolutions: [],

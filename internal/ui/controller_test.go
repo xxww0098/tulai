@@ -219,12 +219,12 @@ func TestControllerSettingsRoundTrip(t *testing.T) {
 
 	setSettingFieldBridge("outputPath", filepath.Join(dir, "out"))
 	setSettingFieldBridge("numPrefix", "batch-")
-	setSettingFieldBridge("dailyCapDoubao", "15")
-	setSettingFieldBridge("concurrencyAuto", "true")
-	setSettingFieldBridge("concurrencyMax", "4")
+	setProviderSettingBridge(provider.Doubao, "dailyCap", "15")
+	setProviderSettingBridge(provider.Doubao, "concurrencyAuto", "true")
+	setProviderSettingBridge(provider.Doubao, "concurrencyMax", "4")
 	setSettingFieldBridge("removeWatermark", "true")
 	setSettingFieldBridge("proxyCustom", "true")
-	setSettingFieldBridge("proxyURL", "http://127.0.0.1:7890")
+	setSettingFieldBridge("proxyUrl", "http://127.0.0.1:7890")
 	setSettingFieldBridge("dotMatrixEffect", "snowflakes")
 	setSettingFieldBridge("tab", "2")
 	saveSettingsNowBridge()
@@ -254,7 +254,8 @@ func TestControllerSettingsRoundTrip(t *testing.T) {
 
 	SetTestApp(reloaded)
 	s := getSettingsStateBridge()
-	if s.DailyCapDoubao != 15 || s.ConcurrencyMax != 4 || !s.RemoveWatermark || !s.ProxyCustom || s.ProxyURL != "http://127.0.0.1:7890" || s.DotMatrixEffect != "snowflakes" {
+	dCfg := s.Providers[string(provider.Doubao)]
+	if dCfg.DailyCap != 15 || dCfg.ConcurrencyMax != 4 || !s.RemoveWatermark || !s.ProxyCustom || s.ProxyURL != "http://127.0.0.1:7890" || s.DotMatrixEffect != "snowflakes" {
 		t.Fatalf("settings DTO mismatch: %+v", s)
 	}
 	sh := getShellStateBridge()
@@ -283,10 +284,10 @@ func TestPerPlatformConcurrencyIndependentPersistenceAndTaskOptions(t *testing.T
 	defer SetTestApp(nil)
 
 	// Doubao OFF (max 3), Qwen ON (max 6)
-	setSettingFieldBridge("concurrencyAutoDoubao", "false")
-	setSettingFieldBridge("concurrencyMaxDoubao", "3")
-	setSettingFieldBridge("concurrencyAutoQianwen", "true")
-	setSettingFieldBridge("concurrencyMaxQianwen", "6")
+	setProviderSettingBridge(provider.Doubao, "concurrencyAuto", "false")
+	setProviderSettingBridge(provider.Doubao, "concurrencyMax", "3")
+	setProviderSettingBridge(provider.Qianwen, "concurrencyAuto", "true")
+	setProviderSettingBridge(provider.Qianwen, "concurrencyMax", "6")
 
 	reloaded := NewApp(st, bm, eng, dir)
 	if reloaded.concurrencyAutoFor("豆包") || reloaded.concurrencyMaxFor("豆包") != 3 || reloaded.taskConcurrencyFor("豆包") != 1 {
@@ -305,8 +306,8 @@ func TestPerPlatformConcurrencyIndependentPersistenceAndTaskOptions(t *testing.T
 
 	// Flipping Qwen OFF does not affect Doubao ON
 	SetTestApp(reloaded)
-	setSettingFieldBridge("concurrencyAutoDoubao", "true")
-	setSettingFieldBridge("concurrencyAutoQianwen", "false")
+	setProviderSettingBridge(provider.Doubao, "concurrencyAuto", "true")
+	setProviderSettingBridge(provider.Qianwen, "concurrencyAuto", "false")
 	reloaded2 := NewApp(st, bm, eng, dir)
 	if !reloaded2.concurrencyAutoFor("豆包") || reloaded2.taskConcurrencyFor("豆包") != 3 {
 		t.Fatalf("doubao after flip = (auto=%v, task=%d), want (true, 3)", reloaded2.concurrencyAutoFor("豆包"), reloaded2.taskConcurrencyFor("豆包"))
@@ -373,8 +374,8 @@ func TestLiveConcurrencySettingUpdatesRunningEngine(t *testing.T) {
 	}
 
 	// 运行中在 UI 设置开启自动并发并把豆包上限调到 3：应立刻唤醒引擎再起 2 个并发任务。
-	setSettingFieldBridge("concurrencyAutoDoubao", "true")
-	setSettingFieldBridge("concurrencyMaxDoubao", "3")
+	setProviderSettingBridge(provider.Doubao, "concurrencyAuto", "true")
+	setProviderSettingBridge(provider.Doubao, "concurrencyMax", "3")
 	for i := range 2 {
 		select {
 		case <-started:
@@ -441,7 +442,7 @@ func TestDoubaoAndQianwenWorkspacesDoNotShareSourcesOrResults(t *testing.T) {
 	// Switch to Qwen: must have clean independent workspace (no Doubao sources/results/prompts).
 	setPlatformSelectedBridge("千问", true)
 	wbQ := getWorkbenchStateBridge()
-	if !wbQ.Qianwen || wbQ.SourcesTotal != 0 || wbQ.DoneCount != 0 || wbQ.TotalCount != 0 {
+	if !wbQ.EnabledProviders[string(provider.Qianwen)] || wbQ.SourcesTotal != 0 || wbQ.DoneCount != 0 || wbQ.TotalCount != 0 {
 		t.Fatalf("qianwen inherited doubao sources/results: sources=%d done=%d total=%d", wbQ.SourcesTotal, wbQ.DoneCount, wbQ.TotalCount)
 	}
 	if wbQ.Prompts != DefaultWashPrompt {
@@ -496,12 +497,12 @@ func TestDoubaoAndQianwenWorkspacesDoNotShareSourcesOrResults(t *testing.T) {
 	reloaded := NewApp(st, bm, eng, dir)
 	SetTestApp(reloaded)
 	wbQReload := getWorkbenchStateBridge()
-	if !wbQReload.Qianwen || wbQReload.SourcesTotal != 1 || wbQReload.Sources[0].Path != qwenSrc || wbQReload.DoneCount != 1 || wbQReload.DoneTiles[0].Path != qwenOut || wbQReload.Prompts != "千问专属洗图要求" {
+	if !wbQReload.EnabledProviders[string(provider.Qianwen)] || wbQReload.SourcesTotal != 1 || wbQReload.Sources[0].Path != qwenSrc || wbQReload.DoneCount != 1 || wbQReload.DoneTiles[0].Path != qwenOut || wbQReload.Prompts != "千问专属洗图要求" {
 		t.Fatalf("reloaded qianwen workspace mismatch: sources=%+v done=%+v prompt=%q", wbQReload.Sources, wbQReload.DoneTiles, wbQReload.Prompts)
 	}
 	setPlatformSelectedBridge("豆包", true)
 	wbDReload := getWorkbenchStateBridge()
-	if !wbDReload.Doubao || wbDReload.SourcesTotal != 1 || wbDReload.Sources[0].Path != doubaoSrc || wbDReload.DoneCount != 0 || wbDReload.Prompts != "豆包专属洗图要求" {
+	if !wbDReload.EnabledProviders[string(provider.Doubao)] || wbDReload.SourcesTotal != 1 || wbDReload.Sources[0].Path != doubaoSrc || wbDReload.DoneCount != 0 || wbDReload.Prompts != "豆包专属洗图要求" {
 		t.Fatalf("reloaded doubao workspace mismatch: sources=%+v done=%+v prompt=%q", wbDReload.Sources, wbDReload.DoneTiles, wbDReload.Prompts)
 	}
 }
@@ -634,7 +635,7 @@ func TestControllerPlatformSingleSelect(t *testing.T) {
 		}
 		wb := getWorkbenchStateBridge()
 		activeCount := 0
-		for _, on := range []bool{wb.Doubao, wb.Qianwen} {
+		for _, on := range wb.EnabledProviders {
 			if on {
 				activeCount++
 			}
@@ -974,8 +975,8 @@ func TestShellStateBridgeReportsActivePlatformAndReadyCounts(t *testing.T) {
 		t.Fatalf("shell Platform after switch = %q, want 千问国际", sh3.Platform)
 	}
 	wb := getWorkbenchStateBridge()
-	if wb.Platform != "千问国际" || !wb.QwenIntl || wb.Qianwen || wb.Doubao || wb.Gemini || wb.Jimeng {
-		t.Fatalf("unexpected workbench state for 千问国际: platform=%q doubao=%v qianwen=%v qwenIntl=%v gemini=%v jimeng=%v", wb.Platform, wb.Doubao, wb.Qianwen, wb.QwenIntl, wb.Gemini, wb.Jimeng)
+	if wb.Platform != "千问国际" || !wb.EnabledProviders[string(provider.QwenIntl)] || wb.EnabledProviders[string(provider.Qianwen)] || wb.EnabledProviders[string(provider.Doubao)] || wb.EnabledProviders[string(provider.Gemini)] || wb.EnabledProviders[string(provider.Jimeng)] {
+		t.Fatalf("unexpected workbench state for 千问国际: platform=%q enabled=%+v", wb.Platform, wb.EnabledProviders)
 	}
 	setPlatformSelectedBridge("Gemini", true)
 	sh4 := getShellStateBridge()
@@ -983,8 +984,8 @@ func TestShellStateBridgeReportsActivePlatformAndReadyCounts(t *testing.T) {
 		t.Fatalf("shell Platform after switch = %q, want Gemini", sh4.Platform)
 	}
 	wbGem := getWorkbenchStateBridge()
-	if wbGem.Platform != "Gemini" || !wbGem.Gemini || wbGem.QwenIntl || wbGem.Qianwen || wbGem.Doubao || wbGem.Jimeng {
-		t.Fatalf("unexpected workbench state for Gemini: platform=%q doubao=%v qianwen=%v qwenIntl=%v gemini=%v jimeng=%v", wbGem.Platform, wbGem.Doubao, wbGem.Qianwen, wbGem.QwenIntl, wbGem.Gemini, wbGem.Jimeng)
+	if wbGem.Platform != "Gemini" || !wbGem.EnabledProviders[string(provider.Gemini)] || wbGem.EnabledProviders[string(provider.QwenIntl)] || wbGem.EnabledProviders[string(provider.Qianwen)] || wbGem.EnabledProviders[string(provider.Doubao)] || wbGem.EnabledProviders[string(provider.Jimeng)] {
+		t.Fatalf("unexpected workbench state for Gemini: platform=%q enabled=%+v", wbGem.Platform, wbGem.EnabledProviders)
 	}
 	setPlatformSelectedBridge("即梦", true)
 	sh5 := getShellStateBridge()
@@ -992,8 +993,8 @@ func TestShellStateBridgeReportsActivePlatformAndReadyCounts(t *testing.T) {
 		t.Fatalf("shell Platform after switch = %q, want 即梦", sh5.Platform)
 	}
 	wbJim := getWorkbenchStateBridge()
-	if wbJim.Platform != "即梦" || !wbJim.Jimeng || wbJim.Gemini || wbJim.QwenIntl || wbJim.Qianwen || wbJim.Doubao {
-		t.Fatalf("unexpected workbench state for 即梦: platform=%q doubao=%v qianwen=%v qwenIntl=%v gemini=%v jimeng=%v", wbJim.Platform, wbJim.Doubao, wbJim.Qianwen, wbJim.QwenIntl, wbJim.Gemini, wbJim.Jimeng)
+	if wbJim.Platform != "即梦" || !wbJim.EnabledProviders[string(provider.Jimeng)] || wbJim.EnabledProviders[string(provider.Gemini)] || wbJim.EnabledProviders[string(provider.QwenIntl)] || wbJim.EnabledProviders[string(provider.Qianwen)] || wbJim.EnabledProviders[string(provider.Doubao)] {
+		t.Fatalf("unexpected workbench state for 即梦: platform=%q enabled=%+v", wbJim.Platform, wbJim.EnabledProviders)
 	}
 	var topics []string
 	for {
@@ -1025,16 +1026,18 @@ func TestQwenIntlSettingsAndWorkspaceStayIsolatedFromDomesticQianwen(t *testing.
 	defer SetTestApp(nil)
 
 	// Configure distinct caps and concurrency for 千问 vs 千问国际.
-	setSettingFieldBridge("dailyCapQianwen", "25")
-	setSettingFieldBridge("dailyCapQwenIntl", "80")
-	setSettingFieldBridge("concurrencyAutoQianwen", "false")
-	setSettingFieldBridge("concurrencyMaxQianwen", "2")
-	setSettingFieldBridge("concurrencyAutoQwenIntl", "true")
-	setSettingFieldBridge("concurrencyMaxQwenIntl", "6")
+	setProviderSettingBridge(provider.Qianwen, "dailyCap", "25")
+	setProviderSettingBridge(provider.QwenIntl, "dailyCap", "80")
+	setProviderSettingBridge(provider.Qianwen, "concurrencyAuto", "false")
+	setProviderSettingBridge(provider.Qianwen, "concurrencyMax", "2")
+	setProviderSettingBridge(provider.QwenIntl, "concurrencyAuto", "true")
+	setProviderSettingBridge(provider.QwenIntl, "concurrencyMax", "6")
 
 	cfg := getSettingsStateBridge()
-	if cfg.DailyCapQianwen != 25 || cfg.DailyCapQwenIntl != 80 {
-		t.Fatalf("daily caps = (qianwen=%d, qwenIntl=%d), want (25, 80)", cfg.DailyCapQianwen, cfg.DailyCapQwenIntl)
+	qCap := cfg.Providers[string(provider.Qianwen)].DailyCap
+	qiCap := cfg.Providers[string(provider.QwenIntl)].DailyCap
+	if qCap != 25 || qiCap != 80 {
+		t.Fatalf("daily caps = (qianwen=%d, qwenIntl=%d), want (25, 80)", qCap, qiCap)
 	}
 
 	// Switch to 千问 and write prompt + output ratio, then switch to 千问国际 and verify independence.
@@ -1049,7 +1052,7 @@ func TestQwenIntlSettingsAndWorkspaceStayIsolatedFromDomesticQianwen(t *testing.
 
 	setPlatformSelectedBridge("千问国际", true)
 	wbIntl := getWorkbenchStateBridge()
-	if wbIntl.Platform != "千问国际" || !wbIntl.QwenIntl || wbIntl.Qianwen {
+	if wbIntl.Platform != "千问国际" || !wbIntl.EnabledProviders[string(provider.QwenIntl)] || wbIntl.EnabledProviders[string(provider.Qianwen)] {
 		t.Fatalf("unexpected qwen intl workbench platform flags: %+v", wbIntl)
 	}
 	if wbIntl.Prompts == "国内千问提示词" {
@@ -1091,13 +1094,14 @@ func TestGeminiSettingsWorkspaceAndRatiosStayIsolated(t *testing.T) {
 	SetTestApp(a)
 	defer SetTestApp(nil)
 
-	setSettingFieldBridge("dailyCapGemini", "65")
-	setSettingFieldBridge("concurrencyAutoGemini", "true")
-	setSettingFieldBridge("concurrencyMaxGemini", "5")
+	setProviderSettingBridge(provider.Gemini, "dailyCap", "65")
+	setProviderSettingBridge(provider.Gemini, "concurrencyAuto", "true")
+	setProviderSettingBridge(provider.Gemini, "concurrencyMax", "5")
 
 	cfg := getSettingsStateBridge()
-	if cfg.DailyCapGemini != 65 || !cfg.ConcurrencyAutoGemini || cfg.ConcurrencyMaxGemini != 5 {
-		t.Fatalf("unexpected gemini settings: cap=%d auto=%v max=%d", cfg.DailyCapGemini, cfg.ConcurrencyAutoGemini, cfg.ConcurrencyMaxGemini)
+	gemCfg := cfg.Providers[string(provider.Gemini)]
+	if gemCfg.DailyCap != 65 || !gemCfg.ConcurrencyAuto || gemCfg.ConcurrencyMax != 5 {
+		t.Fatalf("unexpected gemini settings: %+v", gemCfg)
 	}
 
 	wbSvc := &WorkbenchService{app: a}
@@ -1107,7 +1111,7 @@ func TestGeminiSettingsWorkspaceAndRatiosStayIsolated(t *testing.T) {
 
 	setPlatformSelectedBridge("Gemini", true)
 	wbGem := getWorkbenchStateBridge()
-	if wbGem.Platform != "Gemini" || !wbGem.Gemini || wbGem.Doubao || wbGem.Qianwen || wbGem.QwenIntl {
+	if wbGem.Platform != "Gemini" || !wbGem.EnabledProviders[string(provider.Gemini)] || wbGem.EnabledProviders[string(provider.Doubao)] || wbGem.EnabledProviders[string(provider.Qianwen)] || wbGem.EnabledProviders[string(provider.QwenIntl)] {
 		t.Fatalf("unexpected gemini workbench flags: %+v", wbGem)
 	}
 	if wbGem.Prompts == "豆包提示词" {
@@ -1216,27 +1220,20 @@ func TestSetSettingFieldEmitsBrowsersForAllProviders(t *testing.T) {
 		}
 	}
 
-	assertEmitsBrowsers := func(field, value string) {
+	assertEmitsBrowsers := func(id provider.ID, field, value string) {
 		t.Helper()
 		drainTopics()
-		svc.SetSettingField(context.Background(), field, value)
+		svc.SetProviderSetting(context.Background(), string(id), field, value)
 		topics := drainTopics()
 		if !slices.Contains(topics, "browsers") {
-			t.Fatalf("SetSettingField(%q, %q) emitted %v, expected \"browsers\" topic", field, value, topics)
+			t.Fatalf("SetProviderSetting(%q, %q, %q) emitted %v, expected \"browsers\" topic", id, field, value, topics)
 		}
 	}
 
-	// Explicit regression coverage for the previously missing QwenIntl fields.
-	assertEmitsBrowsers("concurrencyAutoQwenIntl", "true")
-	assertEmitsBrowsers("concurrencyMaxQwenIntl", "4")
-
-	// Also verify legacy Doubao aliases and every provider field in the SSOT registry.
-	assertEmitsBrowsers("concurrencyAuto", "false")
-	assertEmitsBrowsers("concurrencyMax", "3")
 	for _, spec := range provider.All() {
-		assertEmitsBrowsers(spec.ConcurrencyAutoField, "true")
-		assertEmitsBrowsers(spec.ConcurrencyMaxField, "5")
-		assertEmitsBrowsers(spec.DailyCapField, "42")
+		assertEmitsBrowsers(spec.ID, "concurrencyAuto", "true")
+		assertEmitsBrowsers(spec.ID, "concurrencyMax", "5")
+		assertEmitsBrowsers(spec.ID, "dailyCap", "42")
 	}
 
 	// Non-browser fields must not emit "browsers".

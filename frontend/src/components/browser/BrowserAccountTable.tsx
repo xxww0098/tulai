@@ -47,7 +47,12 @@ import {
   qwenProgressTone,
 } from "@/lib/accountQuota";
 import { cn } from "@/lib/cn";
-import { PROVIDER_MARKS, PROVIDER_OPTIONS } from "@/lib/providers";
+import {
+  PROVIDER_MARKS,
+  PROVIDER_OPTIONS,
+  findProvider,
+  getProviderSetting,
+} from "@/lib/providers";
 import type { BrowserRowDTO, BrowserStateDTO } from "@/store";
 
 function formatPendingOp(op: string): string {
@@ -60,19 +65,10 @@ function formatPendingOp(op: string): string {
 }
 
 function getPlatformConcurrencyLabel(st: BrowserStateDTO, row: BrowserRowDTO): string | undefined {
-  if (isDoubaoAccount(row)) {
-    return st.doubaoConcurrencyAuto ? `调度上限 ${st.doubaoConcurrencyMax}` : "串行 1";
-  }
-  if (isQwenAccount(row)) {
-    return st.qianwenConcurrencyAuto ? `调度上限 ${st.qianwenConcurrencyMax}` : "串行 1";
-  }
-  if (isGeminiAccount(row)) {
-    return st.geminiConcurrencyAuto ? `调度上限 ${st.geminiConcurrencyMax}` : "串行 1";
-  }
-  if (isJimengAccount(row)) {
-    return st.jimengConcurrencyAuto ? `调度上限 ${st.jimengConcurrencyMax}` : "串行 1";
-  }
-  return undefined;
+  const meta = findProvider(row.platform);
+  if (!meta) return undefined;
+  const ps = getProviderSetting(st.providers, meta.id);
+  return ps.concurrencyAuto ? `调度上限 ${ps.concurrencyMax}` : "串行 1";
 }
 
 const FILTER_CHIP_COLUMNS: { key: AccountColumnKey; label: string }[] = [

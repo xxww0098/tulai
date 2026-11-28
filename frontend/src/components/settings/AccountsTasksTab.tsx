@@ -1,10 +1,10 @@
 import { BentoCard, FormRow, InsetPillRow } from "@/components/primitives";
 import { Button, Select, Switch } from "@/components/ui";
-import { PROVIDERS } from "@/lib/providers";
+import { PROVIDERS, getProviderSetting } from "@/lib/providers";
 import type { SettingsStateDTO } from "@/store";
 import { SyncedSettingInput, type FlushRegistrar } from "./SyncedSettingInput";
 
-// Exact Go backend contract (`internal/ui/bridge_settings.go:157`): "顺序循环" | "随机循环"
+// Exact Go backend contract (`internal/ui/bridge_settings.go`): "顺序循环" | "随机循环"
 const STRATEGY_OPTIONS = [
   { value: "顺序循环", label: "顺序循环" },
   { value: "随机循环", label: "随机循环" },
@@ -13,10 +13,12 @@ const STRATEGY_OPTIONS = [
 export function AccountsTasksTab({
   st,
   commitSetting,
+  commitProviderSetting,
   registerFlush,
 }: {
   st: SettingsStateDTO;
   commitSetting: (field: string, value: string) => void;
+  commitProviderSetting: (providerId: string, field: string, value: string) => void;
   registerFlush: FlushRegistrar;
 }) {
   const strategyValue = STRATEGY_OPTIONS.some((o) => o.value === st.sendStrategy)
@@ -144,28 +146,31 @@ export function AccountsTasksTab({
         <InsetPillRow>
           <FormRow label="单日账号上限" hint="填 0 表示不限制">
             <div className="grid grid-cols-[repeat(auto-fit,minmax(130px,1fr))] gap-2">
-              {PROVIDERS.map((p) => (
-                <div
-                  key={p.id}
-                  className="flex flex-col gap-1 rounded-[10px] border border-hairline bg-card p-2"
-                >
-                  <span className="text-[11px] font-medium text-muted">{p.name}</span>
-                  <SyncedSettingInput
-                    field={p.dailyCapField}
-                    serverValue={String(st[p.settingsDailyCapKey])}
-                    syncKey={p.dailyCapField}
-                    onCommit={commitSetting}
-                    registerFlush={registerFlush}
-                    numeric
-                    aria-label={p.dailyCapLabel}
-                  />
-                  {p.dailyCapHint ? (
-                    <span className="tnum text-[10px] text-subtle">
-                      {`${p.dailyCapHint} · ${st[p.settingsAutoKey] ? `并发上限 ${st[p.settingsMaxKey]}` : "串行 1"}`}
-                    </span>
-                  ) : null}
-                </div>
-              ))}
+              {PROVIDERS.map((p) => {
+                const ps = getProviderSetting(st.providers, p.id);
+                return (
+                  <div
+                    key={p.id}
+                    className="flex flex-col gap-1 rounded-[10px] border border-hairline bg-card p-2"
+                  >
+                    <span className="text-[11px] font-medium text-muted">{p.name}</span>
+                    <SyncedSettingInput
+                      field="dailyCap"
+                      serverValue={String(ps.dailyCap)}
+                      syncKey={`${p.id}:dailyCap`}
+                      onCommit={(_, val) => commitProviderSetting(p.id, "dailyCap", val)}
+                      registerFlush={registerFlush}
+                      numeric
+                      aria-label={p.dailyCapLabel}
+                    />
+                    {p.dailyCapHint ? (
+                      <span className="tnum text-[10px] text-subtle">
+                        {`${p.dailyCapHint} · ${ps.concurrencyAuto ? `并发上限 ${ps.concurrencyMax}` : "串行 1"}`}
+                      </span>
+                    ) : null}
+                  </div>
+                );
+              })}
             </div>
           </FormRow>
         </InsetPillRow>

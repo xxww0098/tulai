@@ -104,17 +104,10 @@ type BrowserStateDTO struct {
 	BatchText              string              `json:"batchText"`
 	MissingHint            string              `json:"missingHint"`
 	SharedExitHints        []SharedExitHintDTO `json:"sharedExitHints"`
-	DlBrowserBusy          bool                `json:"dlBrowserBusy"`
-	DlBrowserOpen          bool                `json:"dlBrowserOpen"`
-	DlBrowserURL           string              `json:"dlBrowserUrl"`
-	DoubaoConcurrencyAuto  bool                `json:"doubaoConcurrencyAuto"`
-	DoubaoConcurrencyMax   int                 `json:"doubaoConcurrencyMax"`
-	QianwenConcurrencyAuto bool                `json:"qianwenConcurrencyAuto"`
-	QianwenConcurrencyMax  int                 `json:"qianwenConcurrencyMax"`
-	GeminiConcurrencyAuto  bool                `json:"geminiConcurrencyAuto"`
-	GeminiConcurrencyMax   int                 `json:"geminiConcurrencyMax"`
-	JimengConcurrencyAuto  bool                `json:"jimengConcurrencyAuto"`
-	JimengConcurrencyMax   int                 `json:"jimengConcurrencyMax"`
+	DlBrowserBusy   bool                          `json:"dlBrowserBusy"`
+	DlBrowserOpen   bool                          `json:"dlBrowserOpen"`
+	DlBrowserURL    string                        `json:"dlBrowserUrl"`
+	Providers       map[string]ProviderSettingDTO `json:"providers"`
 }
 
 // SharedExitHintDTO describes a same-platform shared-exit warning in the account pool.
@@ -151,6 +144,7 @@ func (a *App) buildBrowserState() BrowserStateDTO {
 			Engines:         []string{browser.KindFingerprint},
 			Rows:            []BrowserRowDTO{},
 			SharedExitHints: []SharedExitHintDTO{},
+			Providers:       map[string]ProviderSettingDTO{},
 		}
 	}
 	if a.detectedNote == "" && !a.runtimeBusy {
@@ -269,17 +263,10 @@ func (a *App) buildBrowserState() BrowserStateDTO {
 		BatchText:              batchText,
 		MissingHint:            missingHint,
 		SharedExitHints:        a.sharedExitHints(a.browserRows),
-		DlBrowserBusy:          a.dlBrowserBusy,
-		DlBrowserOpen:          a.dlBrowser != nil && a.dlBrowser.Alive(),
-		DlBrowserURL:           a.dlBrowserURL,
-		DoubaoConcurrencyAuto:  a.concurrencyAutoFor(provider.NameDoubao),
-		DoubaoConcurrencyMax:   a.concurrencyMaxFor(provider.NameDoubao),
-		QianwenConcurrencyAuto: a.concurrencyAutoFor(provider.NameQianwen),
-		QianwenConcurrencyMax:  a.concurrencyMaxFor(provider.NameQianwen),
-		GeminiConcurrencyAuto:  a.concurrencyAutoFor(provider.NameGemini),
-		GeminiConcurrencyMax:   a.concurrencyMaxFor(provider.NameGemini),
-		JimengConcurrencyAuto:  a.concurrencyAutoFor(provider.NameJimeng),
-		JimengConcurrencyMax:   a.concurrencyMaxFor(provider.NameJimeng),
+		DlBrowserBusy:   a.dlBrowserBusy,
+		DlBrowserOpen:   a.dlBrowser != nil && a.dlBrowser.Alive(),
+		DlBrowserURL:    a.dlBrowserURL,
+		Providers:       a.buildProviderSettingsDTO(),
 	}
 }
 

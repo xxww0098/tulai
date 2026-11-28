@@ -7,6 +7,7 @@ import * as ipc from "@/lib/ipc";
 import * as imageLoader from "@/lib/dotmatrix/imageLoader";
 import { dispatchTopEscape } from "@/lib/shortcuts";
 import { buildJimengStatusTooltip, jimengEffectiveBatchLimit } from "@/lib/accountQuota";
+import { buildDefaultProviderSettings } from "@/lib/providers";
 import { BrowserPage } from "@/pages/BrowserPage";
 import { PromptsPage } from "@/pages/PromptsPage";
 import { SettingsPage } from "@/pages/SettingsPage";
@@ -197,14 +198,7 @@ function makeBrowserState(overrides: Partial<BrowserStateDTO> = {}): BrowserStat
     dlBrowserBusy: false,
     dlBrowserOpen: false,
     dlBrowserUrl: "",
-    doubaoConcurrencyAuto: true,
-    doubaoConcurrencyMax: 2,
-    qianwenConcurrencyAuto: true,
-    qianwenConcurrencyMax: 2,
-    geminiConcurrencyAuto: true,
-    geminiConcurrencyMax: 2,
-    jimengConcurrencyAuto: true,
-    jimengConcurrencyMax: 2,
+    providers: buildDefaultProviderSettings(),
     ...overrides,
   };
 }
@@ -261,24 +255,16 @@ function makeSettingsState(overrides: Partial<SettingsStateDTO> = {}): SettingsS
     downloadRateKb: 0,
     removeWatermark: true,
     autoDeleteHistory: false,
-    concurrencyAuto: true,
-    concurrencyMax: 3,
-    concurrencyAutoQianwen: true,
-    concurrencyMaxQianwen: 2,
-    concurrencyAutoQwenIntl: true,
-    concurrencyMaxQwenIntl: 2,
-    concurrencyAutoGemini: true,
-    concurrencyMaxGemini: 2,
-    concurrencyAutoJimeng: true,
-    concurrencyMaxJimeng: 2,
+    providers: buildDefaultProviderSettings({
+      doubao: { concurrencyAuto: true, concurrencyMax: 3, dailyCap: 50 },
+      qianwen: { concurrencyAuto: true, concurrencyMax: 2, dailyCap: 30 },
+      qwen_intl: { concurrencyAuto: true, concurrencyMax: 2, dailyCap: 100 },
+      gemini: { concurrencyAuto: true, concurrencyMax: 2, dailyCap: 100 },
+      jimeng: { concurrencyAuto: true, concurrencyMax: 2, dailyCap: 100 },
+    }),
     sendStrategy: "顺序循环",
     retryCount: 2,
     sendWait: 5,
-    dailyCapDoubao: 50,
-    dailyCapQianwen: 30,
-    dailyCapQwenIntl: 100,
-    dailyCapGemini: 100,
-    dailyCapJimeng: 100,
     waitBefore: 0,
     waitResult: true,
     waitResultSeconds: 90,
@@ -646,8 +632,9 @@ describe("BrowserPage (账号池)", () => {
 
     useAppStore.setState({
       browser: makeBrowserState({
-        qianwenConcurrencyAuto: true,
-        qianwenConcurrencyMax: 3,
+        providers: buildDefaultProviderSettings({
+          qianwen: { concurrencyAuto: true, concurrencyMax: 3 },
+        }),
         rows: [
           makeBrowserRow({ id: 1, platform: "豆包", name: "豆包主号" }),
           makeBrowserRow({
@@ -741,8 +728,9 @@ describe("BrowserPage (账号池)", () => {
 
     useAppStore.setState({
       browser: makeBrowserState({
-        doubaoConcurrencyAuto: true,
-        doubaoConcurrencyMax: 4,
+        providers: buildDefaultProviderSettings({
+          doubao: { concurrencyAuto: true, concurrencyMax: 4 },
+        }),
         rows: [
           makeBrowserRow({
             id: 21,
@@ -832,8 +820,9 @@ describe("BrowserPage (账号池)", () => {
 
     useAppStore.setState({
       browser: makeBrowserState({
-        geminiConcurrencyAuto: true,
-        geminiConcurrencyMax: 4,
+        providers: buildDefaultProviderSettings({
+          gemini: { concurrencyAuto: true, concurrencyMax: 4 },
+        }),
         rows: [
           makeBrowserRow({
             id: 10,
@@ -1851,6 +1840,9 @@ describe("SettingsPage", () => {
     const setFieldSpy = vi
       .spyOn(ipc.Settings, "setSettingField")
       .mockResolvedValue(undefined);
+    const setProviderSpy = vi
+      .spyOn(ipc.Settings, "setProviderSetting")
+      .mockResolvedValue(undefined);
     Object.defineProperty(window, "innerWidth", { configurable: true, value: 1280 });
     useAppStore.setState({
       settings: makeSettingsState({ tab: 1, autoDeleteHistory: false }),
@@ -1867,7 +1859,7 @@ describe("SettingsPage", () => {
     expect(qwenIntlCap.value).toBe("100");
     fireEvent.change(qwenIntlCap, { target: { value: "42" } });
     fireEvent.blur(qwenIntlCap);
-    expect(setFieldSpy).toHaveBeenCalledWith("dailyCapQwenIntl", "42");
+    expect(setProviderSpy).toHaveBeenCalledWith("qwen_intl", "dailyCap", "42");
   });
 
   it("cycles all nine presets from dots through decoded artwork to a held image and back", async () => {
@@ -1993,9 +1985,14 @@ describe("SettingsPage", () => {
   });
 
   it("renders and commits Gemini daily cap on Tab 1", () => {
-    const setFieldSpy = vi.spyOn(ipc.Settings, "setSettingField").mockResolvedValue(undefined);
+    const setProviderSpy = vi
+      .spyOn(ipc.Settings, "setProviderSetting")
+      .mockResolvedValue(undefined);
     useAppStore.setState({
-      settings: makeSettingsState({ tab: 1, dailyCapGemini: 100 }),
+      settings: makeSettingsState({
+        tab: 1,
+        providers: buildDefaultProviderSettings({ gemini: { dailyCap: 100 } }),
+      }),
     });
 
     renderPage(<SettingsPage />);
@@ -2003,7 +2000,7 @@ describe("SettingsPage", () => {
     expect(gemInput.value).toBe("100");
     fireEvent.change(gemInput, { target: { value: "60" } });
     fireEvent.blur(gemInput);
-    expect(setFieldSpy).toHaveBeenCalledWith("dailyCapGemini", "60");
+    expect(setProviderSpy).toHaveBeenCalledWith("gemini", "dailyCap", "60");
   });
 
   it("renders Fingerprint runtime install controls on Browser & Network tab", () => {
@@ -2355,9 +2352,12 @@ describe("Jimeng provider UI in BrowserPage & SettingsPage", () => {
     expect(buildJimengStatusTooltip(insufficientRow)).toContain("当前剩余积分不足 1 张");
   });
 
-  it("renders dailyCapJimeng setting input on SettingsPage tab 1", () => {
+  it("renders jimeng daily cap setting input on SettingsPage tab 1", () => {
     useAppStore.setState({
-      settings: makeSettingsState({ tab: 1, dailyCapJimeng: 120 }),
+      settings: makeSettingsState({
+        tab: 1,
+        providers: buildDefaultProviderSettings({ jimeng: { dailyCap: 120 } }),
+      }),
       browser: makeBrowserState(),
     });
     renderPage(<SettingsPage />);

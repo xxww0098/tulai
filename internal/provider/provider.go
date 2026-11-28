@@ -38,9 +38,6 @@ type Spec struct {
 	HostSuffixes             []string
 	RegionBanMarkers         []string
 	DefaultDailyCap          int
-	ConcurrencyAutoField     string
-	ConcurrencyMaxField      string
-	DailyCapField            string
 	QuotaTracked             bool
 	SupportsWatermarkRemoval bool
 }
@@ -75,9 +72,6 @@ var registry = []Spec{
 		HostSuffixes:             []string{"doubao.com"},
 		RegionBanMarkers:         []string{"/security/doubao-region-ban"},
 		DefaultDailyCap:          0,
-		ConcurrencyAutoField:     "concurrencyAutoDoubao",
-		ConcurrencyMaxField:      "concurrencyMaxDoubao",
-		DailyCapField:            "dailyCapDoubao",
 		QuotaTracked:             true,
 		SupportsWatermarkRemoval: true,
 	},
@@ -89,9 +83,6 @@ var registry = []Spec{
 		HostSuffixes:             []string{"qianwen.com", "tongyi.com"},
 		RegionBanMarkers:         []string{"qianwen-region-ban", "tongyi-region-ban"},
 		DefaultDailyCap:          100,
-		ConcurrencyAutoField:     "concurrencyAutoQianwen",
-		ConcurrencyMaxField:      "concurrencyMaxQianwen",
-		DailyCapField:            "dailyCapQianwen",
 		QuotaTracked:             true,
 		SupportsWatermarkRemoval: true,
 	},
@@ -103,9 +94,6 @@ var registry = []Spec{
 		HostSuffixes:             []string{"qwen.ai"},
 		RegionBanMarkers:         []string{"qwen-region-ban"},
 		DefaultDailyCap:          100,
-		ConcurrencyAutoField:     "concurrencyAutoQwenIntl",
-		ConcurrencyMaxField:      "concurrencyMaxQwenIntl",
-		DailyCapField:            "dailyCapQwenIntl",
 		QuotaTracked:             false,
 		SupportsWatermarkRemoval: true,
 	},
@@ -117,9 +105,6 @@ var registry = []Spec{
 		HostSuffixes:             []string{"gemini.google.com"},
 		RegionBanMarkers:         []string{"gemini-region-ban", "gemini.google.com/unsupported"},
 		DefaultDailyCap:          100,
-		ConcurrencyAutoField:     "concurrencyAutoGemini",
-		ConcurrencyMaxField:      "concurrencyMaxGemini",
-		DailyCapField:            "dailyCapGemini",
 		QuotaTracked:             true,
 		SupportsWatermarkRemoval: false,
 	},
@@ -131,9 +116,6 @@ var registry = []Spec{
 		HostSuffixes:             []string{"jimeng.jianying.com"},
 		RegionBanMarkers:         []string{"jimeng-region-ban"},
 		DefaultDailyCap:          100,
-		ConcurrencyAutoField:     "concurrencyAutoJimeng",
-		ConcurrencyMaxField:      "concurrencyMaxJimeng",
-		DailyCapField:            "dailyCapJimeng",
 		QuotaTracked:             true,
 		SupportsWatermarkRemoval: true,
 	},
@@ -284,30 +266,17 @@ const (
 	SettingDailyCap        SettingKind = "daily_cap"
 )
 
-// SettingField represents a parsed provider-scoped settings field.
-type SettingField struct {
-	Provider Spec
-	Kind     SettingKind
-}
-
-// ParseSettingField resolves a SettingsService field name (including legacy
-// Doubao aliases concurrencyAuto / concurrencyMax) to its provider and setting kind.
-func ParseSettingField(field string) (SettingField, bool) {
+// ParseSettingKind maps a canonical per-provider IPC field name
+// ("concurrencyAuto", "concurrencyMax", "dailyCap") to its SettingKind.
+func ParseSettingKind(field string) (SettingKind, bool) {
 	switch field {
 	case "concurrencyAuto":
-		return SettingField{Provider: MustByID(Doubao), Kind: SettingConcurrencyAuto}, true
+		return SettingConcurrencyAuto, true
 	case "concurrencyMax":
-		return SettingField{Provider: MustByID(Doubao), Kind: SettingConcurrencyMax}, true
+		return SettingConcurrencyMax, true
+	case "dailyCap":
+		return SettingDailyCap, true
+	default:
+		return "", false
 	}
-	for _, s := range registry {
-		switch field {
-		case s.ConcurrencyAutoField:
-			return SettingField{Provider: cloneSpec(s), Kind: SettingConcurrencyAuto}, true
-		case s.ConcurrencyMaxField:
-			return SettingField{Provider: cloneSpec(s), Kind: SettingConcurrencyMax}, true
-		case s.DailyCapField:
-			return SettingField{Provider: cloneSpec(s), Kind: SettingDailyCap}, true
-		}
-	}
-	return SettingField{}, false
 }

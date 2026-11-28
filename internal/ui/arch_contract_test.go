@@ -44,27 +44,27 @@ func TestArchContractProviderSettingsDispatchAndBrowsersEmit(t *testing.T) {
 
 	for _, spec := range provider.All() {
 		drain()
-		svc.SetSettingField(ctx, spec.ConcurrencyAutoField, "false")
+		svc.SetProviderSetting(ctx, string(spec.ID), "concurrencyAuto", "false")
 		if topics := drain(); !slices.Contains(topics, "browsers") {
-			t.Fatalf("%s did not emit browsers topic: %v", spec.ConcurrencyAutoField, topics)
+			t.Fatalf("%s concurrencyAuto did not emit browsers topic: %v", spec.ID, topics)
 		}
 		if a.concurrencyAutoFor(spec.Name) {
 			t.Fatalf("%s failed to set concurrencyAuto=false", spec.Name)
 		}
 
 		drain()
-		svc.SetSettingField(ctx, spec.ConcurrencyMaxField, "6")
+		svc.SetProviderSetting(ctx, string(spec.ID), "concurrencyMax", "6")
 		if topics := drain(); !slices.Contains(topics, "browsers") {
-			t.Fatalf("%s did not emit browsers topic: %v", spec.ConcurrencyMaxField, topics)
+			t.Fatalf("%s concurrencyMax did not emit browsers topic: %v", spec.ID, topics)
 		}
 		if got := a.concurrencyMaxFor(spec.Name); got != 6 {
 			t.Fatalf("%s concurrencyMax = %d, want 6", spec.Name, got)
 		}
 
 		drain()
-		svc.SetSettingField(ctx, spec.DailyCapField, "55")
+		svc.SetProviderSetting(ctx, string(spec.ID), "dailyCap", "55")
 		if topics := drain(); !slices.Contains(topics, "browsers") {
-			t.Fatalf("%s did not emit browsers topic: %v", spec.DailyCapField, topics)
+			t.Fatalf("%s dailyCap did not emit browsers topic: %v", spec.ID, topics)
 		}
 		if got := a.shownDailyCapFor(spec.Name); got != 55 {
 			t.Fatalf("%s shownDailyCap = %d, want 55", spec.Name, got)

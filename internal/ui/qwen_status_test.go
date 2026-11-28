@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/xxww0098/tulai/internal/cdp"
+	"github.com/xxww0098/tulai/internal/provider"
 	"github.com/xxww0098/tulai/internal/store"
 	"github.com/xxww0098/tulai/internal/strategy"
 )
@@ -289,8 +290,8 @@ func TestSyncGeminiStatusUpdatesUsernameAndQuotaDTOs(t *testing.T) {
 	settingsSvc := &SettingsService{app: app}
 	ctx := context.Background()
 
-	settingsSvc.SetSettingField(ctx, "concurrencyAutoGemini", "true")
-	settingsSvc.SetSettingField(ctx, "concurrencyMaxGemini", "5")
+	settingsSvc.SetProviderSetting(ctx, string(provider.Gemini), "concurrencyAuto", "true")
+	settingsSvc.SetProviderSetting(ctx, string(provider.Gemini), "concurrencyMax", "5")
 
 	_ = app.call(ctx, func() {
 		app.syncGeminiStatusFn = func(_ context.Context, b store.Browser) (cdp.GeminiStatus, error) {
@@ -315,8 +316,9 @@ func TestSyncGeminiStatusUpdatesUsernameAndQuotaDTOs(t *testing.T) {
 	for time.Now().Before(deadline) {
 		bs := browserSvc.GetBrowserState(ctx)
 		if !bs.BatchActive {
-			if !bs.GeminiConcurrencyAuto || bs.GeminiConcurrencyMax != 5 {
-				t.Fatalf("expected gemini concurrency (true, 5), got (%v, %d)", bs.GeminiConcurrencyAuto, bs.GeminiConcurrencyMax)
+			gemCfg := bs.Providers[string(provider.Gemini)]
+			if !gemCfg.ConcurrencyAuto || gemCfg.ConcurrencyMax != 5 {
+				t.Fatalf("expected gemini concurrency (true, 5), got (%v, %d)", gemCfg.ConcurrencyAuto, gemCfg.ConcurrencyMax)
 			}
 			var gRow *BrowserRowDTO
 			for i := range bs.Rows {
@@ -394,8 +396,8 @@ func TestSyncQwenStatusUpdatesBrowserAndWorkbenchDTOs(t *testing.T) {
 	settingsSvc := &SettingsService{app: app}
 	ctx := context.Background()
 
-	settingsSvc.SetSettingField(ctx, "concurrencyAutoQianwen", "true")
-	settingsSvc.SetSettingField(ctx, "concurrencyMaxQianwen", "4")
+	settingsSvc.SetProviderSetting(ctx, string(provider.Qianwen), "concurrencyAuto", "true")
+	settingsSvc.SetProviderSetting(ctx, string(provider.Qianwen), "concurrencyMax", "4")
 
 	// 任务运行中不允许手动同步
 	_ = app.call(ctx, func() { app.running = true })
@@ -429,8 +431,9 @@ func TestSyncQwenStatusUpdatesBrowserAndWorkbenchDTOs(t *testing.T) {
 	for time.Now().Before(deadline) {
 		bs := browserSvc.GetBrowserState(ctx)
 		if !bs.BatchActive {
-			if !bs.QianwenConcurrencyAuto || bs.QianwenConcurrencyMax != 4 {
-				t.Fatalf("expected qianwen concurrency (true, 4), got (%v, %d)", bs.QianwenConcurrencyAuto, bs.QianwenConcurrencyMax)
+			qCfg := bs.Providers[string(provider.Qianwen)]
+			if !qCfg.ConcurrencyAuto || qCfg.ConcurrencyMax != 4 {
+				t.Fatalf("expected qianwen concurrency (true, 4), got (%v, %d)", qCfg.ConcurrencyAuto, qCfg.ConcurrencyMax)
 			}
 			var qRow *BrowserRowDTO
 			for i := range bs.Rows {
@@ -576,8 +579,8 @@ func TestSyncAccountStatusUpdatesDoubaoBrowserAndWorkbenchDTOs(t *testing.T) {
 	settingsSvc := &SettingsService{app: app}
 	ctx := context.Background()
 
-	settingsSvc.SetSettingField(ctx, "concurrencyAutoDoubao", "true")
-	settingsSvc.SetSettingField(ctx, "concurrencyMaxDoubao", "5")
+	settingsSvc.SetProviderSetting(ctx, string(provider.Doubao), "concurrencyAuto", "true")
+	settingsSvc.SetProviderSetting(ctx, string(provider.Doubao), "concurrencyMax", "5")
 
 	_ = app.call(ctx, func() {
 		app.syncDoubaoStatusFn = func(_ context.Context, b store.Browser) (cdp.DoubaoStatus, error) {
@@ -602,8 +605,9 @@ func TestSyncAccountStatusUpdatesDoubaoBrowserAndWorkbenchDTOs(t *testing.T) {
 	for time.Now().Before(deadline) {
 		bs := browserSvc.GetBrowserState(ctx)
 		if !bs.BatchActive {
-			if !bs.DoubaoConcurrencyAuto || bs.DoubaoConcurrencyMax != 5 {
-				t.Fatalf("expected doubao concurrency (true, 5), got (%v, %d)", bs.DoubaoConcurrencyAuto, bs.DoubaoConcurrencyMax)
+			dCfg := bs.Providers[string(provider.Doubao)]
+			if !dCfg.ConcurrencyAuto || dCfg.ConcurrencyMax != 5 {
+				t.Fatalf("expected doubao concurrency (true, 5), got (%v, %d)", dCfg.ConcurrencyAuto, dCfg.ConcurrencyMax)
 			}
 			var dRow *BrowserRowDTO
 			for i := range bs.Rows {
@@ -748,9 +752,9 @@ func TestSyncJimengStatusUpdatesCreditsAndAutoRenames(t *testing.T) {
 	settingsSvc := &SettingsService{app: app}
 	ctx := context.Background()
 
-	settingsSvc.SetSettingField(ctx, "concurrencyAutoJimeng", "true")
-	settingsSvc.SetSettingField(ctx, "concurrencyMaxJimeng", "4")
-	settingsSvc.SetSettingField(ctx, "dailyCapJimeng", "120")
+	settingsSvc.SetProviderSetting(ctx, string(provider.Jimeng), "concurrencyAuto", "true")
+	settingsSvc.SetProviderSetting(ctx, string(provider.Jimeng), "concurrencyMax", "4")
+	settingsSvc.SetProviderSetting(ctx, string(provider.Jimeng), "dailyCap", "120")
 
 	_ = app.call(ctx, func() {
 		app.syncJimengStatusFn = func(_ context.Context, _ store.Browser) (cdp.JimengStatus, error) {
@@ -777,8 +781,9 @@ func TestSyncJimengStatusUpdatesCreditsAndAutoRenames(t *testing.T) {
 	for time.Now().Before(deadline) {
 		bs := browserSvc.GetBrowserState(ctx)
 		if !bs.BatchActive {
-			if !bs.JimengConcurrencyAuto || bs.JimengConcurrencyMax != 4 {
-				t.Fatalf("expected jimeng concurrency (true, 4), got (%v, %d)", bs.JimengConcurrencyAuto, bs.JimengConcurrencyMax)
+			jCfg := bs.Providers[string(provider.Jimeng)]
+			if !jCfg.ConcurrencyAuto || jCfg.ConcurrencyMax != 4 {
+				t.Fatalf("expected jimeng concurrency (true, 4), got (%v, %d)", jCfg.ConcurrencyAuto, jCfg.ConcurrencyMax)
 			}
 			var jRow *BrowserRowDTO
 			for i := range bs.Rows {
@@ -790,13 +795,14 @@ func TestSyncJimengStatusUpdatesCreditsAndAutoRenames(t *testing.T) {
 				t.Fatalf("jimeng browser row mismatch: %+v", jRow)
 			}
 			ss := settingsSvc.GetSettingsState(ctx)
-			if ss.DailyCapJimeng != 120 || !ss.ConcurrencyAutoJimeng || ss.ConcurrencyMaxJimeng != 4 {
-				t.Fatalf("jimeng settings mismatch: %+v", ss)
+			jSet := ss.Providers[string(provider.Jimeng)]
+			if jSet.DailyCap != 120 || !jSet.ConcurrencyAuto || jSet.ConcurrencyMax != 4 {
+				t.Fatalf("jimeng settings mismatch: %+v", jSet)
 			}
 
 			wbSvc.SetPlatformSelected(ctx, "即梦", true)
 			wb := wbSvc.GetWorkbenchState(ctx)
-			if wb.Platform != "即梦" || !wb.Jimeng {
+			if wb.Platform != "即梦" || !wb.EnabledProviders[string(provider.Jimeng)] {
 				t.Fatalf("jimeng workbench mismatch: %+v", wb)
 			}
 			var jLane *AccountLaneDTO

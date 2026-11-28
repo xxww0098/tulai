@@ -910,17 +910,18 @@ func (a *App) workbenchPlan(rows []store.Browser) WorkbenchPlan {
 			CoolUntil: b.CoolUntil,
 		})
 	}
+	all := provider.All()
+	wanted := make(map[provider.ID]bool, len(all))
+	for _, spec := range all {
+		wanted[spec.ID] = a.stageEnabled(spec.Name)
+	}
 	return PlanWorkbench(WorkbenchInput{
 		Running:      a.running,
 		HasImages:    hasImages,
 		HasPrompts:   hasPrompts,
 		AutoPlatform: false,
 		OnlyPlatform: a.selectedPlatform(),
-		WantDoubao:   a.stageEnabled(provider.NameDoubao),
-		WantQianwen:  a.stageEnabled(provider.NameQianwen),
-		WantQwenIntl: a.stageEnabled(provider.NameQwenIntl),
-		WantGemini:   a.stageEnabled(provider.NameGemini),
-		WantJimeng:   a.stageEnabled(provider.NameJimeng),
+		Wanted:       wanted,
 		Accounts:     snaps,
 		Now:          time.Now(),
 	})

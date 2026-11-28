@@ -185,14 +185,14 @@ func TestProviderSSOTCompletenessAndFrontendParity(t *testing.T) {
 		}
 
 		// UI settings & workbench dispatch parity.
-		svcs.Settings.SetSettingField(ctx, spec.ConcurrencyAutoField, "false")
-		svcs.Settings.SetSettingField(ctx, spec.ConcurrencyMaxField, "4")
-		svcs.Settings.SetSettingField(ctx, spec.DailyCapField, "77")
+		svcs.Settings.SetProviderSetting(ctx, string(spec.ID), "concurrencyAuto", "false")
+		svcs.Settings.SetProviderSetting(ctx, string(spec.ID), "concurrencyMax", "4")
+		svcs.Settings.SetProviderSetting(ctx, string(spec.ID), "dailyCap", "77")
 
 		svcs.Workbench.SetPlatformSelected(ctx, spec.Name, true)
 		wb := svcs.Workbench.GetWorkbenchState(ctx)
-		if wb.Platform != spec.Name {
-			t.Fatalf("SetPlatformSelected(%q) resulted in wb.Platform = %q", spec.Name, wb.Platform)
+		if wb.Platform != spec.Name || !wb.EnabledProviders[string(spec.ID)] {
+			t.Fatalf("SetPlatformSelected(%q) resulted in wb.Platform=%q enabled=%v", spec.Name, wb.Platform, wb.EnabledProviders[string(spec.ID)])
 		}
 		if wb.ConcurrencyAuto || wb.ConcurrencyMax != 4 {
 			t.Fatalf("provider %s workbench concurrency = (%v, %d), want (false, 4)", spec.Name, wb.ConcurrencyAuto, wb.ConcurrencyMax)
@@ -206,8 +206,10 @@ func TestProviderSSOTCompletenessAndFrontendParity(t *testing.T) {
 		if err := json.Unmarshal(rawSettings, &settingsMap); err != nil {
 			t.Fatal(err)
 		}
-		if got, ok := settingsMap[spec.DailyCapField].(float64); !ok || int(got) != 77 {
-			t.Fatalf("SettingsStateDTO[%q] = %v, want 77", spec.DailyCapField, settingsMap[spec.DailyCapField])
+		providersMap, _ := settingsMap["providers"].(map[string]any)
+		entry, _ := providersMap[string(spec.ID)].(map[string]any)
+		if got, ok := entry["dailyCap"].(float64); !ok || int(got) != 77 {
+			t.Fatalf("SettingsStateDTO.providers[%q].dailyCap = %v, want 77", spec.ID, entry["dailyCap"])
 		}
 	}
 
