@@ -30,6 +30,30 @@ const (
 	verificationHint     = "在浏览器中完成验证后重新开始任务"
 )
 
+func parseIntDefault(s string, def int) int {
+	var n int
+	if _, err := fmt.Sscanf(strings.TrimSpace(s), "%d", &n); err == nil {
+		return n
+	}
+	return def
+}
+
+func (a *App) removeWorkbenchSourceInternal(idx int) {
+	if a == nil || a.running {
+		return
+	}
+	if idx >= 0 && idx < len(a.sources) {
+		a.sources = append(a.sources[:idx], a.sources[idx+1:]...)
+		if a.srcSel == idx {
+			a.srcSel = -1
+		} else if a.srcSel > idx {
+			a.srcSel--
+		}
+		a.persistWorkspace(a.statePage)
+		a.emit("workbench")
+	}
+}
+
 // ---- Page switching & session management ----
 
 func platformSettingKey(platform, base string) string {
