@@ -14,7 +14,7 @@ Following [ADR-0001](ADR-0001-architecture-governance.md), Waves 1A–4B elimina
 2. Proxy environment precedence was consolidated into `internal/netproxy`.
 3. Nine duplicate frontend IPC wrappers and a stray `mygo-runtime` import in `frontend/src/lib/assets.ts` were eliminated into `frontend/src/lib/ipc.ts`.
 4. Provider-agnostic account quota helpers moved from `qwenStatus.ts` / `qwen_status.go` into `frontend/src/lib/accountQuota.ts` and `internal/ui/{account_quota_view,account_status_sync}.go`.
-5. Production `*Bridge` test shims (`24`), legacy `internal/fingerprint` aliases (`5`), the `internal/download/crawl.go` `132`-case `switch`, and `270` out-of-token UI hex literals in `App.tsx` / `pages/` / `components/` were removed, alongside modular splits across `internal/strategy`, `internal/tasks`, `internal/ui`, and `frontend/src/`.
+5. Production `*Bridge` test shims (`24`), `3` stuttering `internal/fingerprint` wrappers (`FingerprintSupported`, `InstalledFingerprint`, `EnsureFingerprint`, canonicalizing `Supported`/`Installed`/`Ensure`, while `Version` & `Endpoint` remain), the `internal/download/crawl.go` `132`-case `switch`, and `270` out-of-token UI hex literals in `App.tsx` / `pages/` / `components/` were removed, alongside modular splits across `internal/strategy`, `internal/tasks`, `internal/ui`, and `frontend/src/`.
 
 Documentation alone will rot if new contributors can reintroduce duplicate wrappers, unaligned providers, layer violations, or hardcoded hex colors. Therefore, core invariants must be backed by automated test suites that fail CI immediately on regression.
 
