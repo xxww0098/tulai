@@ -34,11 +34,11 @@ func TestFingerprintPlatformSupportAndSafety(t *testing.T) {
 		{"windows", "arm64", false},
 		{"linux", "arm64", false},
 	} {
-		if got := FingerprintSupported(tc.goos, tc.goarch); got != tc.want {
-			t.Fatalf("FingerprintSupported(%s, %s) = %t, want %t", tc.goos, tc.goarch, got, tc.want)
+		if got := Supported(tc.goos, tc.goarch); got != tc.want {
+			t.Fatalf("Supported(%s, %s) = %t, want %t", tc.goos, tc.goarch, got, tc.want)
 		}
 	}
-	if _, ok := InstalledFingerprint(t.TempDir()); ok {
+	if _, ok := Installed(t.TempDir()); ok {
 		t.Fatal("empty directory reported as installed")
 	}
 	if _, err := Start(t.Context(), t.TempDir(), Options{DirectNetwork: true, Proxy: "http://127.0.0.1:8080", Profile: t.TempDir()}, nil); err == nil || !strings.Contains(err.Error(), "不能同时指定代理") {
@@ -204,7 +204,7 @@ func TestManagedFingerprintLifecycle(t *testing.T) {
 		}
 		ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute)
 		defer cancel()
-		if _, err := EnsureFingerprint(ctx, dir, "", func(p Progress) {
+		if _, err := Ensure(ctx, dir, "", func(p Progress) {
 			if p.Done == 0 || p.Stage == StageDone {
 				t.Log(p.Stage, p.Text)
 			}
@@ -212,7 +212,7 @@ func TestManagedFingerprintLifecycle(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, ok := InstalledFingerprint(dir); !ok {
+	if _, ok := Installed(dir); !ok {
 		t.Skip("requires a tulai-managed Fingerprint test runtime")
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

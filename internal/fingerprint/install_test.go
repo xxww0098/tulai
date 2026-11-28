@@ -191,19 +191,19 @@ func TestPublishRuntimeWithOpenDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer held.Close()
-	if _, ok := InstalledFingerprint(data); ok {
+	if _, ok := Installed(data); ok {
 		t.Fatal("unpublished runtime is visible")
 	}
 	if _, err := publishRuntime(dir, final); err != nil {
 		t.Fatal(err)
 	}
-	rt, ok := InstalledFingerprint(data)
+	rt, ok := Installed(data)
 	if !ok || rt.Dir != dir || rt.Node != nodePath(dir) || rt.Executable != filepath.Join(dir, "browsers", "chrome") {
 		t.Fatalf("published runtime = %+v, found %v, want original directory %s", rt, ok, dir)
 	}
-	if FingerprintSupported(runtime.GOOS, runtime.GOARCH) {
+	if Supported(runtime.GOOS, runtime.GOARCH) {
 		t.Setenv("TULAI_FINGERPRINT_ARCHIVE", filepath.Join(data, "missing.zip"))
-		again, err := EnsureFingerprint(t.Context(), data, "", func(p Progress) {
+		again, err := Ensure(t.Context(), data, "", func(p Progress) {
 			t.Errorf("unexpected installation progress on reuse: %+v", p)
 		})
 		if err != nil || again != rt {
@@ -228,13 +228,13 @@ func TestFailedRuntimePublicationKeepsLastInstallation(t *testing.T) {
 	if _, err := publishRuntime(t.TempDir(), final); err == nil {
 		t.Fatal("accepted incomplete runtime")
 	}
-	if got, ok := InstalledFingerprint(data); !ok || got != want {
+	if got, ok := Installed(data); !ok || got != want {
 		t.Fatalf("failed install changed the active runtime to %+v", got)
 	}
 	if err := os.Remove(want.Node); err != nil {
 		t.Fatal(err)
 	}
-	if got, ok := InstalledFingerprint(data); !ok || got.Dir != final {
+	if got, ok := Installed(data); !ok || got.Dir != final {
 		t.Fatalf("legacy runtime unavailable after damaged installation: %+v", got)
 	}
 }
@@ -256,24 +256,24 @@ func TestRuntimeMarkerCannotSelectOutsideDirectory(t *testing.T) {
 		if err := os.WriteFile(final+".active", []byte(name), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if rt, ok := InstalledFingerprint(data); ok {
+		if rt, ok := Installed(data); ok {
 			t.Fatalf("marker %q selected %+v", name, rt)
 		}
 	}
 }
 
 func TestCancelledRuntimeInstallationCleansUp(t *testing.T) {
-	if !FingerprintSupported(runtime.GOOS, runtime.GOARCH) {
+	if !Supported(runtime.GOOS, runtime.GOARCH) {
 		t.Skip("requires a supported runtime")
 	}
 	data := t.TempDir()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	_, err := EnsureFingerprint(ctx, data, "", func(Progress) { cancel() })
+	_, err := Ensure(ctx, data, "", func(Progress) { cancel() })
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancelled install = %v", err)
 	}
-	if _, ok := InstalledFingerprint(data); ok {
+	if _, ok := Installed(data); ok {
 		t.Fatal("cancelled installation is visible")
 	}
 	dirs, err := filepath.Glob(filepath.Join(filepath.Dir(fingerprintRuntimeDir(data)), "runtime-*"))

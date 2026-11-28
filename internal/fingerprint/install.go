@@ -97,8 +97,6 @@ var nodeArtifacts = map[string]nodeArtifact{
 	"linux/arm64":   {"node-v24.22.2-linux-arm64.tar.gz", "95c264150aceb7f3437a29fd6984924f5f8d1511ea3cbd6c508b83f6c555dae2"},
 }
 
-func Supported(goos, goarch string) bool { return FingerprintSupported(goos, goarch) }
-
 // nodeDistBases 是 Node 启动环境的下载源，依次尝试；镜像与官方发布内容一致，SHA-256 校验兜底。
 var nodeDistBases = []string{
 	"https://nodejs.org/dist/" + nodeVersion,
@@ -189,19 +187,11 @@ func nodePackageVersion(dir, name string) string {
 
 var installMu sync.Mutex
 
-func Installed(dataDir string) (Runtime, bool) {
-	return InstalledFingerprint(dataDir)
-}
-
-func Ensure(ctx context.Context, dataDir, proxy string, progress func(Progress)) (Runtime, error) {
-	return EnsureFingerprint(ctx, dataDir, proxy, progress)
-}
-
 var errApplicationControl = errors.New("Windows 应用控制策略阻止加载 Fingerprint 启动组件")
 
 // CheckLauncher checks the installed driver before assigning work to a browser account.
 func CheckLauncher(ctx context.Context, dataDir string) error {
-	rt, ok := InstalledFingerprint(dataDir)
+	rt, ok := Installed(dataDir)
 	if !ok {
 		return errors.New("Fingerprint 尚未准备好，请先在「设置 → 浏览器与网络」安装 Fingerprint")
 	}

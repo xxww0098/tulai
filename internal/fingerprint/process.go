@@ -102,7 +102,7 @@ func Start(ctx context.Context, dataDir string, options Options, stderr io.Write
 		return nil, errors.New("浏览器直连模式不能同时指定代理")
 	}
 	installMu.Lock()
-	runtime, ok := InstalledFingerprint(dataDir)
+	runtime, ok := Installed(dataDir)
 	var driverErr error
 	if ok {
 		driverErr = writeDriverFiles(runtime.Dir, bridgeScripts)

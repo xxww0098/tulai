@@ -11,6 +11,7 @@ import (
 
 	"github.com/xxww0098/tulai/internal/fingerprint"
 	"github.com/xxww0098/tulai/internal/logging"
+	"github.com/xxww0098/tulai/internal/netproxy"
 	"github.com/xxww0098/tulai/internal/store"
 )
 
@@ -86,7 +87,7 @@ func TestResolveCurrentProxyRejectsInvalidSystemProxy(t *testing.T) {
 	previous := savedProxy()
 	t.Cleanup(func() { SetProxy(previous) })
 	SetProxy("")
-	for _, key := range proxyEnvKeys {
+	for _, key := range netproxy.EnvKeys {
 		t.Setenv(key, "")
 	}
 	t.Setenv("HTTPS_PROXY", "invalid")

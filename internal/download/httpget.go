@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"golang.org/x/net/http/httpproxy"
+	"github.com/xxww0098/tulai/internal/netproxy"
 )
 
 // DefaultUserAgent 是直接下载时带上的浏览器标识。结果图地址多为 CDN，空 UA 容易被拒。
@@ -28,7 +28,7 @@ type HTTPGetter struct {
 // NewHTTPGetter 按代理建一个下载器。proxy 空字符串表示直连；支持 http 和 socks5。
 func NewHTTPGetter(proxy string) *HTTPGetter {
 	transport := &http.Transport{
-		Proxy:                 proxyFunc(proxy),
+		Proxy:                 netproxy.HTTPProxyFunc(proxy, nil),
 		DialContext:           (&net.Dialer{Timeout: 20 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
 		ForceAttemptHTTP2:     true,
 		MaxIdleConns:          32,
@@ -66,25 +66,6 @@ func (g *HTTPGetter) CloseIdleConnections() {
 		return
 	}
 	g.client.CloseIdleConnections()
-}
-
-func proxyFunc(raw string) func(*http.Request) (*url.URL, error) {
-	if raw == "" {
-		return nil
-	}
-	parsed, err := url.Parse(raw)
-	if err != nil || parsed.Host == "" {
-		return nil
-	}
-	config := httpproxy.Config{
-		HTTPProxy:  parsed.String(),
-		HTTPSProxy: parsed.String(),
-		NoProxy:    httpproxy.FromEnvironment().NoProxy,
-	}
-	proxyForURL := config.ProxyFunc()
-	return func(req *http.Request) (*url.URL, error) {
-		return proxyForURL(req.URL)
-	}
 }
 
 // Get 发出一次 GET。prepare 在发送前调用，调用方用它加 Range 和自己的头。

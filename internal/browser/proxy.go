@@ -10,17 +10,10 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/xxww0098/tulai/internal/netproxy"
 	"github.com/xxww0098/tulai/internal/provider"
 	"github.com/xxww0098/tulai/internal/store"
 )
-
-// proxyEnvKeys 是「跟随系统」时读取的变量，按这个顺序。
-// 同一设置用于 Fingerprint 安装与账号默认代理。
-var proxyEnvKeys = []string{
-	"HTTPS_PROXY", "https_proxy",
-	"ALL_PROXY", "all_proxy",
-	"HTTP_PROXY", "http_proxy",
-}
 
 var (
 	proxyMu     sync.Mutex
@@ -54,7 +47,7 @@ func ResolveCurrentProxy() (string, error) {
 	if custom != "" {
 		return "", errors.New("全局代理地址无效")
 	}
-	for _, key := range proxyEnvKeys {
+	for _, key := range netproxy.EnvKeys {
 		if strings.TrimSpace(os.Getenv(key)) != "" {
 			return "", errors.New("系统代理地址无效")
 		}
@@ -75,7 +68,7 @@ func ProxyServer(custom string, env func(string) string) string {
 		}
 		return ""
 	}
-	for _, key := range proxyEnvKeys {
+	for _, key := range netproxy.EnvKeys {
 		if norm, ok := NormalizeProxy(env(key)); ok {
 			return norm
 		}

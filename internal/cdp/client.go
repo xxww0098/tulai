@@ -14,9 +14,9 @@ import (
 	"time"
 
 	cdprotoCDP "github.com/chromedp/cdproto/cdp"
-	"github.com/chromedp/cdproto/input"
+	cdprotoInput "github.com/chromedp/cdproto/input"
 	"github.com/chromedp/cdproto/page"
-	"github.com/chromedp/cdproto/runtime"
+	cdprotoRuntime "github.com/chromedp/cdproto/runtime"
 	"github.com/xxww0098/tulai/internal/fingerprint"
 
 	"github.com/xxww0098/tulai/internal/logging"
@@ -163,7 +163,7 @@ func (c *Client) finishSession(ctx context.Context, cancel context.CancelFunc, t
 		}
 	})
 	context.AfterFunc(ctx, s.unsubscribe)
-	if err := s.exec(func(ec context.Context) error { return runtime.AddBinding("tulaiBridge").Do(ec) }); err != nil {
+	if err := s.exec(func(ec context.Context) error { return cdprotoRuntime.AddBinding("tulaiBridge").Do(ec) }); err != nil {
 		cancel()
 		return nil, err
 	}
@@ -347,10 +347,11 @@ func (s *Session) EvaluateAsync(expr string) (string, error) {
 func (s *Session) EvaluateWithOpts(expr string, await bool) (string, error) {
 	var out string
 	err := s.exec(func(ec context.Context) error {
-		v, exc, err := runtime.Evaluate(expr).
-			WithAwaitPromise(await).
-			WithReturnByValue(true).
-			Do(ec)
+		v, exc, err := (&cdprotoRuntime.EvaluateParams{
+			Expression:    expr,
+			AwaitPromise:  await,
+			ReturnByValue: true,
+		}).Do(ec)
 		if err != nil {
 			return err
 		}
@@ -568,7 +569,7 @@ return true;
 	if err != nil {
 		return err
 	}
-	if err := s.exec(func(ec context.Context) error { return input.InsertText(text).Do(ec) }); err != nil {
+	if err := s.exec(func(ec context.Context) error { return (&cdprotoInput.InsertTextParams{Text: text}).Do(ec) }); err != nil {
 		return err
 	}
 	s.StayBack()

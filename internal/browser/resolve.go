@@ -31,7 +31,7 @@ func AccountEngines(_ []store.Browser, _, _ string) []string {
 }
 
 func RuntimeSupported(goos, goarch, _ string) bool {
-	return fingerprint.FingerprintSupported(goos, goarch)
+	return fingerprint.Supported(goos, goarch)
 }
 
 func ConfigDir() string {
@@ -53,7 +53,7 @@ func Resolve(goos, _, dataDir string) (Runtime, error) {
 }
 
 func InstalledRuntime(dataDir, _ string) (Runtime, bool) {
-	rt, ok := fingerprint.InstalledFingerprint(dataDir)
+	rt, ok := fingerprint.Installed(dataDir)
 	return Runtime{Kind: KindFingerprint, Path: rt.Executable, Version: rt.Version}, ok
 }
 
@@ -78,12 +78,12 @@ func EnsureRuntime(ctx context.Context, dataDir, _ string, progress func(fingerp
 	if err != nil {
 		return Runtime{}, err
 	}
-	rt, err := fingerprint.EnsureFingerprint(ctx, dataDir, proxy, progress)
+	rt, err := fingerprint.Ensure(ctx, dataDir, proxy, progress)
 	return Runtime{Kind: KindFingerprint, Path: rt.Executable, Version: rt.Version}, err
 }
 
 func runtimeUpdater(dataDir string) (*fpbrowser.ManagedBrowser, error) {
-	rt, ok := fingerprint.InstalledFingerprint(dataDir)
+	rt, ok := fingerprint.Installed(dataDir)
 	if !ok {
 		return nil, nil
 	}
