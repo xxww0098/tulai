@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/xxww0098/tulai/internal/browser"
+	"github.com/xxww0098/tulai/internal/provider"
 	"github.com/xxww0098/tulai/internal/store"
 	"github.com/xxww0098/tulai/internal/tasks"
 )
@@ -54,7 +55,7 @@ func setupRewashTestApp(t *testing.T, count int) (*App, *store.Store, []string, 
 		})
 	}
 	if _, err := st.SaveActive(store.Session{
-		Page:     store.PageWash,
+		Page:     store.SessionPageKey(provider.Doubao, store.PageWash),
 		Prompts:  "重绘为纯画",
 		Progress: 1,
 		Sources:  sources,
@@ -100,7 +101,7 @@ func TestRequeueDoneTasksAndUndo(t *testing.T) {
 	}
 
 	// Persisted session reflects re-queued tasks
-	sess, items, ok, err := st.ActiveSession(store.PageWash)
+	sess, items, ok, err := st.ActiveSession(store.SessionPageKey(provider.Doubao, store.PageWash))
 	if err != nil || !ok || len(items) != 3 {
 		t.Fatalf("persisted session invalid: ok=%v err=%v items=%d", ok, err, len(items))
 	}
@@ -187,7 +188,7 @@ func TestClearWorkbenchResultsClearsQueuePreservesFilesAndPersists(t *testing.T)
 		}
 	}
 
-	sess, items, ok, err := st.ActiveSession(store.PageWash)
+	sess, items, ok, err := st.ActiveSession(store.SessionPageKey(provider.Doubao, store.PageWash))
 	if err != nil || !ok {
 		t.Fatalf("expected persisted wash session, ok=%v err=%v", ok, err)
 	}
@@ -338,7 +339,7 @@ func TestDeleteWorkbenchResultRemoveAndTrash(t *testing.T) {
 	}
 
 	// Verify persisted session reflects the deletions
-	_, savedTasks, ok, err := st.ActiveSession(store.PageWash)
+	_, savedTasks, ok, err := st.ActiveSession(store.SessionPageKey(provider.Doubao, store.PageWash))
 	if err != nil || !ok {
 		t.Fatalf("expected active session persisted, ok=%v err=%v", ok, err)
 	}

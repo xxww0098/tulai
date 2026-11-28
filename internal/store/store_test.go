@@ -15,14 +15,14 @@ func TestOpenAndDefaults(t *testing.T) {
 	if got := s.Get("send_strategy"); got != "顺序循环" {
 		t.Errorf("默认发送策略: %s", got)
 	}
-	if n := s.GetInt("concurrency"); n != 0 {
+	if n := s.GetInt("concurrency_doubao"); n != 0 {
 		t.Errorf("默认并发: %d，0 表示自动", n)
 	}
 	if got := s.Get("browser_backend"); got != EngineFingerprint {
 		t.Errorf("默认引擎: %s", got)
 	}
-	s.SetInt("concurrency", 4)
-	if n := s.GetInt("concurrency"); n != 4 {
+	s.SetInt("concurrency_doubao", 4)
+	if n := s.GetInt("concurrency_doubao"); n != 4 {
 		t.Errorf("写入后并发: %d", n)
 	}
 	b, err := s.AddBrowser("豆包", "测试浏览器", "")
@@ -50,43 +50,7 @@ func TestOpenAndDefaults(t *testing.T) {
 	}
 }
 
-func TestOpenCleansLegacyExtensionRowsAndSettings(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "config.db")
-	s, err := Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	local, err := s.AddManagedBrowser("豆包", "账号1", "", EngineFingerprint)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.db.Exec(`INSERT INTO browsers(platform, name, port, user_data_dir, is_running, is_logged_in, ext_account) VALUES('千问','扩展旧号',9399,'',1,1,'legacy-ext')`); err != nil {
-		t.Fatal(err)
-	}
-	s.Set("browserBackend", "extension")
-	s.Set("browser_backend", "Camoufox")
-	s.Set("extBridgePort", "18765")
-	s.Set("extBridgeToken", "old-token")
-	s.Close()
 
-	s, err = Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	rows := s.Browsers()
-	if len(rows) != 1 || rows[0].ID != local.ID {
-		t.Fatalf("legacy extension rows should be cleaned on open: %+v", rows)
-	}
-	if got := s.Get("browser_backend"); got != EngineFingerprint {
-		t.Fatalf("browser_backend = %q, want %q", got, EngineFingerprint)
-	}
-	for _, key := range []string{"browserBackend", "extBridgePort", "extBridgeToken"} {
-		if got := s.Get(key); got != "" {
-			t.Fatalf("legacy setting %s = %q, want empty", key, got)
-		}
-	}
-}
 
 func TestAddUseResetsOnNewDay(t *testing.T) {
 	s, err := Open(filepath.Join(t.TempDir(), "config.db"))
@@ -111,44 +75,8 @@ func TestAddUseResetsOnNewDay(t *testing.T) {
 	if got.UsedToday(today) != 1 {
 		t.Fatalf("today = %d", got.UsedToday(today))
 	}
-	if s.Get("daily_cap") != "0" || s.Get("daily_cap_qianwen") != "100" || s.Get("risky_words") == "" {
-		t.Fatalf("defaults cap=%q words=%q", s.Get("daily_cap"), s.Get("risky_words"))
-	}
-}
-
-func TestOpenRewritesLegacyBrowserNames(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "config.db")
-	s, err := Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.AddBrowser("千问", "浏览器3", "/data/qw3"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.AddBrowser("千问", "浏览器4", "/data/qw4"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.AddBrowser("豆包", "豆包1", "/data/db1"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.AddBrowser("豆包", "浏览器1", "/data/dbx"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.AddBrowser("千问", "工作室", "/data/studio"); err != nil {
-		t.Fatal(err)
-	}
-	s.Close()
-	s, err = Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	got := map[string]string{}
-	for _, row := range s.Browsers() {
-		got[row.UserDataDir] = row.Name
-	}
-	if got["/data/qw3"] != "千问1" || got["/data/qw4"] != "千问2" || got["/data/db1"] != "豆包1" || got["/data/dbx"] != "豆包2" || got["/data/studio"] != "工作室" {
-		t.Fatalf("%v", got)
+	if s.Get("daily_cap_doubao") != "0" || s.Get("daily_cap_qianwen") != "100" || s.Get("daily_cap_jimeng") != "100" || s.Get("risky_words") == "" {
+		t.Fatalf("defaults doubao=%q qianwen=%q jimeng=%q words=%q", s.Get("daily_cap_doubao"), s.Get("daily_cap_qianwen"), s.Get("daily_cap_jimeng"), s.Get("risky_words"))
 	}
 }
 

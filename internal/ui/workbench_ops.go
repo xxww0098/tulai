@@ -57,10 +57,10 @@ func (a *App) removeWorkbenchSourceInternal(idx int) {
 // ---- Page switching & session management ----
 
 func platformSettingKey(platform, base string) string {
-	if spec, ok := provider.ByName(platform); ok && spec.WorkspaceKeySuffix != "" {
-		return base + "_" + spec.WorkspaceKeySuffix
+	if spec, ok := provider.ByName(platform); ok {
+		return base + "_" + spec.WorkspaceKeySuffix()
 	}
-	return base
+	return base + "_" + string(provider.Doubao)
 }
 
 func defaultWashPromptFor(platform string) string {

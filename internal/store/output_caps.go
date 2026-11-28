@@ -36,7 +36,7 @@ func OutputCapsSupportedPlatform(platform string) bool {
 
 func outputCapsSettingKey(platform string) string {
 	if spec, ok := provider.ByName(platform); ok {
-		return spec.OutputCapsSettingKey
+		return spec.OutputCapsSettingKey()
 	}
 	return ""
 }

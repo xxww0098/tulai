@@ -79,12 +79,12 @@ func TestWriteTransactionReservesWriterBeforeReading(t *testing.T) {
 	}
 	defer tx.Rollback()
 	var previous string
-	if err := tx.QueryRow(`SELECT value FROM settings WHERE key='daily_cap'`).Scan(&previous); err != nil {
+	if err := tx.QueryRow(`SELECT value FROM settings WHERE key='daily_cap_doubao'`).Scan(&previous); err != nil {
 		t.Fatal(err)
 	}
 	done := make(chan error, 1)
 	go func() {
-		_, err := stores[1].db.Exec(`UPDATE settings SET value='7' WHERE key='daily_cap'`)
+		_, err := stores[1].db.Exec(`UPDATE settings SET value='7' WHERE key='daily_cap_doubao'`)
 		done <- err
 	}()
 	select {
@@ -92,7 +92,7 @@ func TestWriteTransactionReservesWriterBeforeReading(t *testing.T) {
 		t.Fatalf("another writer completed while read-then-write transaction was open: %v", err)
 	case <-time.After(150 * time.Millisecond):
 	}
-	if _, err := tx.Exec(`UPDATE settings SET value='3' WHERE key='daily_cap'`); err != nil {
+	if _, err := tx.Exec(`UPDATE settings SET value='3' WHERE key='daily_cap_doubao'`); err != nil {
 		t.Fatalf("read-then-write transaction failed: %v", err)
 	}
 	if err := tx.Commit(); err != nil {
@@ -106,7 +106,7 @@ func TestWriteTransactionReservesWriterBeforeReading(t *testing.T) {
 	case <-time.After(8 * time.Second):
 		t.Fatal("writer did not resume after the transaction committed")
 	}
-	if got := stores[0].Get("daily_cap"); got != "7" {
+	if got := stores[0].Get("daily_cap_doubao"); got != "7" {
 		t.Fatalf("last committed cap = %q", got)
 	}
 }
@@ -119,11 +119,11 @@ func TestReadSnapshotDoesNotBlockWriter(t *testing.T) {
 	}
 	defer tx.Rollback()
 	var before string
-	if err := tx.QueryRow(`SELECT value FROM settings WHERE key='daily_cap'`).Scan(&before); err != nil {
+	if err := tx.QueryRow(`SELECT value FROM settings WHERE key='daily_cap_doubao'`).Scan(&before); err != nil {
 		t.Fatal(err)
 	}
 	done := make(chan error, 1)
-	go func() { done <- stores[1].SetChecked("daily_cap", "9") }()
+	go func() { done <- stores[1].SetChecked("daily_cap_doubao", "9") }()
 	select {
 	case err := <-done:
 		if err != nil {
@@ -133,7 +133,7 @@ func TestReadSnapshotDoesNotBlockWriter(t *testing.T) {
 		t.Fatal("a read-only snapshot blocked a writer in WAL mode")
 	}
 	var during string
-	if err := tx.QueryRow(`SELECT value FROM settings WHERE key='daily_cap'`).Scan(&during); err != nil {
+	if err := tx.QueryRow(`SELECT value FROM settings WHERE key='daily_cap_doubao'`).Scan(&during); err != nil {
 		t.Fatal(err)
 	}
 	if during != before {
@@ -142,7 +142,7 @@ func TestReadSnapshotDoesNotBlockWriter(t *testing.T) {
 	if err := tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
-	if got := stores[0].Get("daily_cap"); got != "9" {
+	if got := stores[0].Get("daily_cap_doubao"); got != "9" {
 		t.Fatalf("committed value = %q", got)
 	}
 }

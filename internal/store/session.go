@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/xxww0098/tulai/internal/provider"
 )
 
 const (
@@ -16,43 +18,26 @@ const (
 	PageWash = "wash"
 	// PageFission 是裂变图片页的会话。
 	PageFission = "fission"
-	// PageGenQianwen 是千问自由生图页的独立会话。
-	PageGenQianwen = "qianwen:gen"
-	// PageWashQianwen 是千问批量洗图页的独立会话。
-	PageWashQianwen = "qianwen:wash"
-	// PageFissionQianwen 是千问裂变图片页的独立会话。
-	PageFissionQianwen = "qianwen:fission"
-	// PageGenQwenIntl 是千问国际自由生图页的独立会话。
-	PageGenQwenIntl = "qwen_intl:gen"
-	// PageWashQwenIntl 是千问国际批量洗图页的独立会话。
-	PageWashQwenIntl = "qwen_intl:wash"
-	// PageFissionQwenIntl 是千问国际裂变图片页的独立会话。
-	PageFissionQwenIntl = "qwen_intl:fission"
-	// PageGenGemini 是 Gemini 自由生图页的独立会话。
-	PageGenGemini = "gemini:gen"
-	// PageWashGemini 是 Gemini 批量洗图页的独立会话。
-	PageWashGemini = "gemini:wash"
-	// PageFissionGemini 是 Gemini 裂变图片页的独立会话。
-	PageFissionGemini = "gemini:fission"
-	// PageGenJimeng 是即梦自由生图页的独立会话。
-	PageGenJimeng = "jimeng:gen"
-	// PageWashJimeng 是即梦批量洗图页的独立会话。
-	PageWashJimeng = "jimeng:wash"
-	// PageFissionJimeng 是即梦裂变图片页的独立会话。
-	PageFissionJimeng = "jimeng:fission"
 )
+
+// SessionPageKey returns the canonical provider-scoped session page key.
+func SessionPageKey(id provider.ID, page string) string {
+	return provider.MustByID(id).SessionPagePrefix() + page
+}
 
 func validSessionPage(page string) bool {
 	switch page {
-	case PageGen, PageWash, PageFission,
-		PageGenQianwen, PageWashQianwen, PageFissionQianwen,
-		PageGenQwenIntl, PageWashQwenIntl, PageFissionQwenIntl,
-		PageGenGemini, PageWashGemini, PageFissionGemini,
-		PageGenJimeng, PageWashJimeng, PageFissionJimeng:
+	case PageGen, PageWash, PageFission:
 		return true
-	default:
+	}
+	prefix, base, ok := strings.Cut(page, ":")
+	if !ok {
 		return false
 	}
+	if _, ok := provider.ByID(provider.ID(prefix)); !ok {
+		return false
+	}
+	return base == PageGen || base == PageWash || base == PageFission
 }
 
 // Session 是某一页的一份工作区：提示词、参考图或源图、进度。

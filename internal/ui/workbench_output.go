@@ -244,9 +244,9 @@ func (a *App) activeOutputPrefs() *outputSizePrefs {
 
 func outputStorePrefix(platform string) string {
 	if spec, ok := provider.ByName(platform); ok {
-		return spec.OutputPrefPrefix
+		return spec.OutputPrefPrefix()
 	}
-	return provider.MustByID(provider.Doubao).OutputPrefPrefix
+	return provider.MustByID(provider.Doubao).OutputPrefPrefix()
 }
 
 func (p *outputSizePrefs) ensureInit() {
@@ -320,10 +320,6 @@ func loadPlatformOutputPrefs(s *store.Store, platform string, caps store.Provide
 	rawMode := strings.TrimSpace(s.Get(prefix + "size_mode"))
 	ratio := normalizeRatioInCaps(caps, s.Get(prefix+"ratio"))
 	res := normalizeResolutionInCaps(caps, s.Get(prefix+"resolution"))
-	// Migrate legacy qianwen_output_ratio when qianwen_output_size_mode has not been stored yet.
-	if platform == "千问" && rawMode == "" && ratio != "" {
-		rawMode = outputRatio
-	}
 	if rawMode == outputRatio && ratio != "" {
 		p.mode = outputRatio
 		p.ratio = ratio

@@ -234,7 +234,7 @@ func TestImportPromptTextFileAndQianwenNativeRatio(t *testing.T) {
 	}
 }
 
-func TestUnifiedWashStyleAndProviderSpecificOutputPresetsAndLegacyQianwenMigration(t *testing.T) {
+func TestUnifiedWashStyleAndProviderSpecificOutputPresets(t *testing.T) {
 	dir := t.TempDir()
 	st, err := store.Open(filepath.Join(dir, "config.db"))
 	if err != nil {
@@ -242,6 +242,7 @@ func TestUnifiedWashStyleAndProviderSpecificOutputPresetsAndLegacyQianwenMigrati
 	}
 	defer st.Close()
 	st.SetPlatforms([]string{"千问"})
+	st.Set("qianwen_output_size_mode", outputRatio)
 	st.Set("qianwen_output_ratio", "16:9")
 
 	a := NewApp(st, nil, nil, dir)
@@ -252,7 +253,7 @@ func TestUnifiedWashStyleAndProviderSpecificOutputPresetsAndLegacyQianwenMigrati
 
 	wbQ := svc.GetWorkbenchState(ctx)
 	if wbQ.OutputPreset != "16:9（宽屏）" || wbQ.OutputMode != outputRatio || wbQ.OutputRatio != "16:9" {
-		t.Fatalf("legacy qianwen_output_ratio not migrated: preset=%q mode=%q ratio=%q", wbQ.OutputPreset, wbQ.OutputMode, wbQ.OutputRatio)
+		t.Fatalf("qianwen output ratio not applied: preset=%q mode=%q ratio=%q", wbQ.OutputPreset, wbQ.OutputMode, wbQ.OutputRatio)
 	}
 	if wbQ.OutputSupportsAuto || len(wbQ.OutputPresets) != 7 {
 		t.Fatalf("Qianwen presets must reflect its 7 webpage-native ratios without synthetic auto: supportsAuto=%v presets=%v", wbQ.OutputSupportsAuto, wbQ.OutputPresets)

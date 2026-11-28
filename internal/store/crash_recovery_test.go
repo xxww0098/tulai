@@ -22,7 +22,7 @@ func TestAbruptWriterExitKeepsDatabaseConsistent(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := tx.Exec(`UPDATE settings SET value='37' WHERE key='daily_cap'`); err != nil {
+		if _, err := tx.Exec(`UPDATE settings SET value='37' WHERE key='daily_cap_doubao'`); err != nil {
 			t.Fatal(err)
 		}
 		if phase == "committed" {
@@ -100,7 +100,7 @@ func TestAbruptWriterExitKeepsDatabaseConsistent(t *testing.T) {
 			if phase == "committed" {
 				want = "37"
 			}
-			if got := s.Get("daily_cap"); got != want {
+			if got := s.Get("daily_cap_doubao"); got != want {
 				t.Fatalf("%s value after crash = %q, want %q", phase, got, want)
 			}
 			browsers := s.Browsers()

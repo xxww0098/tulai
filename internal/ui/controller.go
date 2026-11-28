@@ -868,47 +868,18 @@ func (a *App) loadSettings() {
 	a.platformAuto = false
 	a.sendStrategy = pickStr(s.Get("send_strategy"), "顺序循环", []string{"顺序循环", "随机循环"})
 
-	doubaoSpec := provider.MustByID(provider.Doubao)
-	doubaoCfg := a.providerCfg(provider.Doubao)
-	doubaoCfg.concurrencyAuto = s.GetInt(doubaoSpec.ConcurrencySettingKey) != 1
-	if raw := strings.TrimSpace(s.Get(doubaoSpec.ConcurrencyMaxSettingKey)); raw == "" {
-		doubaoCfg.concurrencyMax = tasks.PlatformInFlight
-	} else {
-		doubaoCfg.concurrencyMax = clampInt(s.GetInt(doubaoSpec.ConcurrencyMaxSettingKey), tasks.PlatformInFlight, tasks.MaxPlatformInFlight)
-	}
 	for _, spec := range provider.All() {
-		if spec.ID == provider.Doubao {
-			continue
-		}
 		cfg := a.providerCfg(spec.ID)
-		if raw := strings.TrimSpace(s.Get(spec.ConcurrencySettingKey)); raw == "" {
-			cfg.concurrencyAuto = doubaoCfg.concurrencyAuto
+		cfg.concurrencyAuto = s.GetInt(spec.ConcurrencySettingKey()) != 1
+		if raw := strings.TrimSpace(s.Get(spec.ConcurrencyMaxSettingKey())); raw == "" {
+			cfg.concurrencyMax = tasks.PlatformInFlight
 		} else {
-			cfg.concurrencyAuto = s.GetInt(spec.ConcurrencySettingKey) != 1
+			cfg.concurrencyMax = clampInt(s.GetInt(spec.ConcurrencyMaxSettingKey()), tasks.PlatformInFlight, tasks.MaxPlatformInFlight)
 		}
-		if raw := strings.TrimSpace(s.Get(spec.ConcurrencyMaxSettingKey)); raw == "" {
-			cfg.concurrencyMax = doubaoCfg.concurrencyMax
+		if strings.TrimSpace(s.Get(spec.DailyCapSettingKey())) == "" {
+			cfg.dailyCap = spec.DefaultDailyCap
 		} else {
-			cfg.concurrencyMax = clampInt(s.GetInt(spec.ConcurrencyMaxSettingKey), tasks.PlatformInFlight, tasks.MaxPlatformInFlight)
-		}
-	}
-	a.retryCount = float64(clampInt(s.GetInt("retry_count"), 0, 20))
-	a.sendWait = float64(clampInt(s.GetInt("send_wait_seconds"), 0, 600))
-	doubaoCfg.dailyCap = clampInt(s.GetInt(doubaoSpec.DailyCapSettingKey), 0, 200)
-	doubaoCfg.dailyCapSet = true
-	for _, spec := range provider.All() {
-		if spec.ID == provider.Doubao {
-			continue
-		}
-		cfg := a.providerCfg(spec.ID)
-		fallback := spec.DefaultDailyCap
-		if spec.ID == provider.Qianwen {
-			fallback = doubaoCfg.dailyCap
-		}
-		if strings.TrimSpace(s.Get(spec.DailyCapSettingKey)) == "" {
-			cfg.dailyCap = fallback
-		} else {
-			cfg.dailyCap = clampInt(s.GetInt(spec.DailyCapSettingKey), 0, 200)
+			cfg.dailyCap = clampInt(s.GetInt(spec.DailyCapSettingKey()), 0, 200)
 		}
 		cfg.dailyCapSet = true
 	}
@@ -1048,27 +1019,9 @@ func (a *App) loadPlatformWorkspaceFromStore(platform string, s *store.Store) {
 	a.textRepeat = clampRepeat(s.GetInt(platformSettingKey(platform, "free_text_repeat")))
 	a.imageRepeat = clampRepeat(s.GetInt(platformSettingKey(platform, "free_image_repeat")))
 	a.imagePromptMode = normalizeImagePromptMode(s.Get(platformSettingKey(platform, "image_prompt_mode")))
-	if platform == "豆包" {
-		for _, p := range splitLines(s.Get("source_images")) {
-			data, err := os.ReadFile(p)
-			if err != nil || !images.IsValidImageBytes(data) {
-				continue
-			}
-			a.sources = append(a.sources, sourceImage{Path: p, Hash: images.SHA256(data)})
-		}
-	}
 	wash := pageState{srcSel: -1, prompts: s.Get(platformSettingKey(platform, "wash_prompt"))}
 	if strings.TrimSpace(wash.prompts) == "" {
 		wash.prompts = defaultWashPromptFor(platform)
-	}
-	if platform == "豆包" {
-		for _, p := range splitLines(s.Get("wash_images")) {
-			data, err := os.ReadFile(p)
-			if err != nil || !images.IsValidImageBytes(data) {
-				continue
-			}
-			wash.sources = append(wash.sources, sourceImage{Path: p, Hash: images.SHA256(data)})
-		}
 	}
 	a.parked = map[int]pageState{pageWash: wash, pageFission: {srcSel: -1, prompts: DefaultFissionPrompt}}
 	switch s.Get(platformSettingKey(platform, "batch_mode")) {
@@ -1138,13 +1091,13 @@ func (a *App) saveSettings() {
 	s.SetInt("platform_auto", boolInt(a.platformAuto))
 	s.Set("send_strategy", a.sendStrategy)
 	for _, spec := range provider.All() {
-		s.SetInt(spec.ConcurrencySettingKey, a.taskConcurrencyFor(spec.Name))
-		s.SetInt(spec.ConcurrencyMaxSettingKey, a.concurrencyMaxFor(spec.Name))
+		s.SetInt(spec.ConcurrencySettingKey(), a.taskConcurrencyFor(spec.Name))
+		s.SetInt(spec.ConcurrencyMaxSettingKey(), a.concurrencyMaxFor(spec.Name))
 	}
 	s.SetInt("retry_count", int(a.retryCount))
 	s.SetInt("send_wait_seconds", int(a.sendWait))
 	for _, spec := range provider.All() {
-		s.SetInt(spec.DailyCapSettingKey, a.shownDailyCapFor(spec.Name))
+		s.SetInt(spec.DailyCapSettingKey(), a.shownDailyCapFor(spec.Name))
 	}
 	words := a.riskyWords
 	if strings.TrimSpace(words) == "" {
@@ -1223,10 +1176,6 @@ func (a *App) saveSettings() {
 			s.Set(platformSettingKey(platform, "batch_mode"), "image")
 		} else {
 			s.Set(platformSettingKey(platform, "batch_mode"), "text")
-		}
-		if platform == "豆包" {
-			s.Set("wash_images", joinPaths(sourcePaths(wash.sources)))
-			s.Set("source_images", joinPaths(sourcePaths(gen.sources)))
 		}
 	}
 	for _, spec := range provider.All() {

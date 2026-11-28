@@ -75,43 +75,6 @@ func TestUpdateBrowserQuotaPersistenceAndRecovery(t *testing.T) {
 	}
 }
 
-func TestMigrateHealsSyncedAccountLoginFlag(t *testing.T) {
-	dbPath := filepath.Join(t.TempDir(), "config.db")
-	st, err := Open(dbPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	b, err := st.AddBrowser("Gemini", "Kodram Dritken", filepath.Join(t.TempDir(), "g1"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	// 模拟历史行：已同步实时额度，但 is_logged_in 仍为 0
-	if err := st.UpdateBrowserQuota(b.ID, AccountQuota{
-		CreditsRemain: 99,
-		CreditsTotal:  100,
-		CreditsCycle:  "5h",
-		MemberTier:    "ultra",
-		MemberName:    "AI Ultra",
-		SyncedAt:      time.Now().Unix(),
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := st.db.Exec(`UPDATE browsers SET is_logged_in=0 WHERE id=?`, b.ID); err != nil {
-		t.Fatal(err)
-	}
-	st.Close()
-
-	reopened, err := Open(dbPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer reopened.Close()
-	rows := reopened.Browsers()
-	if len(rows) != 1 || !rows[0].IsLoggedIn {
-		t.Fatalf("expected synced account to heal is_logged_in=true on startup, got %+v", rows)
-	}
-}
-
 func TestDoubaoQuotaPersistenceLimitedAndAutoRecovery(t *testing.T) {
 	st, err := Open(filepath.Join(t.TempDir(), "config.db"))
 	if err != nil {

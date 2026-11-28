@@ -824,7 +824,7 @@ func TestClearWashedWorkbenchSourcesBridge(t *testing.T) {
 		t.Fatalf("after clear: washed=%d total=%d, want 0 / 5", wbAfter.WashedCount, wbAfter.SourcesTotal)
 	}
 
-	sess, _, found, err := st.ActiveSession(store.PageWash)
+	sess, _, found, err := st.ActiveSession(store.SessionPageKey(provider.Doubao, store.PageWash))
 	if err != nil || !found {
 		t.Fatalf("expected active wash session persisted: found=%v err=%v", found, err)
 	}

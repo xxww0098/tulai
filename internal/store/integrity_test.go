@@ -33,7 +33,7 @@ func TestOpenRejectsNonNumericDailyCapWithoutWriting(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := db.Exec(`CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT);
-		INSERT INTO settings(key,value) VALUES('daily_cap','豆包')`); err != nil {
+		INSERT INTO settings(key,value) VALUES('daily_cap_jimeng','豆包')`); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Close(); err != nil {
@@ -66,7 +66,7 @@ func TestOpenRejectsDamagedSettingsIndexWithoutWriting(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := db.Exec(`CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT);
-		INSERT INTO settings(key,value) VALUES('daily_cap','17'),('output_path','somewhere')`); err != nil {
+		INSERT INTO settings(key,value) VALUES('daily_cap_doubao','17'),('output_path','somewhere')`); err != nil {
 		t.Fatal(err)
 	}
 	var rootPage, pageSize int
@@ -114,7 +114,7 @@ func TestOpenRejectsMismatchedSettingsIndexEvenWhenQuickCheckPasses(t *testing.T
 		t.Fatal(err)
 	}
 	if _, err := db.Exec(`CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT);
-		INSERT INTO settings(key,value) VALUES('daily_cap','17'),('output_path','somewhere')`); err != nil {
+		INSERT INTO settings(key,value) VALUES('daily_cap_doubao','17'),('output_path','somewhere')`); err != nil {
 		t.Fatal(err)
 	}
 	var rootPage, pageSize int
@@ -135,7 +135,7 @@ func TestOpenRejectsMismatchedSettingsIndexEvenWhenQuickCheckPasses(t *testing.T
 	if start < 100 || start+pageSize > len(data) {
 		t.Fatalf("invalid index page: root=%d size=%d file=%d", rootPage, pageSize, len(data))
 	}
-	key := []byte("daily_cap")
+	key := []byte("daily_cap_doubao")
 	pos := bytes.Index(data[start:start+pageSize], key)
 	if pos < 0 {
 		t.Fatal("test index key not found")
@@ -171,14 +171,14 @@ func TestOpenRejectsMismatchedSettingsIndexEvenWhenQuickCheckPasses(t *testing.T
 	}
 }
 
-func TestLegacyCapMigrationPreservesIndependentProviderSettings(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "legacy.db")
+func TestProviderSettingsRemainIndependent(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.db")
 	db, err := sql.Open("sqlite", path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.Exec(`CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT);
-		INSERT INTO settings(key,value) VALUES('daily_cap','15'),('daily_cap_qianwen','4')`); err != nil {
+		INSERT INTO settings(key,value) VALUES('daily_cap_doubao','15'),('daily_cap_qianwen','4')`); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Close(); err != nil {
@@ -189,13 +189,13 @@ func TestLegacyCapMigrationPreservesIndependentProviderSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	for key, want := range map[string]string{
-		"daily_cap": "15", "daily_cap_qianwen": "4",
+		"daily_cap_doubao": "15", "daily_cap_qianwen": "4", "daily_cap_jimeng": "100",
 	} {
 		if got := s.Get(key); got != want {
 			t.Errorf("%s = %q, want %q", key, got, want)
 		}
 	}
-	s.SetInt("daily_cap", 0)
+	s.SetInt("daily_cap_doubao", 0)
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -204,7 +204,7 @@ func TestLegacyCapMigrationPreservesIndependentProviderSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if s.GetInt("daily_cap") != 0 || s.GetInt("daily_cap_qianwen") != 4 {
+	if s.GetInt("daily_cap_doubao") != 0 || s.GetInt("daily_cap_qianwen") != 4 {
 		t.Fatal("changing Doubao's cap changed another platform or was not persisted")
 	}
 }

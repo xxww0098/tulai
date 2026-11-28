@@ -141,14 +141,11 @@ type Store struct {
 	path string
 }
 
-// defaults 是新库的初始设置。除 browser_backend、concurrency 外，键与原软件 settings 表实测默认值对应。
-// 账号统一使用受管 Fingerprint 浏览器；各供应商的 daily_cap* 键与默认值从 internal/provider 同步，保持兼容旧库键名。
-// concurrency 为 0 时按当前可用账号数自动调度；正数是手动上限。
+// defaults 是新库的初始设置。各供应商的并发与每日上限键由 internal/provider 统一派生。
 var defaults = map[string]string{
 	"selected_platforms":      provider.NameDoubao,
 	"task_type":               "ImageGeneration",
 	"send_strategy":           "顺序循环",
-	"concurrency":             "0",
 	"retry_count":             "3",
 	"sent_count":              "1",
 	"send_wait_seconds":       "5",
@@ -167,7 +164,6 @@ var defaults = map[string]string{
 	"number_prefix":           "",
 	"number_start":            "1",
 	"number_width":            "3",
-	"source_images":           "",
 	"captcha_enabled":         "1",
 	"captcha_backend":         "free",
 	"captcha_custom_url":      "https://api.siliconflow.cn/v1/chat/completions",
@@ -185,11 +181,6 @@ var defaults = map[string]string{
 	"update_skipped_version":  "",
 	"proxy_mode":              "system",
 	"proxy_server":            "",
-	"daily_cap":               "0",
-	"daily_cap_qianwen":       "100",
-	"daily_cap_qwen_intl":     "100",
-	"daily_cap_gemini":        "100",
-	"daily_cap_jimeng":        "100",
 	"risky_words":             "血腥,暴力,裸体,色情,性感,裸露,枪支,武器,自杀,毒品",
 	"dot_matrix_effect":       "grain",
 	"auto_delete_history":     "0",
@@ -197,7 +188,9 @@ var defaults = map[string]string{
 
 func init() {
 	for _, spec := range provider.All() {
-		defaults[spec.DailyCapSettingKey] = strconv.Itoa(spec.DefaultDailyCap)
+		defaults[spec.DailyCapSettingKey()] = strconv.Itoa(spec.DefaultDailyCap)
+		defaults[spec.ConcurrencySettingKey()] = "0"
+		defaults[spec.ConcurrencyMaxSettingKey()] = "1"
 	}
 }
 
@@ -210,6 +203,31 @@ CREATE TABLE IF NOT EXISTS browsers (
 	user_data_dir TEXT,
 	is_running INTEGER DEFAULT 0,
 	is_logged_in INTEGER DEFAULT 0,
+	health TEXT DEFAULT 'ready',
+	cool_until INTEGER DEFAULT 0,
+	last_used INTEGER DEFAULT 0,
+	last_error TEXT DEFAULT '',
+	day_key TEXT DEFAULT '',
+	day_count INTEGER DEFAULT 0,
+	day_success INTEGER NOT NULL DEFAULT 0,
+	day_failed INTEGER NOT NULL DEFAULT 0,
+	proxy TEXT DEFAULT '',
+	disabled INTEGER NOT NULL DEFAULT 0,
+	browser_engine TEXT NOT NULL DEFAULT '',
+	credits_remain INTEGER NOT NULL DEFAULT -1,
+	credits_total INTEGER NOT NULL DEFAULT 0,
+	credit_cost INTEGER NOT NULL DEFAULT 0,
+	credits_reset_at INTEGER NOT NULL DEFAULT 0,
+	credits_cycle TEXT NOT NULL DEFAULT '',
+	member_tier TEXT NOT NULL DEFAULT '',
+	member_name TEXT NOT NULL DEFAULT '',
+	account_concurrency INTEGER NOT NULL DEFAULT 0,
+	watermark_free INTEGER NOT NULL DEFAULT 0,
+	usage_percent INTEGER NOT NULL DEFAULT -1,
+	platform_limited INTEGER NOT NULL DEFAULT 0,
+	limit_tips TEXT NOT NULL DEFAULT '',
+	reset_card_count INTEGER NOT NULL DEFAULT 0,
+	credits_synced_at INTEGER NOT NULL DEFAULT 0,
 	created_at TEXT DEFAULT (datetime('now','localtime'))
 );
 CREATE TABLE IF NOT EXISTS settings (
@@ -288,18 +306,6 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("初始化表结构: %w", err)
 	}
-	if err := migrateBrowsers(db); err != nil {
-		db.Close()
-		return nil, err
-	}
-	if err := migrateSessions(db); err != nil {
-		db.Close()
-		return nil, err
-	}
-	if err := rewriteLegacyNames(db); err != nil {
-		db.Close()
-		return nil, err
-	}
 	if err := initSettings(db); err != nil {
 		db.Close()
 		return nil, err
@@ -352,8 +358,14 @@ func checkIntegrity(path string) error {
 		if result != "ok" {
 			return fmt.Errorf("配置数据库设置表校验失败: %s", result)
 		}
-		rows, err := probe.Query(`SELECT key,value FROM settings WHERE key IN
-			('daily_cap','daily_cap_qianwen','daily_cap_qwen_intl','daily_cap_gemini')`)
+		specs := provider.All()
+		placeholders := make([]string, len(specs))
+		args := make([]any, len(specs))
+		for i, spec := range specs {
+			placeholders[i] = "?"
+			args[i] = spec.DailyCapSettingKey()
+		}
+		rows, err := probe.Query(`SELECT key,value FROM settings WHERE key IN (`+strings.Join(placeholders, ",")+`)`, args...)
 		if err != nil {
 			return fmt.Errorf("检查每日上限: %w", err)
 		}
@@ -364,7 +376,6 @@ func checkIntegrity(path string) error {
 			if err := rows.Scan(&key, &value); err != nil {
 				return fmt.Errorf("检查每日上限: %w", err)
 			}
-			// Empty legacy provider values mean “inherit the previous value”.
 			if value.Valid && strings.TrimSpace(value.String) != "" {
 				if _, err := strconv.Atoi(strings.TrimSpace(value.String)); err != nil {
 					return fmt.Errorf("配置数据库每日上限无效: %s", key)
@@ -384,120 +395,15 @@ func initSettings(db *sql.DB) error {
 		return fmt.Errorf("初始化设置: %w", err)
 	}
 	defer tx.Rollback()
-	// A legacy daily_cap applied to every platform. Materialize it for other
-	// providers before using the new Doubao-only default on a fresh database.
-	var legacy string
-	err = tx.QueryRow(`SELECT value FROM settings WHERE key='daily_cap'`).Scan(&legacy)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return fmt.Errorf("读取旧每日上限: %w", err)
-	}
-	hasLegacy := err == nil
-	qianwenCapKey := provider.MustByID(provider.Qianwen).DailyCapSettingKey
 	for k, v := range defaults {
-		if hasLegacy && k == qianwenCapKey {
-			v = legacy
-		}
 		if _, err := tx.Exec(`INSERT OR IGNORE INTO settings(key, value) VALUES(?, ?)`, k, v); err != nil {
 			return fmt.Errorf("初始化设置 %s: %w", k, err)
 		}
-	}
-	if _, err := tx.Exec(`DELETE FROM settings WHERE key IN ('browserBackend', 'extBridgePort', 'extBridgeToken')`); err != nil {
-		return fmt.Errorf("清理旧扩展桥设置: %w", err)
-	}
-	if _, err := tx.Exec(`UPDATE settings SET value=? WHERE key='browser_backend'`, EngineFingerprint); err != nil {
-		return fmt.Errorf("统一浏览器引擎设置: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("保存初始设置: %w", err)
 	}
 	return nil
-}
-
-// rewriteLegacyNames 把旧的默认名「浏览器3」改成「千问1」。只改这一次数据，之后不再认旧名字。
-func rewriteLegacyNames(db *sql.DB) error {
-	rows, err := db.Query(`SELECT id, platform, name FROM browsers ORDER BY id`)
-	if err != nil {
-		return err
-	}
-	type row struct {
-		id       int64
-		platform string
-		name     string
-	}
-	var all []row
-	for rows.Next() {
-		var item row
-		if err := rows.Scan(&item.id, &item.platform, &item.name); err != nil {
-			rows.Close()
-			return err
-		}
-		all = append(all, item)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	var used []string
-	var legacy []row
-	for _, item := range all {
-		if legacyDefaultName(item.name) {
-			legacy = append(legacy, item)
-			continue
-		}
-		used = append(used, item.name)
-	}
-	for _, item := range legacy {
-		name := nextPlatformName(item.platform, used)
-		if _, err := db.Exec(`UPDATE browsers SET name=? WHERE id=?`, name, item.id); err != nil {
-			return err
-		}
-		used = append(used, name)
-	}
-	return nil
-}
-
-func legacyDefaultName(name string) bool {
-	rest, ok := strings.CutPrefix(strings.TrimSpace(name), "浏览器")
-	if !ok || rest == "" {
-		return false
-	}
-	for _, r := range rest {
-		if r < '0' || r > '9' {
-			return false
-		}
-	}
-	return true
-}
-
-func nextPlatformName(platform string, used []string) string {
-	prefix := strings.TrimSpace(platform)
-	if prefix == "" {
-		prefix = "账号"
-	}
-	taken := map[int]bool{}
-	for _, name := range used {
-		name = strings.TrimSpace(name)
-		if !strings.HasPrefix(name, prefix) {
-			continue
-		}
-		n := 0
-		for _, r := range name[len(prefix):] {
-			if r < '0' || r > '9' {
-				n = 0
-				break
-			}
-			n = n*10 + int(r-'0')
-		}
-		if n > 0 {
-			taken[n] = true
-		}
-	}
-	for i := 1; i < 10000; i++ {
-		if !taken[i] {
-			return prefix + strconv.Itoa(i)
-		}
-	}
-	return prefix
 }
 
 // Close 关闭数据库。
@@ -722,7 +628,7 @@ func (s *Store) AddBrowser(platform, name, dataDir string) (Browser, error) {
 }
 
 func (s *Store) AddManagedBrowser(platform, name, dataDir, engine string) (Browser, error) {
-	if engine != "" && (engine != EngineFingerprint || (platform != "千问" && platform != "千问国际" && platform != "豆包" && platform != "Gemini" && platform != "即梦")) {
+	if _, ok := provider.ByName(platform); engine != "" && (engine != EngineFingerprint || !ok) {
 		return Browser{}, fmt.Errorf("服务商 %s 不支持浏览器 %s", platform, engine)
 	}
 	s.mu.Lock()
@@ -1117,62 +1023,4 @@ func (s *Store) MarkBrowserPlatformLimited(id int64, tips string, resetAt int64,
 	}
 	_, _ = s.db.Exec(`UPDATE browsers SET platform_limited=1, usage_percent=100, limit_tips=?, credits_synced_at=? WHERE id=?`,
 		strings.TrimSpace(tips), now.Unix(), id)
-}
-
-func migrateBrowsers(db *sql.DB) error {
-	alters := []string{
-		`ALTER TABLE browsers ADD COLUMN health TEXT DEFAULT 'ready'`,
-		`ALTER TABLE browsers ADD COLUMN cool_until INTEGER DEFAULT 0`,
-		`ALTER TABLE browsers ADD COLUMN last_used INTEGER DEFAULT 0`,
-		`ALTER TABLE browsers ADD COLUMN last_error TEXT DEFAULT ''`,
-		`ALTER TABLE browsers ADD COLUMN ext_account TEXT DEFAULT ''`,
-		`ALTER TABLE browsers ADD COLUMN day_key TEXT DEFAULT ''`,
-		`ALTER TABLE browsers ADD COLUMN day_count INTEGER DEFAULT 0`,
-		`ALTER TABLE browsers ADD COLUMN day_success INTEGER NOT NULL DEFAULT 0`,
-		`ALTER TABLE browsers ADD COLUMN day_failed INTEGER NOT NULL DEFAULT 0`,
-		`ALTER TABLE browsers ADD COLUMN proxy TEXT DEFAULT ''`,
-		`ALTER TABLE browsers ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0`,
-		`ALTER TABLE browsers ADD COLUMN browser_engine TEXT NOT NULL DEFAULT ''`,
-		`ALTER TABLE browsers ADD COLUMN credits_remain INTEGER NOT NULL DEFAULT -1`,
-		`ALTER TABLE browsers ADD COLUMN credits_total INTEGER NOT NULL DEFAULT 0`,
-		`ALTER TABLE browsers ADD COLUMN credit_cost INTEGER NOT NULL DEFAULT 0`,
-		`ALTER TABLE browsers ADD COLUMN credits_reset_at INTEGER NOT NULL DEFAULT 0`,
-		`ALTER TABLE browsers ADD COLUMN credits_cycle TEXT NOT NULL DEFAULT ''`,
-		`ALTER TABLE browsers ADD COLUMN member_tier TEXT NOT NULL DEFAULT ''`,
-		`ALTER TABLE browsers ADD COLUMN member_name TEXT NOT NULL DEFAULT ''`,
-		`ALTER TABLE browsers ADD COLUMN account_concurrency INTEGER NOT NULL DEFAULT 0`,
-		`ALTER TABLE browsers ADD COLUMN watermark_free INTEGER NOT NULL DEFAULT 0`,
-		`ALTER TABLE browsers ADD COLUMN usage_percent INTEGER NOT NULL DEFAULT -1`,
-		`ALTER TABLE browsers ADD COLUMN platform_limited INTEGER NOT NULL DEFAULT 0`,
-		`ALTER TABLE browsers ADD COLUMN limit_tips TEXT NOT NULL DEFAULT ''`,
-		`ALTER TABLE browsers ADD COLUMN reset_card_count INTEGER NOT NULL DEFAULT 0`,
-		`ALTER TABLE browsers ADD COLUMN credits_synced_at INTEGER NOT NULL DEFAULT 0`,
-	}
-	for _, stmt := range alters {
-		if _, err := db.Exec(stmt); err != nil && !strings.Contains(strings.ToLower(err.Error()), "duplicate column") {
-			return fmt.Errorf("升级 browsers 表: %w", err)
-		}
-	}
-	if _, err := db.Exec(`DELETE FROM browsers WHERE COALESCE(ext_account,'') <> ''`); err != nil {
-		return fmt.Errorf("清理旧扩展账号: %w", err)
-	}
-	// 已经成功同步过实时额度/套餐的账号说明登录态有效，修复早期同步未回写 is_logged_in 的历史行。
-	if _, err := db.Exec(`UPDATE browsers SET is_logged_in=1 WHERE is_logged_in=0 AND credits_synced_at > 0 AND NOT (COALESCE(health,'')='exhausted' AND COALESCE(last_error,'') LIKE '%登录%')`); err != nil {
-		return fmt.Errorf("修复已同步账号登录态: %w", err)
-	}
-	return nil
-}
-
-func migrateSessions(db *sql.DB) error {
-	alters := []string{
-		`ALTER TABLE session_tasks ADD COLUMN elapsed_ms INTEGER NOT NULL DEFAULT 0`,
-		`ALTER TABLE session_tasks ADD COLUMN undispatched INTEGER NOT NULL DEFAULT 0`,
-		`ALTER TABLE session_tasks ADD COLUMN quality_note TEXT NOT NULL DEFAULT ''`,
-	}
-	for _, stmt := range alters {
-		if _, err := db.Exec(stmt); err != nil && !strings.Contains(strings.ToLower(err.Error()), "duplicate column") {
-			return fmt.Errorf("升级 session_tasks 表: %w", err)
-		}
-	}
-	return nil
 }

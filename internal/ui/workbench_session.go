@@ -24,10 +24,10 @@ func workspacePageKey(page int) string {
 
 func workspacePageKeyFor(platform string, page int) string {
 	base := workspacePageKey(page)
-	if spec, ok := provider.ByName(platform); ok && spec.SessionPagePrefix != "" {
-		return spec.SessionPagePrefix + base
+	if spec, ok := provider.ByName(platform); ok {
+		return spec.SessionPagePrefix() + base
 	}
-	return base
+	return provider.MustByID(provider.Doubao).SessionPagePrefix() + base
 }
 
 func (a *App) sessionID(page int) int64 {

@@ -25,13 +25,13 @@ func TestAllOrderAndMetadataUniqueness(t *testing.T) {
 		if s.HomeURL == "" {
 			t.Fatalf("provider %s missing HomeURL", s.ID)
 		}
-		if seenIDs[s.ID] || seenNames[s.Name] || seenCapKeys[s.DailyCapSettingKey] || seenOutKeys[s.OutputCapsSettingKey] {
+		if seenIDs[s.ID] || seenNames[s.Name] || seenCapKeys[s.DailyCapSettingKey()] || seenOutKeys[s.OutputCapsSettingKey()] {
 			t.Fatalf("duplicate metadata in provider %+v", s)
 		}
 		seenIDs[s.ID] = true
 		seenNames[s.Name] = true
-		seenCapKeys[s.DailyCapSettingKey] = true
-		seenOutKeys[s.OutputCapsSettingKey] = true
+		seenCapKeys[s.DailyCapSettingKey()] = true
+		seenOutKeys[s.OutputCapsSettingKey()] = true
 
 		for _, f := range []string{s.ConcurrencyAutoField, s.ConcurrencyMaxField, s.DailyCapField} {
 			if f == "" || seenFields[f] {
@@ -57,25 +57,32 @@ func TestExactSQLiteAndCapabilityContract(t *testing.T) {
 	cases := []struct {
 		id              ID
 		capKey          string
+		concKey         string
+		concMaxKey      string
 		defaultCap      int
 		outCapsKey      string
+		outPrefPrefix   string
+		wsSuffix        string
+		sessPrefix      string
 		quotaTracked    bool
 		watermarkRemove bool
 	}{
-		{Doubao, "daily_cap", 0, "output_caps_doubao", true, true},
-		{Qianwen, "daily_cap_qianwen", 100, "output_caps_qianwen", true, true},
-		{QwenIntl, "daily_cap_qwen_intl", 100, "output_caps_qwen_intl", false, true},
-		{Gemini, "daily_cap_gemini", 100, "output_caps_gemini", true, false},
-		{Jimeng, "daily_cap_jimeng", 100, "output_caps_jimeng", true, true},
+		{Doubao, "daily_cap_doubao", "concurrency_doubao", "concurrency_max_doubao", 0, "output_caps_doubao", "doubao_output_", "doubao", "doubao:", true, true},
+		{Qianwen, "daily_cap_qianwen", "concurrency_qianwen", "concurrency_max_qianwen", 100, "output_caps_qianwen", "qianwen_output_", "qianwen", "qianwen:", true, true},
+		{QwenIntl, "daily_cap_qwen_intl", "concurrency_qwen_intl", "concurrency_max_qwen_intl", 100, "output_caps_qwen_intl", "qwen_intl_output_", "qwen_intl", "qwen_intl:", false, true},
+		{Gemini, "daily_cap_gemini", "concurrency_gemini", "concurrency_max_gemini", 100, "output_caps_gemini", "gemini_output_", "gemini", "gemini:", true, false},
+		{Jimeng, "daily_cap_jimeng", "concurrency_jimeng", "concurrency_max_jimeng", 100, "output_caps_jimeng", "jimeng_output_", "jimeng", "jimeng:", true, true},
 	}
 	for _, tc := range cases {
 		s, ok := ByID(tc.id)
 		if !ok {
 			t.Fatalf("ByID(%s) not found", tc.id)
 		}
-		if s.DailyCapSettingKey != tc.capKey || s.DefaultDailyCap != tc.defaultCap ||
-			s.OutputCapsSettingKey != tc.outCapsKey || s.QuotaTracked != tc.quotaTracked ||
-			s.SupportsWatermarkRemoval != tc.watermarkRemove {
+		if s.DailyCapSettingKey() != tc.capKey || s.ConcurrencySettingKey() != tc.concKey ||
+			s.ConcurrencyMaxSettingKey() != tc.concMaxKey || s.DefaultDailyCap != tc.defaultCap ||
+			s.OutputCapsSettingKey() != tc.outCapsKey || s.OutputPrefPrefix() != tc.outPrefPrefix ||
+			s.WorkspaceKeySuffix() != tc.wsSuffix || s.SessionPagePrefix() != tc.sessPrefix ||
+			s.QuotaTracked != tc.quotaTracked || s.SupportsWatermarkRemoval != tc.watermarkRemove {
 			t.Fatalf("%s spec mismatch: %+v", tc.id, s)
 		}
 	}

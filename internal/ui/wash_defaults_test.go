@@ -22,7 +22,7 @@ func TestDoubaoWashDefaultFromDraftToTask(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer st.Close()
-			st.Set("wash_prompt", draft)
+			st.Set("wash_prompt_doubao", draft)
 			st.Set("workspace_page", store.PageWash)
 			a := NewApp(st, nil, nil, "")
 			want := prompts.DoubaoWashPrompt
@@ -228,8 +228,8 @@ func TestFissionSkipImagesLifecyclePersistenceAndMotherImport(t *testing.T) {
 	if restarted.skipImages || len(restarted.sources) != 1 {
 		t.Fatalf("addLoaded on pageFission must clear skipImages: skip=%v sources=%d", restarted.skipImages, len(restarted.sources))
 	}
-	if st.Get("fission_skip_images") != "0" {
-		t.Fatalf("fission_skip_images not cleared in store: %q", st.Get("fission_skip_images"))
+	if st.Get("fission_skip_images_doubao") != "0" {
+		t.Fatalf("fission_skip_images_doubao not cleared in store: %q", st.Get("fission_skip_images_doubao"))
 	}
 
 	// Toggling skipImages=false with empty prompt restores DefaultFissionPrompt.
@@ -330,8 +330,8 @@ func TestFreeBatchImageUnifiedMultilinePromptAndAddLoadedSwitch(t *testing.T) {
 	if a.batchMode != batchImage {
 		t.Fatalf("addLoaded on pageHome did not switch to batchImage: got %d", a.batchMode)
 	}
-	if st.Get("batch_mode") != "image" {
-		t.Fatalf("batch_mode not persisted: %q", st.Get("batch_mode"))
+	if st.Get("batch_mode_doubao") != "image" {
+		t.Fatalf("batch_mode_doubao not persisted: %q", st.Get("batch_mode_doubao"))
 	}
 	list := a.taskPromptList()
 	if len(list) != 1 || list[0] != a.prompts {

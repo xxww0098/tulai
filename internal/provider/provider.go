@@ -38,19 +38,33 @@ type Spec struct {
 	HostSuffixes             []string
 	RegionBanMarkers         []string
 	DefaultDailyCap          int
-	DailyCapSettingKey       string
-	ConcurrencySettingKey    string
-	ConcurrencyMaxSettingKey string
 	ConcurrencyAutoField     string
 	ConcurrencyMaxField      string
 	DailyCapField            string
-	OutputCapsSettingKey     string
-	OutputPrefPrefix         string
-	WorkspaceKeySuffix       string
-	SessionPagePrefix        string
 	QuotaTracked             bool
 	SupportsWatermarkRemoval bool
 }
+
+// DailyCapSettingKey returns the canonical SQLite settings key for this provider's daily cap.
+func (s Spec) DailyCapSettingKey() string { return "daily_cap_" + string(s.ID) }
+
+// ConcurrencySettingKey returns the canonical SQLite settings key for auto/manual concurrency mode.
+func (s Spec) ConcurrencySettingKey() string { return "concurrency_" + string(s.ID) }
+
+// ConcurrencyMaxSettingKey returns the canonical SQLite settings key for max concurrency.
+func (s Spec) ConcurrencyMaxSettingKey() string { return "concurrency_max_" + string(s.ID) }
+
+// OutputCapsSettingKey returns the canonical SQLite settings key for probed web output capabilities.
+func (s Spec) OutputCapsSettingKey() string { return "output_caps_" + string(s.ID) }
+
+// OutputPrefPrefix returns the canonical SQLite key prefix for output size preferences.
+func (s Spec) OutputPrefPrefix() string { return string(s.ID) + "_output_" }
+
+// WorkspaceKeySuffix returns the canonical SQLite key suffix for per-provider workspace settings.
+func (s Spec) WorkspaceKeySuffix() string { return string(s.ID) }
+
+// SessionPagePrefix returns the canonical SQLite session page prefix.
+func (s Spec) SessionPagePrefix() string { return string(s.ID) + ":" }
 
 var registry = []Spec{
 	{
@@ -61,16 +75,9 @@ var registry = []Spec{
 		HostSuffixes:             []string{"doubao.com"},
 		RegionBanMarkers:         []string{"/security/doubao-region-ban"},
 		DefaultDailyCap:          0,
-		DailyCapSettingKey:       "daily_cap",
-		ConcurrencySettingKey:    "concurrency",
-		ConcurrencyMaxSettingKey: "concurrency_max",
 		ConcurrencyAutoField:     "concurrencyAutoDoubao",
 		ConcurrencyMaxField:      "concurrencyMaxDoubao",
 		DailyCapField:            "dailyCapDoubao",
-		OutputCapsSettingKey:     "output_caps_doubao",
-		OutputPrefPrefix:         "doubao_output_",
-		WorkspaceKeySuffix:       "",
-		SessionPagePrefix:        "",
 		QuotaTracked:             true,
 		SupportsWatermarkRemoval: true,
 	},
@@ -82,16 +89,9 @@ var registry = []Spec{
 		HostSuffixes:             []string{"qianwen.com", "tongyi.com"},
 		RegionBanMarkers:         []string{"qianwen-region-ban", "tongyi-region-ban"},
 		DefaultDailyCap:          100,
-		DailyCapSettingKey:       "daily_cap_qianwen",
-		ConcurrencySettingKey:    "concurrency_qianwen",
-		ConcurrencyMaxSettingKey: "concurrency_max_qianwen",
 		ConcurrencyAutoField:     "concurrencyAutoQianwen",
 		ConcurrencyMaxField:      "concurrencyMaxQianwen",
 		DailyCapField:            "dailyCapQianwen",
-		OutputCapsSettingKey:     "output_caps_qianwen",
-		OutputPrefPrefix:         "qianwen_output_",
-		WorkspaceKeySuffix:       "qianwen",
-		SessionPagePrefix:        "qianwen:",
 		QuotaTracked:             true,
 		SupportsWatermarkRemoval: true,
 	},
@@ -103,16 +103,9 @@ var registry = []Spec{
 		HostSuffixes:             []string{"qwen.ai"},
 		RegionBanMarkers:         []string{"qwen-region-ban"},
 		DefaultDailyCap:          100,
-		DailyCapSettingKey:       "daily_cap_qwen_intl",
-		ConcurrencySettingKey:    "concurrency_qwen_intl",
-		ConcurrencyMaxSettingKey: "concurrency_max_qwen_intl",
 		ConcurrencyAutoField:     "concurrencyAutoQwenIntl",
 		ConcurrencyMaxField:      "concurrencyMaxQwenIntl",
 		DailyCapField:            "dailyCapQwenIntl",
-		OutputCapsSettingKey:     "output_caps_qwen_intl",
-		OutputPrefPrefix:         "qwen_intl_output_",
-		WorkspaceKeySuffix:       "qwen_intl",
-		SessionPagePrefix:        "qwen_intl:",
 		QuotaTracked:             false,
 		SupportsWatermarkRemoval: true,
 	},
@@ -124,16 +117,9 @@ var registry = []Spec{
 		HostSuffixes:             []string{"gemini.google.com"},
 		RegionBanMarkers:         []string{"gemini-region-ban", "gemini.google.com/unsupported"},
 		DefaultDailyCap:          100,
-		DailyCapSettingKey:       "daily_cap_gemini",
-		ConcurrencySettingKey:    "concurrency_gemini",
-		ConcurrencyMaxSettingKey: "concurrency_max_gemini",
 		ConcurrencyAutoField:     "concurrencyAutoGemini",
 		ConcurrencyMaxField:      "concurrencyMaxGemini",
 		DailyCapField:            "dailyCapGemini",
-		OutputCapsSettingKey:     "output_caps_gemini",
-		OutputPrefPrefix:         "gemini_output_",
-		WorkspaceKeySuffix:       "gemini",
-		SessionPagePrefix:        "gemini:",
 		QuotaTracked:             true,
 		SupportsWatermarkRemoval: false,
 	},
@@ -145,16 +131,9 @@ var registry = []Spec{
 		HostSuffixes:             []string{"jimeng.jianying.com"},
 		RegionBanMarkers:         []string{"jimeng-region-ban"},
 		DefaultDailyCap:          100,
-		DailyCapSettingKey:       "daily_cap_jimeng",
-		ConcurrencySettingKey:    "concurrency_jimeng",
-		ConcurrencyMaxSettingKey: "concurrency_max_jimeng",
 		ConcurrencyAutoField:     "concurrencyAutoJimeng",
 		ConcurrencyMaxField:      "concurrencyMaxJimeng",
 		DailyCapField:            "dailyCapJimeng",
-		OutputCapsSettingKey:     "output_caps_jimeng",
-		OutputPrefPrefix:         "jimeng_output_",
-		WorkspaceKeySuffix:       "jimeng",
-		SessionPagePrefix:        "jimeng:",
 		QuotaTracked:             true,
 		SupportsWatermarkRemoval: true,
 	},

@@ -1,36 +1,10 @@
 package store
 
 import (
-	"database/sql"
 	"path/filepath"
 	"testing"
 	"time"
 )
-
-func TestExistingAccountsDefaultToEnabled(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "old.db")
-	db, err := sql.Open("sqlite", path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = db.Exec(`CREATE TABLE browsers (id INTEGER PRIMARY KEY, platform TEXT NOT NULL, name TEXT NOT NULL,
-		port INTEGER NOT NULL, user_data_dir TEXT, is_running INTEGER DEFAULT 0, is_logged_in INTEGER DEFAULT 0);
-		INSERT INTO browsers(id, platform, name, port, is_logged_in) VALUES(1, '豆包', '主力', 9333, 1)`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Close(); err != nil {
-		t.Fatal(err)
-	}
-	s, err := Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	if got := s.Browsers(); len(got) != 1 || got[0].Disabled || !got[0].IsLoggedIn {
-		t.Fatalf("旧账号升级后状态错误: %+v", got)
-	}
-}
 
 func TestAccountDisabledPersistsWithoutChangingHealth(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.db")
