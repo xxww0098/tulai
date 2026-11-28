@@ -345,7 +345,7 @@ export function DedupPage() {
                         className="min-w-0 rounded-[10px] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--focus-ring)]"
                       >
                         <div className="group overflow-hidden rounded-[10px] border border-hairline bg-sunken p-1 transition-colors hover:border-strong">
-                          <div className="flex aspect-square w-full items-center justify-center overflow-hidden rounded-[7px] bg-card dark:bg-[#0D1118]">
+                          <div className="flex aspect-square w-full items-center justify-center overflow-hidden rounded-[7px] bg-card dark:bg-media">
                             {thumbSrc ? (
                               <img
                                 src={thumbSrc}
@@ -447,7 +447,7 @@ export function DedupPage() {
                               data-testid={`dedup-keep-${groupNum}`}
                               className="group flex flex-col gap-1 rounded-[12px] border-2 border-emerald-500/80 bg-card p-1.5"
                             >
-                              <div className="flex aspect-square w-full items-center justify-center overflow-hidden rounded-[8px] bg-sunken dark:bg-[#0D1118]">
+                              <div className="flex aspect-square w-full items-center justify-center overflow-hidden rounded-[8px] bg-sunken dark:bg-media">
                                 {keepThumb ? (
                                   <img
                                     src={keepThumb}
@@ -504,7 +504,7 @@ export function DedupPage() {
                                       : "cursor-default",
                                   )}
                                 >
-                                  <div className="flex aspect-square w-full items-center justify-center overflow-hidden rounded-[8px] bg-sunken dark:bg-[#0D1118]">
+                                  <div className="flex aspect-square w-full items-center justify-center overflow-hidden rounded-[8px] bg-sunken dark:bg-media">
                                     {dupThumb ? (
                                       <img
                                         src={dupThumb}

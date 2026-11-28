@@ -179,7 +179,7 @@ function RailNavButton({
         "group relative flex w-full cursor-pointer items-center gap-2 rounded-[10px] border transition-[background-color,border-color,color,transform] duration-150 select-none active:scale-[0.98]",
         folded ? "size-8 justify-center px-0" : "px-2 py-1.5",
         active
-          ? "border-[#DFE3EA] bg-rail-active text-ink shadow-[0_1px_2px_rgba(15,23,42,0.04)] dark:border-[#263147] dark:shadow-none"
+          ? "border-rail-active-border bg-rail-active text-ink shadow-[0_1px_2px_rgba(15,23,42,0.04)] dark:shadow-none"
           : "border-transparent bg-transparent text-muted hover:bg-rail-hover hover:text-ink",
       )}
     >
@@ -269,7 +269,7 @@ function SidebarLogButton({
           "group relative flex w-full cursor-pointer items-center gap-2 rounded-[10px] border transition-[background-color,border-color,color,transform] duration-150 select-none active:scale-[0.98]",
           folded ? "size-8 justify-center px-0" : "px-2 py-1.5",
           open
-            ? "border-[#DFE3EA] bg-rail-active text-ink shadow-[0_1px_2px_rgba(15,23,42,0.04)] dark:border-[#263147] dark:shadow-none"
+            ? "border-rail-active-border bg-rail-active text-ink shadow-[0_1px_2px_rgba(15,23,42,0.04)] dark:shadow-none"
             : "border-transparent bg-transparent text-muted hover:bg-rail-hover hover:text-ink",
         )}
       >
@@ -492,7 +492,7 @@ export function App() {
                     className={cn(
                       "flex items-center rounded-[10px] border transition-colors duration-150",
                       isWorkbenchTab(tab)
-                        ? "border-[#DFE3EA] bg-rail-active shadow-[0_1px_2px_rgba(15,23,42,0.04)] dark:border-[#263147] dark:shadow-none"
+                        ? "border-rail-active-border bg-rail-active shadow-[0_1px_2px_rgba(15,23,42,0.04)] dark:shadow-none"
                         : "border-transparent bg-transparent hover:bg-rail-hover",
                     )}
                   >
@@ -548,7 +548,7 @@ export function App() {
                   {providersOpen ? (
                     <div
                       data-testid="nav-platform-submenu"
-                      className="animate-tulai-banner-in mt-0.5 ml-3.5 flex flex-col gap-0.5 border-l border-[#D8DDE6] pl-2 dark:border-[#1E273B]"
+                      className="animate-tulai-banner-in mt-0.5 ml-3.5 flex flex-col gap-0.5 border-l border-rail-submenu-border pl-2"
                     >
                       {navPlatforms.map((p) => {
                         const name = p.name || "";

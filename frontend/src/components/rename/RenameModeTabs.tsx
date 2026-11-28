@@ -66,7 +66,7 @@ function ModeTabIcon({ icon, active }: { icon: string; active: boolean }) {
       name={icon}
       size={14.5}
       strokeWidth={active ? 2.1 : 1.8}
-      className={active ? "text-[#111827] dark:text-ink" : "text-[#4B5563] dark:text-muted"}
+      className={active ? "text-ink" : "text-muted"}
     />
   );
 }
@@ -80,7 +80,7 @@ export function RenameModeTabs({
 }) {
   return (
     <header
-      className="app-drag-region flex h-[40px] shrink-0 items-stretch justify-between bg-[#F4F5F6] select-none dark:bg-rail"
+      className="app-drag-region flex h-[40px] shrink-0 items-stretch justify-between bg-rail select-none"
       style={{ paddingRight: "calc(8px + var(--mygo-titlebar-inset-right, 0px))" }}
     >
       <div
@@ -108,8 +108,8 @@ export function RenameModeTabs({
                 "focus-visible:z-20 focus-visible:outline-2 focus-visible:outline-offset-[-2px]",
                 "disabled:cursor-not-allowed disabled:opacity-50",
                 active
-                  ? "z-10 bg-card font-semibold text-[#111827] dark:text-ink"
-                  : "bg-transparent font-medium text-[#4B5563] hover:bg-black/[0.035] hover:text-[#111827] dark:text-muted dark:hover:bg-white/[0.04] dark:hover:text-ink",
+                  ? "z-10 bg-card font-semibold text-ink"
+                  : "bg-transparent font-medium text-muted hover:bg-rail-hover/60 hover:text-ink",
               )}
             >
               <ModeTabIcon icon={opt.icon} active={active} />

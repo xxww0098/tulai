@@ -850,7 +850,7 @@ export function WorkbenchPage() {
                       }
                       onBlur={promptDraft.onBlur}
                       className={cn(
-                        "flex-1 rounded-[10px] border-hairline bg-sunken/80 px-2.5 py-2 text-xs leading-relaxed text-ink focus:bg-field dark:bg-[#0B0F17]",
+                        "flex-1 rounded-[10px] border-hairline bg-sunken/80 px-2.5 py-2 text-xs leading-relaxed text-ink focus:bg-field dark:bg-editor",
                         promptMinHeightClass,
                       )}
                     />
@@ -1154,7 +1154,7 @@ export function WorkbenchPage() {
                                     : "border-hairline bg-card-header hover:border-strong dark:bg-sunken",
                             )}
                           >
-                            <div className="relative flex aspect-square w-full items-center justify-center overflow-hidden bg-sunken dark:bg-[#0D1118]">
+                            <div className="relative flex aspect-square w-full items-center justify-center overflow-hidden bg-sunken dark:bg-media">
                               {thumbUrl ? (
                                 <img
                                   src={thumbUrl}
@@ -1182,7 +1182,7 @@ export function WorkbenchPage() {
                               </span>
                             ) : item.washed ? (
                               <span className="absolute top-[3px] left-[3px] inline-flex items-center gap-0.5 rounded-md bg-emerald-600/90 px-1 py-0.5 text-[9px] font-semibold leading-none text-white">
-                                <Icon name="check" size={8} color="#FFFFFF" />
+                                <Icon name="check" size={8} className="text-white" />
                                 已洗
                               </span>
                             ) : wb.running || wb.pendingCount > 0 ? (
@@ -1202,7 +1202,7 @@ export function WorkbenchPage() {
                                 }}
                                 className="absolute top-[3px] right-[3px] flex size-4 cursor-pointer items-center justify-center rounded-full bg-slate-900/65 text-white transition-colors hover:bg-rose-600"
                               >
-                                <Icon name="x" size={10} color="#FFFFFF" />
+                                <Icon name="x" size={10} className="text-white" />
                               </button>
                             ) : null}
 

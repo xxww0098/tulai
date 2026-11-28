@@ -558,8 +558,7 @@ export function TooltipProvider({
               data-state={phase}
               style={{ left: pos.left, top: pos.top }}
               className={cn(
-                "pointer-events-none fixed z-[70] inline-flex items-center gap-1.5 rounded-[8px] border border-[#252F42] bg-[#0F172A] px-2.5 py-1 text-[11px] font-medium text-[#F1F5F9] shadow-lg select-none",
-                "dark:border-[#334155] dark:bg-[#1E293B]",
+                "pointer-events-none fixed z-[70] inline-flex items-center gap-1.5 rounded-[8px] border border-tooltip-border bg-tooltip px-2.5 py-1 text-[11px] font-medium text-tooltip-ink shadow-lg select-none",
                 phase === "entering" && "animate-tulai-label-in",
                 phase === "exiting" && "animate-tulai-label-out",
                 active?.className,

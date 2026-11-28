@@ -344,7 +344,7 @@ export function WorkbenchDialogs({ wb: propWb }: { wb?: WorkbenchStateDTO } = {}
                   key={item.path || String(item.index)}
                   className="flex items-center gap-3 rounded-[12px] bg-sunken p-2.5 transition-colors duration-150"
                 >
-                  <div className="flex size-12 shrink-0 items-center justify-center overflow-hidden rounded-[10px] bg-card dark:bg-[#0C1017]">
+                  <div className="flex size-12 shrink-0 items-center justify-center overflow-hidden rounded-[10px] bg-card dark:bg-media-deep">
                     {thumb ? (
                       <img
                         src={thumb}

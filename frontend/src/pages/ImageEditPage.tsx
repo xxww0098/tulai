@@ -893,10 +893,10 @@ export function ImageEditPage() {
           <section
             key="darkroom"
             data-testid="edit-canvas"
-            className="animate-tulai-panel-in bento-shadow flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-[16px] border border-[#1E293B] bg-[#0F172A]"
+            className="animate-tulai-panel-in bento-shadow flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-[16px] border border-darkroom-border bg-darkroom-bg"
           >
             {/* Darkroom Toolbar */}
-            <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[#1E293B] bg-[#131924] px-3.5 py-2">
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-darkroom-border bg-darkroom-bar px-3.5 py-2">
               <TooltipGroup className="flex flex-wrap items-center gap-1.5">
                 <Tooltip content="缩小" shortcut="-" side="bottom">
                   <IconButton
@@ -938,7 +938,7 @@ export function ImageEditPage() {
                 {st.hasSelection ? (
                   <span
                     data-testid="edit-dims-pill"
-                    className="tnum rounded-full border border-slate-700/70 bg-[#1E293B] px-2.5 py-0.5 text-[11px] text-slate-300"
+                    className="tnum rounded-full border border-slate-700/70 bg-darkroom-surface px-2.5 py-0.5 text-[11px] text-slate-300"
                   >
                     {`${st.srcW}×${st.srcH} → ${st.outW || st.srcW}×${st.outH || st.srcH}`}
                   </span>

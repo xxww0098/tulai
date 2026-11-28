@@ -53,7 +53,7 @@ function RenamePreviewRow({
           aria-hidden="true"
           className={cn(
             "size-1.5 shrink-0 rounded-full transition-[background-color,transform] duration-150",
-            row.changed ? "scale-100 bg-[#EA580C] dark:bg-[#FB923C]" : "scale-0 bg-transparent",
+            row.changed ? "scale-100 bg-status-warn" : "scale-0 bg-transparent",
           )}
         />
 
@@ -86,7 +86,7 @@ function RenamePreviewRow({
               "h-7 min-w-0 flex-1 border-0 border-b border-hairline bg-transparent px-1 text-xs transition-colors",
               "focus:border-accent focus:outline-none disabled:cursor-not-allowed disabled:opacity-50",
               row.changed
-                ? "font-medium text-[#C2410C] dark:text-[#FB923C]"
+                ? "font-medium text-status-warn"
                 : "text-muted",
             )}
           />
@@ -97,7 +97,7 @@ function RenamePreviewRow({
               className={cn(
                 "flex h-7 min-w-0 flex-1 items-center rounded border-b border-divider/80 px-1 text-xs select-text focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--focus-ring)]",
                 row.changed
-                  ? "font-medium text-[#C2410C] dark:text-[#FB923C]"
+                  ? "font-medium text-status-warn"
                   : "text-subtle",
               )}
             >
@@ -172,8 +172,8 @@ export function RenamePreviewTable({
       data-testid="rename-preview"
       className={cn(
         "flex min-h-0 flex-1 flex-col",
-        st.mode !== 1 && "border-t border-[#E5E7EB] dark:border-divider",
-        rows.length === 0 ? "bg-[#F5F5F5] dark:bg-paper/60" : "bg-card",
+        st.mode !== 1 && "border-t border-divider",
+        rows.length === 0 ? "bg-paper/60" : "bg-card",
       )}
     >
       {bannerText ? (
@@ -203,7 +203,7 @@ export function RenamePreviewTable({
             viewBox="0 0 36 44"
             fill="none"
             aria-hidden="true"
-            className="text-[#CBCBCB] dark:text-subtle/40"
+            className="text-strong dark:text-subtle/40"
           >
             <path
               d="M4 0h19l13 13v27a4 4 0 0 1-4 4H4a4 4 0 0 1-4-4V4a4 4 0 0 1 4-4z"
@@ -211,7 +211,7 @@ export function RenamePreviewTable({
             />
             <path d="M23 0l13 13H27a4 4 0 0 1-4-4V0z" fill="currentColor" opacity="0.65" />
           </svg>
-          <div className="text-[12.5px] text-[#9E9E9E] dark:text-subtle">
+          <div className="text-[12.5px] text-subtle">
             拖入或粘贴文件 / 文件夹到此处
           </div>
         </div>

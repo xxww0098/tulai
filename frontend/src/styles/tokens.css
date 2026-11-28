@@ -8,6 +8,8 @@
   --bg-rail-hover: #E2E5EB;
   --bg-rail-active: #FFFFFF;
   --border-rail: #E2E6EC;
+  --border-rail-active: #DFE3EA;
+  --border-rail-submenu: #D8DDE6;
   --rail-text: #0F172A;
   --rail-muted: #475569;
 
@@ -47,6 +49,75 @@
   --track-bg: #CBD5E1;
   --knob-bg: #FFFFFF;
 
+  --bg-media: #F4F5F7;
+  --bg-media-deep: #F5F7FA;
+  --bg-editor: #F5F7FA;
+  --bg-editor-gutter: #FAFBFD;
+  --border-float: #E6EAF0;
+  --bg-empty: #F7F9FC;
+  --border-empty: #D6DCE6;
+
+  --danger-solid: #DC2626;
+  --danger-solid-hover: #B91C1C;
+  --danger-solid-pressed: #991B1B;
+  --on-danger: #FFFFFF;
+
+  --tooltip-bg: #0F172A;
+  --tooltip-border: #252F42;
+  --tooltip-ink: #F1F5F9;
+
+  /* Console surface (LogDrawer) */
+  --console-bg: #0B0E14;
+  --console-header: #0F131B;
+  --console-surface: #141923;
+  --console-surface-hover: #1B2230;
+  --console-surface-active: #242D3F;
+  --console-border: #252F42;
+  --console-border-strong: #34425A;
+  --console-ink: #F1F5F9;
+  --console-muted: #CBD5E1;
+  --console-subtle: #94A3B8;
+  --console-dim: #64748B;
+  --console-source: #7EB6FF;
+  --console-accent: #3B82F6;
+  --console-accent-text: #93C5FD;
+  --console-ok: #34D399;
+  --console-chip-all-bg: #F1F5F9;
+  --console-chip-all-border: #F1F5F9;
+  --console-chip-all-text: #090D16;
+  --console-chip-debug-bg: #242D3F;
+  --console-chip-debug-border: #475569;
+  --console-chip-debug-text: #F1F5F9;
+  --console-level-debug-fg: #CBD5E1;
+  --console-level-debug-bg: #1B2230;
+  --console-level-debug-border: #334155;
+  --console-level-info-fg: #93C5FD;
+  --console-level-info-bg: #1E3A5F;
+  --console-level-info-border: #3B82F6;
+  --console-level-warn-fg: #FCD34D;
+  --console-level-warn-bg: #451A03;
+  --console-level-warn-border: #D97706;
+  --console-level-error-fg: #FCA5A5;
+  --console-level-error-bg: #450A0A;
+  --console-level-error-border: #DC2626;
+  --console-level-ok-fg: #86EFAC;
+  --console-level-ok-bg: #052E16;
+  --console-level-ok-border: #16A34A;
+
+  /* Darkroom canvas (ImageEditStage) */
+  --darkroom-bg: #0F172A;
+  --darkroom-bar: #131924;
+  --darkroom-surface: #1E293B;
+  --darkroom-border: #1E293B;
+  --darkroom-ink: #F1F5F9;
+  --darkroom-muted: #CBD5E1;
+  --darkroom-accent: #60A5FA;
+  --darkroom-accent-strong: #2563EB;
+  --darkroom-accent-mid: #3B82F6;
+  --darkroom-accent-tint: #93C5FD;
+  --darkroom-accent-pill: #1E3A8A;
+  --darkroom-accent-pill-text: #BFDBFE;
+
   --selection-bg: rgba(37, 99, 235, 0.22);
   --focus-ring: rgba(37, 99, 235, 0.55);
   --scrollbar-thumb: rgba(15, 23, 42, 0.22);
@@ -61,6 +132,8 @@
   --bg-rail-hover: #171E2C;
   --bg-rail-active: #1D2536;
   --border-rail: #1D2536;
+  --border-rail-active: #263147;
+  --border-rail-submenu: #1E273B;
   --rail-text: #F1F5F9;
   --rail-muted: #94A3B8;
 
@@ -100,6 +173,23 @@
   --track-bg: #334155;
   --knob-bg: #F8FAFC;
 
+  --bg-media: #0D1118;
+  --bg-media-deep: #0C1017;
+  --bg-editor: #0B0F17;
+  --bg-editor-gutter: #0E1420;
+  --border-float: #2D3A52;
+  --bg-empty: #151C29;
+  --border-empty: #263147;
+
+  --danger-solid: #EF4444;
+  --danger-solid-hover: #F87171;
+  --danger-solid-pressed: #DC2626;
+  --on-danger: #090D16;
+
+  --tooltip-bg: #1E293B;
+  --tooltip-border: #334155;
+  --tooltip-ink: #F1F5F9;
+
   --selection-bg: rgba(96, 165, 250, 0.24);
   --focus-ring: rgba(96, 165, 250, 0.65);
   --scrollbar-thumb: rgba(148, 163, 184, 0.28);
@@ -114,6 +204,8 @@
   --color-rail-hover: var(--bg-rail-hover);
   --color-rail-active: var(--bg-rail-active);
   --color-rail-border: var(--border-rail);
+  --color-rail-active-border: var(--border-rail-active);
+  --color-rail-submenu-border: var(--border-rail-submenu);
   --color-card: var(--bg-card);
   --color-card-header: var(--bg-card-header);
   --color-sunken: var(--bg-sunken);
@@ -134,4 +226,45 @@
   --color-status-ok: var(--status-ok);
   --color-status-warn: var(--status-warn);
   --color-status-danger: var(--status-danger);
+  --color-media: var(--bg-media);
+  --color-media-deep: var(--bg-media-deep);
+  --color-editor: var(--bg-editor);
+  --color-editor-gutter: var(--bg-editor-gutter);
+  --color-float-border: var(--border-float);
+  --color-empty: var(--bg-empty);
+  --color-empty-border: var(--border-empty);
+  --color-danger-solid: var(--danger-solid);
+  --color-danger-solid-hover: var(--danger-solid-hover);
+  --color-danger-solid-pressed: var(--danger-solid-pressed);
+  --color-on-danger: var(--on-danger);
+  --color-tooltip: var(--tooltip-bg);
+  --color-tooltip-border: var(--tooltip-border);
+  --color-tooltip-ink: var(--tooltip-ink);
+  --color-console-bg: var(--console-bg);
+  --color-console-header: var(--console-header);
+  --color-console-surface: var(--console-surface);
+  --color-console-surface-hover: var(--console-surface-hover);
+  --color-console-surface-active: var(--console-surface-active);
+  --color-console-border: var(--console-border);
+  --color-console-border-strong: var(--console-border-strong);
+  --color-console-ink: var(--console-ink);
+  --color-console-muted: var(--console-muted);
+  --color-console-subtle: var(--console-subtle);
+  --color-console-dim: var(--console-dim);
+  --color-console-source: var(--console-source);
+  --color-console-accent: var(--console-accent);
+  --color-console-accent-text: var(--console-accent-text);
+  --color-console-ok: var(--console-ok);
+  --color-darkroom-bg: var(--darkroom-bg);
+  --color-darkroom-bar: var(--darkroom-bar);
+  --color-darkroom-surface: var(--darkroom-surface);
+  --color-darkroom-border: var(--darkroom-border);
+  --color-darkroom-ink: var(--darkroom-ink);
+  --color-darkroom-muted: var(--darkroom-muted);
+  --color-darkroom-accent: var(--darkroom-accent);
+  --color-darkroom-accent-strong: var(--darkroom-accent-strong);
+  --color-darkroom-accent-mid: var(--darkroom-accent-mid);
+  --color-darkroom-accent-tint: var(--darkroom-accent-tint);
+  --color-darkroom-accent-pill: var(--darkroom-accent-pill);
+  --color-darkroom-accent-pill-text: var(--darkroom-accent-pill-text);
 }

@@ -719,8 +719,7 @@ export function HoverPreviewHost() {
         }}
         onMouseLeave={(e) => handlePanelLeave(e.relatedTarget)}
         className={cn(
-          "fixed z-[65] w-[280px] overflow-hidden rounded-[16px] border border-hairline bg-card float-shadow",
-          "dark:border-[#2D3A52]",
+          "fixed z-[65] w-[280px] overflow-hidden rounded-[16px] border border-float-border bg-card float-shadow",
           phase === "entering" &&
             (side === "right" ? "animate-tulai-preview-in-right" : "animate-tulai-preview-in-left"),
           phase === "exiting" && "animate-tulai-preview-out pointer-events-none",

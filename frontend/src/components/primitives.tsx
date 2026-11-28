@@ -379,7 +379,7 @@ export function EmptyNotice({
   return (
     <div
       className={cn(
-        "flex flex-col items-center justify-center gap-2.5 rounded-[16px] border border-dashed border-[#D6DCE6] bg-[#F7F9FC] px-4 py-7 text-center dark:border-[#263147] dark:bg-[#151C29]",
+        "flex flex-col items-center justify-center gap-2.5 rounded-[16px] border border-dashed border-empty-border bg-empty px-4 py-7 text-center",
         className,
       )}
     >
