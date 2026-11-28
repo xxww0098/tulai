@@ -16,6 +16,30 @@ import (
 	"github.com/xxww0098/tulai/internal/store"
 )
 
+type wizardState struct {
+	wizardOn        bool
+	wizardStep      wizardStep
+	wizardDir       int
+	wizardPlan      wizardBrowserPlan
+	wizardQueue     wizardQueue
+	wizardAccount   store.Browser
+	wizardExtra     bool
+	wizardChoice    string
+	wizardFirst     bool
+	wizardPlanFn    func() wizardBrowserPlan
+	wizardPhase     string
+	wizardNote      string
+	wizardErr       string
+	wizardGen       int
+	wizardStop      chan struct{}
+	wizardLaunch    func(store.Browser) (string, error)
+	wizardOpen      func(ws, rawURL string) error
+	wizardProbe     func(ctx context.Context, endpoint string) (string, error)
+	wizardNavFailed bool
+	wizardName      string
+	wizardNameFor   int64
+}
+
 const (
 	pageLoginTitle  = "在打开的网页里登录"
 	pageLoginHint   = "请在打开的网页里登录"

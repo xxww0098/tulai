@@ -1781,37 +1781,3 @@ func parseIntDefault(s string, def int) int {
 	}
 	return def
 }
-
-// ---- Test bridge wrappers ----
-
-func getWorkbenchStateBridge() WorkbenchStateDTO {
-	return (&WorkbenchService{app: getApp()}).GetWorkbenchState(context.Background())
-}
-
-func setWorkbenchFieldBridge(field, value string) {
-	(&WorkbenchService{app: getApp()}).SetWorkbenchField(context.Background(), field, value)
-}
-
-func setPlatformSelectedBridge(platform string, on bool) {
-	(&WorkbenchService{app: getApp()}).SetPlatformSelected(context.Background(), platform, on)
-}
-
-func clearWashedWorkbenchSourcesBridge() {
-	(&WorkbenchService{app: getApp()}).ClearWashedWorkbenchSources(context.Background())
-}
-
-func setGalleryOpenBridge(open bool) {
-	(&WorkbenchService{app: getApp()}).SetGalleryOpen(context.Background(), open)
-}
-
-func requeueDoneTasksBridge(taskIndices []int) {
-	(&WorkbenchService{app: getApp()}).RequeueDoneTasks(context.Background(), taskIndices)
-}
-
-func undoRequeueTasksBridge() {
-	(&WorkbenchService{app: getApp()}).UndoRequeueTasks(context.Background())
-}
-
-func clearWorkbenchResultsBridge() {
-	(&WorkbenchService{app: getApp()}).ClearWorkbenchResults(context.Background())
-}

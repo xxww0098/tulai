@@ -23,6 +23,65 @@ import (
 	"github.com/xxww0098/tulai/internal/tasks"
 )
 
+type browserMgrState struct {
+	browserBackend           string
+	browserChoice            string
+	accountProxyID           int64
+	accountProxy             string
+	accountProxyNote         string
+	browserRows              []store.Browser
+	browserChecked           map[int64]bool
+	browserPending           map[int64]browserOperation
+	dismissedSharedExitHints map[string]string
+	browserProbing           atomic.Bool
+	browserBatch             *browserBatchRun
+	browserDrawer            *browserDrawerState
+	browserViewingID         int64
+	browserSel               int
+	browserConfigID          int64
+	browserConfigOn          bool
+	newBrowserPlat           string
+	newBrowserName           string
+	platSynced               bool
+	platSyncedTab            int
+	renameID                 int64
+	renameDraft              string
+	loginLaunch              func(store.Browser) error
+	clearHistoryFn           func(context.Context, store.Browser, strategy.ClearHistoryOptions) (strategy.ClearHistoryResult, error)
+	clearHistoryCancel       context.CancelFunc
+	syncAccountNameFn        func(context.Context, store.Browser) (string, error)
+	syncNamesCancel          context.CancelFunc
+	syncQwenStatusFn         func(context.Context, store.Browser) (cdp.QwenStatus, error)
+	syncDoubaoStatusFn       func(context.Context, store.Browser) (cdp.DoubaoStatus, error)
+	syncGeminiStatusFn       func(context.Context, store.Browser) (cdp.GeminiStatus, error)
+	syncJimengStatusFn       func(context.Context, store.Browser) (cdp.JimengStatus, error)
+	syncQwenCancel           context.CancelFunc
+	probeDoubaoImageFn       func(context.Context, store.Browser) doubaoImageProbeOutcome
+	probeImageCancel         context.CancelFunc
+	qwenStatusProbe          func(context.Context, string) (cdp.QwenStatus, error)
+	doubaoStatusProbe        func(context.Context, string) (cdp.DoubaoStatus, error)
+	geminiStatusProbe        func(context.Context, string) (cdp.GeminiStatus, error)
+	jimengStatusProbe        func(context.Context, string) (cdp.JimengStatus, error)
+	outputCapsProbe          func(context.Context, string, string) (store.ProviderOutputCaps, error)
+	syncOutputCapsFn         func(context.Context, string, store.Browser) (store.ProviderOutputCaps, error)
+	qwenLiveProbing          atomic.Bool
+	loginClosed              []int64
+	afterClose               func()
+	loginShots               map[int64]loginShot
+	loginWatchGen            map[int64]int
+	loginHold                map[int64]struct{}
+	loginFresh               map[int64]struct{}
+	loginAutoName            map[int64]string
+	loginProbed              map[int64]string
+	accountProbe             func(store.Browser) (string, error)
+	accountNameProbe         func(context.Context, string) (string, error)
+	loginPoll                time.Duration
+	accountNameWait          time.Duration
+	accountNamePoll          time.Duration
+	loginFollow              func(store.Browser, string)
+	accountOpen              func(store.Browser) error
+}
+
 type browserOperation struct {
 	stopping bool
 	kind     string // "starting" | "stopping" | "clearing" | "syncing" | "syncing_status" | "probing_image"

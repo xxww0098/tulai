@@ -992,13 +992,3 @@ func (s *BrowserService) SendBrowserDrawerInput(ctx context.Context, in BrowserI
 	}
 	return ok
 }
-
-// ---- Test bridge wrappers ----
-
-func getBrowserStateBridge() BrowserStateDTO {
-	return (&BrowserService{app: getApp()}).GetBrowserState(context.Background())
-}
-
-func setPlatformAccountsDisabledBridge(platform string, disabled bool) {
-	(&BrowserService{app: getApp()}).SetPlatformAccountsDisabled(context.Background(), platform, disabled)
-}

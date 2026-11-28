@@ -26,7 +26,6 @@ import (
 
 	"github.com/xxww0098/tulai/internal/browser"
 	"github.com/xxww0098/tulai/internal/captcha"
-	"github.com/xxww0098/tulai/internal/cdp"
 	"github.com/xxww0098/tulai/internal/download"
 	"github.com/xxww0098/tulai/internal/imageedit"
 	"github.com/xxww0098/tulai/internal/images"
@@ -34,7 +33,6 @@ import (
 	"github.com/xxww0098/tulai/internal/prompts"
 	"github.com/xxww0098/tulai/internal/provider"
 	"github.com/xxww0098/tulai/internal/store"
-	"github.com/xxww0098/tulai/internal/strategy"
 	"github.com/xxww0098/tulai/internal/tasks"
 	"github.com/xxww0098/tulai/internal/update"
 )
@@ -149,6 +147,21 @@ type platformWorkspace struct {
 	fissionRetryBase    []tasks.Task
 }
 
+type runtimeState struct {
+	detectedNote   string
+	detectedDetail string
+	runtimeStatus  string
+	runtimeBusy    bool
+	runtimePercent float64
+	runtimeDone    int64
+	runtimeTotal   int64
+	runtimeSpeed   int64
+	runtimeLast    int64
+	runtimeStage   string
+	runtimeAt      time.Time
+	runtimeReady   bool
+}
+
 // App holds tulai's application state, stores, background task managers, and desktop host.
 type App struct {
 	mu sync.Mutex
@@ -179,127 +192,50 @@ type App struct {
 	inFlush      atomic.Bool
 	flushEmitted atomic.Bool
 
-	browserBackend   string
-	browserChoice    string
-	accountProxyID   int64
-	accountProxy     string
-	accountProxyNote string
-	detectedNote     string
-	detectedDetail   string
-	runtimeStatus    string
-	runtimeBusy      bool
-	runtimePercent   float64
-	runtimeDone      int64
-	runtimeTotal     int64
-	runtimeSpeed     int64
-	runtimeLast      int64
-	runtimeStage     string
-	runtimeAt        time.Time
-	runtimeReady     bool
+	runtimeState
+	downloadState
+	promptState
+	browserMgrState
+	updateState
+	wizardState
 
-	providers               map[provider.ID]*providerConfig
-	sendStrategy            string
-	retryCount              float64
-	sendWait                float64
-	riskyWords              string
-	pickFile                func() (string, error)
-	waitBefore              float64
-	waitResult              bool
-	waitResultS             float64
-	taskSwitch              bool
-	switchCount             float64
-	startBrowserIdx         float64
-	outputPath              string
-	genAutoNumber           bool
-	washAutoNumber          bool
-	numPrefix               string
-	numStart                float64
-	numWidth                float64
-	outputCaps              map[string]store.ProviderOutputCaps
-	outputCapsSyncing       map[string]bool
-	washStyle          string
-	removeWatermark    bool
-	autoDeleteHistory  bool
-	downloadConc       float64
-	downloadRetries    float64
-	downloadRateKB     float64
-
-	// Download page
-	dlURLs          string
-	dlDir           string
-	dlDepth         float64
-	dlMinKB         float64
-	dlMaxKB         float64
-	dlMinWidth      float64
-	dlMaxWidth      float64
-	dlMinHeight     float64
-	dlMaxHeight     float64
-	dlBrowserMode   bool
-	dlBrowser       downloadBrowser
-	dlBrowserURL    string
-	dlBrowserBusy   bool
-	dlBrowserTask   *downloadTask
-	dlBrowserErr    string
-	dlBrowserCancel context.CancelFunc
-	dlHost          *download.HostLimiter
-	dlPathLock      *download.PathLocker
-	dlTasks         []*downloadTask
-	dlNextID        int
-	dlFilter        int
-	dlSearch        string
-	dlSearchOn      bool
-	dlComposerOn    bool
-	dlComposerErr   string
-	dlGuideOn       bool
-	dlGuideSearch   string
-	dlImport        *downloadImportState
-	dlImportNotice  string
-	dlGroupBySite   bool
-	dlSelectedID    int
-
-	// Prompts & structured prompt parts
-	prompts             string
-	textPrompts         string
-	imgPrompts          string
-	userPrompts         []prompts.UserPrompt
-	promptPick          string
-	imgPromptPick       string
-	promptChoice        string
-	freeformPrompts     string
-	imgFreeformPrompts  string
-	promptNote          string
-	genPromptChoice     string
-	imgGenPromptChoice  string
-	promptEditPick      string
-	promptEditChoice    string
-	promptEditText      string
-	promptEditName      string
-	promptEditKind      string
-	promptEditDraft     string
-	promptDraftName     string
-	promptDraftKind     string
-	promptFilter        string
-	promptEditNote      string
-	washPromptChoice    string
-	fissionPromptChoice string
-	promptSuffix        string
-	useSuffix           bool
-	structuredGen       promptParts
-	structuredWash      promptParts
-	structuredReady     bool
-	structuredOpen      bool
-	structuredPage      int
+	providers         map[provider.ID]*providerConfig
+	sendStrategy      string
+	retryCount        float64
+	sendWait          float64
+	riskyWords        string
+	pickFile          func() (string, error)
+	waitBefore        float64
+	waitResult        bool
+	waitResultS       float64
+	taskSwitch        bool
+	switchCount       float64
+	startBrowserIdx   float64
+	outputPath        string
+	genAutoNumber     bool
+	washAutoNumber    bool
+	numPrefix         string
+	numStart          float64
+	numWidth          float64
+	outputCaps        map[string]store.ProviderOutputCaps
+	outputCapsSyncing map[string]bool
+	washStyle         string
+	removeWatermark   bool
+	autoDeleteHistory bool
+	downloadConc      float64
+	downloadRetries   float64
+	downloadRateKB    float64
 
 	batchMode       int
 	textRepeat      int
 	imageRepeat     int
 	imagePromptMode string
 	platformAuto    bool
-	logPaused    bool
-	logPick      int
-	logQuery     string
-	logSource    string
-	logExpanded  map[int]bool
+	logPaused       bool
+	logPick         int
+	logQuery        string
+	logSource       string
+	logExpanded     map[int]bool
 
 	stageTab         int
 	stagePicked      bool
@@ -344,46 +280,6 @@ type App struct {
 	runPersistDirty map[workspaceSlot]struct{}
 	runEmitPending  bool
 
-	// Browsers
-	browserRows              []store.Browser
-	browserChecked           map[int64]bool
-	browserPending           map[int64]browserOperation
-	dismissedSharedExitHints map[string]string
-	browserProbing   atomic.Bool
-	browserBatch     *browserBatchRun
-	browserDrawer    *browserDrawerState
-	browserViewingID int64
-	browserSel       int
-	browserConfigID  int64
-	browserConfigOn  bool
-	newBrowserPlat   string
-	newBrowserName   string
-	platSynced       bool
-	platSyncedTab    int
-	renameID           int64
-	renameDraft        string
-	loginLaunch        func(store.Browser) error
-	clearHistoryFn     func(context.Context, store.Browser, strategy.ClearHistoryOptions) (strategy.ClearHistoryResult, error)
-	clearHistoryCancel context.CancelFunc
-	syncAccountNameFn  func(context.Context, store.Browser) (string, error)
-	syncNamesCancel    context.CancelFunc
-	syncQwenStatusFn   func(context.Context, store.Browser) (cdp.QwenStatus, error)
-	syncDoubaoStatusFn func(context.Context, store.Browser) (cdp.DoubaoStatus, error)
-	syncGeminiStatusFn func(context.Context, store.Browser) (cdp.GeminiStatus, error)
-	syncJimengStatusFn func(context.Context, store.Browser) (cdp.JimengStatus, error)
-	syncQwenCancel     context.CancelFunc
-	probeDoubaoImageFn func(context.Context, store.Browser) doubaoImageProbeOutcome
-	probeImageCancel   context.CancelFunc
-	qwenStatusProbe    func(context.Context, string) (cdp.QwenStatus, error)
-	doubaoStatusProbe  func(context.Context, string) (cdp.DoubaoStatus, error)
-	geminiStatusProbe  func(context.Context, string) (cdp.GeminiStatus, error)
-	jimengStatusProbe  func(context.Context, string) (cdp.JimengStatus, error)
-	outputCapsProbe    func(context.Context, string, string) (store.ProviderOutputCaps, error)
-	syncOutputCapsFn   func(context.Context, string, store.Browser) (store.ProviderOutputCaps, error)
-	qwenLiveProbing    atomic.Bool
-	loginClosed        []int64
-	afterClose         func()
-
 	// Queue & workspace state
 	queue           []tasks.Task
 	logs            []logging.Entry
@@ -409,79 +305,7 @@ type App struct {
 	darkTheme       bool
 	dotMatrixEffect string
 
-	// Update state
-	updateBusy         bool
-	updateChecks       int
-	autoCheck          bool
-	updateMirror       string
-	updateNotice       string
-	updateNotes        string
-	updateDetailsOpen  bool
-	updateNotesOpen    bool
-	updateHidden       bool
-	updateErr          string
-	updateDeferred     bool
-	updatePending      bool
-	updateDownloading  bool
-	updatePhase        string
-	updateFraction     float64
-	updateDone         int64
-	updateTotal        int64
-	updateSpeed        int64
-	updateEta          int
-	updateSource       string
-	updateAssetName    string
-	updateLastAt       time.Time
-	updateProgressText string
-	updateCancel       context.CancelFunc
-	updateCancelled    bool
-	updateGen          uint64
-	updateAsset        string
-	updateAssetVersion string
-	updateAssetMode    update.Mode
-	updateAssetSHA256  string
-	updateQuitting     bool
-	updateInstalled    string
-	updateStop         chan struct{}
-	updateRel          update.Release
-	updateClient       *update.Client
-	downloadsRunning   int
-
-	// Wizard state
-	wizardOn        bool
-	wizardStep      wizardStep
-	wizardDir       int
-	wizardPlan      wizardBrowserPlan
-	wizardQueue     wizardQueue
-	wizardAccount   store.Browser
-	wizardExtra     bool
-	wizardChoice    string
-	wizardFirst     bool
-	wizardPlanFn    func() wizardBrowserPlan
-	wizardPhase     string
-	wizardNote      string
-	wizardErr       string
-	wizardGen       int
-	wizardStop      chan struct{}
-	wizardLaunch    func(store.Browser) (string, error)
-	wizardOpen      func(ws, rawURL string) error
-	wizardProbe     func(ctx context.Context, endpoint string) (string, error)
-	wizardNavFailed bool
-	wizardName      string
-	wizardNameFor   int64
-	loginShots      map[int64]loginShot
-	loginWatchGen   map[int64]int
-	loginHold        map[int64]struct{}
-	loginFresh       map[int64]struct{}
-	loginAutoName    map[int64]string
-	loginProbed      map[int64]string
-	accountProbe     func(store.Browser) (string, error)
-	accountNameProbe func(ctx context.Context, endpoint string) (string, error)
-	loginPoll        time.Duration
-	accountNameWait  time.Duration
-	accountNamePoll  time.Duration
-	loginFollow      func(store.Browser, string)
-	accountOpen      func(store.Browser) error
+	downloadsRunning int
 	quitting         bool
 
 	// Optional toast notification sent to TSX
@@ -513,15 +337,15 @@ func getApp() *App {
 // NewApp creates a standalone App controller initialized with store, manager, engine, and dataRoot.
 func NewApp(st *store.Store, bm *browser.Manager, eng *tasks.Engine, dataRoot string) *App {
 	a := &App{
-		store:      st,
-		manager:    bm,
-		engine:     eng,
-		dataRoot:   dataRoot,
-		srcSel:     -1,
-		browserSel: -1,
-		dedup:      dedupState{level: dedupDefaultLevel},
-		watchers:   map[int]chan string{},
-		updateStop: make(chan struct{}),
+		store:           st,
+		manager:         bm,
+		engine:          eng,
+		dataRoot:        dataRoot,
+		srcSel:          -1,
+		browserMgrState: browserMgrState{browserSel: -1},
+		dedup:           dedupState{level: dedupDefaultLevel},
+		watchers:        map[int]chan string{},
+		updateState:     updateState{updateStop: make(chan struct{})},
 	}
 	a.media = NewMediaHandler(a)
 	if bm != nil {

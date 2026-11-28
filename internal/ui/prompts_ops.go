@@ -9,6 +9,40 @@ import (
 	"github.com/xxww0098/tulai/internal/prompts"
 )
 
+type promptState struct {
+	prompts             string
+	textPrompts         string
+	imgPrompts          string
+	userPrompts         []prompts.UserPrompt
+	promptPick          string
+	imgPromptPick       string
+	promptChoice        string
+	freeformPrompts     string
+	imgFreeformPrompts  string
+	promptNote          string
+	genPromptChoice     string
+	imgGenPromptChoice  string
+	promptEditPick      string
+	promptEditChoice    string
+	promptEditText      string
+	promptEditName      string
+	promptEditKind      string
+	promptEditDraft     string
+	promptDraftName     string
+	promptDraftKind     string
+	promptFilter        string
+	promptEditNote      string
+	washPromptChoice    string
+	fissionPromptChoice string
+	promptSuffix        string
+	useSuffix           bool
+	structuredGen       promptParts
+	structuredWash      promptParts
+	structuredReady     bool
+	structuredOpen      bool
+	structuredPage      int
+}
+
 type promptPart struct {
 	Enabled bool   `json:"enabled"`
 	Value   string `json:"value"`
