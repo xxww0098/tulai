@@ -18,7 +18,7 @@ import (
 	"sync"
 	"time"
 
-	"golang.org/x/net/http/httpproxy"
+	"github.com/xxww0098/tulai/internal/netproxy"
 )
 
 const (
@@ -323,7 +323,7 @@ func (c *Client) http() *http.Client {
 		return c.cachedHTTP
 	}
 	tr := &http.Transport{
-		Proxy:                 updateProxyFunc(proxyKey),
+		Proxy:                 netproxy.HTTPProxyFunc(proxyKey, http.ProxyFromEnvironment),
 		DialContext:           (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
 		ForceAttemptHTTP2:     true,
 		MaxIdleConns:          32,
@@ -346,35 +346,11 @@ func (c *Client) http() *http.Client {
 	return c.cachedHTTP
 }
 
-func updateProxyFunc(raw string) func(*http.Request) (*url.URL, error) {
-	if raw == "" {
-		return http.ProxyFromEnvironment
-	}
-	parsed, err := url.Parse(raw)
-	if err != nil || parsed.Host == "" {
-		return http.ProxyFromEnvironment
-	}
-	config := httpproxy.Config{
-		HTTPProxy:  parsed.String(),
-		HTTPSProxy: parsed.String(),
-		NoProxy:    httpproxy.FromEnvironment().NoProxy,
-	}
-	proxyForURL := config.ProxyFunc()
-	return func(req *http.Request) (*url.URL, error) {
-		return proxyForURL(req.URL)
-	}
-}
-
 func (c *Client) hasProxy() bool {
 	if strings.TrimSpace(c.ProxyURL) != "" {
 		return true
 	}
-	for _, key := range []string{"HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy", "HTTP_PROXY", "http_proxy"} {
-		if strings.TrimSpace(os.Getenv(key)) != "" {
-			return true
-		}
-	}
-	return false
+	return netproxy.HasEnv()
 }
 
 func (c *Client) allowAssetURL(raw, tag, name string) error {

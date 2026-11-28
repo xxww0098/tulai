@@ -29,7 +29,7 @@ import (
 func startFingerprintFixture(t *testing.T, headless bool) (*fingerprint.Process, string, *Client) {
 	t.Helper()
 	config := os.Getenv("TULAI_FINGERPRINT_TEST_DATA")
-	if _, ok := fingerprint.InstalledFingerprint(config); !ok || testing.Short() {
+	if _, ok := fingerprint.Installed(config); !ok || testing.Short() {
 		t.Skip("requires a tulai-managed Fingerprint test runtime")
 	}
 	for _, name := range []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"} {
@@ -675,7 +675,7 @@ func assertSliderRectNear(t *testing.T, label string, got SliderRect, wantX, wan
 
 func TestFingerprintProxyEnforcesWebRTCDisableNonProxiedUDP(t *testing.T) {
 	config := os.Getenv("TULAI_FINGERPRINT_TEST_DATA")
-	if _, ok := fingerprint.InstalledFingerprint(config); !ok || testing.Short() {
+	if _, ok := fingerprint.Installed(config); !ok || testing.Short() {
 		t.Skip("requires a tulai-managed Fingerprint test runtime")
 	}
 	for _, name := range []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"} {
@@ -891,7 +891,7 @@ func TestFingerprintProxyEnforcesWebRTCDisableNonProxiedUDP(t *testing.T) {
 
 func TestFingerprintCDPStealthAndEdgeSerialization(t *testing.T) {
 	config := os.Getenv("TULAI_FINGERPRINT_TEST_DATA")
-	if _, ok := fingerprint.InstalledFingerprint(config); !ok || testing.Short() {
+	if _, ok := fingerprint.Installed(config); !ok || testing.Short() {
 		t.Skip("requires a tulai-managed Fingerprint test runtime")
 	}
 	for _, name := range []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"} {

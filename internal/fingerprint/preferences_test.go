@@ -17,7 +17,7 @@ func TestManagedFingerprintAppliesEditedPreferences(t *testing.T) {
 	if dir == "" {
 		t.Skip("requires a dedicated test runtime")
 	}
-	if _, ok := InstalledFingerprint(dir); !ok {
+	if _, ok := Installed(dir); !ok {
 		t.Fatal("incomplete test runtime")
 	}
 	profile := t.TempDir()

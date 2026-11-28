@@ -6,12 +6,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/xxww0098/tulai/internal/netproxy"
 )
 
 func TestHTTPGetterHonorsProxyExclusions(t *testing.T) {
 	t.Setenv("NO_PROXY", ".bypass.example")
 	const proxy = "socks5://127.0.0.1:1080"
-	chooseProxy := proxyFunc(proxy)
+	chooseProxy := netproxy.HTTPProxyFunc(proxy, nil)
 	for _, tc := range []struct {
 		target string
 		want   string

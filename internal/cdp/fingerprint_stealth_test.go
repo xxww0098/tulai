@@ -30,7 +30,7 @@ import (
 func startFingerprintProfile(t *testing.T, headless bool, profile string) (*Client, func()) {
 	t.Helper()
 	config := os.Getenv("TULAI_FINGERPRINT_TEST_DATA")
-	if _, ok := fingerprint.InstalledFingerprint(config); !ok || testing.Short() {
+	if _, ok := fingerprint.Installed(config); !ok || testing.Short() {
 		t.Skip("requires a tulai-managed Fingerprint test runtime")
 	}
 	for _, name := range []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"} {
@@ -288,7 +288,7 @@ func TestFingerprintHeadedDisplayIsReplayedHeadless(t *testing.T) {
 // drive. It has to report the same browser chrome as every other tab.
 func TestFingerprintHeadedWindowOpensWithoutStartupInfobar(t *testing.T) {
 	config := os.Getenv("TULAI_FINGERPRINT_TEST_DATA")
-	if _, ok := fingerprint.InstalledFingerprint(config); !ok || testing.Short() {
+	if _, ok := fingerprint.Installed(config); !ok || testing.Short() {
 		t.Skip("requires a tulai-managed Fingerprint test runtime")
 	}
 	for _, name := range []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"} {

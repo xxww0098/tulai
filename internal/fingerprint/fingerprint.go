@@ -15,7 +15,7 @@ import (
 const FingerprintVersion = engine.PinnedVersion
 const runtimeDirPrefix = "runtime-"
 
-func FingerprintSupported(goos, goarch string) bool {
+func Supported(goos, goarch string) bool {
 	if _, ok := nodeArtifacts[goos+"/"+goarch]; !ok {
 		return false
 	}
@@ -27,7 +27,7 @@ func fingerprintRuntimeDir(dataDir string) string {
 	return filepath.Join(dataDir, "runtime", "fingerprint", FingerprintVersion+"-"+driverVersion+"-"+nodeVersion+"-"+runtime.GOOS+"-"+runtime.GOARCH)
 }
 
-func InstalledFingerprint(dataDir string) (Runtime, bool) {
+func Installed(dataDir string) (Runtime, bool) {
 	if strings.TrimSpace(dataDir) == "" {
 		return Runtime{}, false
 	}
@@ -91,9 +91,9 @@ func fingerprintMirrors() ([]string, bool) {
 	return out, true
 }
 
-// EnsureFingerprint builds an independent fingerprint-chromium runtime using
+// Ensure builds an independent fingerprint-chromium runtime using
 // the pinned Node + playwright-core driver and a SHA-256 verified upstream binary.
-func EnsureFingerprint(ctx context.Context, dataDir, proxy string, progress func(Progress)) (Runtime, error) {
+func Ensure(ctx context.Context, dataDir, proxy string, progress func(Progress)) (Runtime, error) {
 	installMu.Lock()
 	defer installMu.Unlock()
 	if strings.TrimSpace(dataDir) == "" {
