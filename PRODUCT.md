@@ -15,7 +15,7 @@ The desktop runtime connects the React frontend (`frontend/`) to 9 Go domain ser
 
 All account credentials, app-managed browser profiles, prompt templates, the current workspace, and generated outputs stay local to the user's machine while connecting to remote AI providers and target webpages:
 
-- **AI Providers:** `豆包` and `千问`.
+- **AI Providers:** `豆包`, `千问`, `千问国际`, `Gemini`, and `即梦`.
 - **Managed Browser Environment (see [`AGENTS.md`](AGENTS.md)):**
   - **Fingerprint (`fingerprint-chromium`):** Dedicated app-managed fingerprint browser (`runtime/fingerprint/`, isolated per-account profiles in `BrowserData/Fingerprint/` with `.tulai-fingerprint.json`, per-account proxies with WebRTC non-proxied UDP protection) driven over a private CDP pipe and isolated-world page bridge — never connecting to system browsers or external debug ports.
   - **In-App `BrowserDrawer`:** Floating draggable/resizable live viewport (`BrowserStage`) for login takeover and manual CAPTCHA verification directly inside the app.
@@ -36,7 +36,7 @@ All account credentials, app-managed browser profiles, prompt templates, the cur
 
 - **E-commerce Operations Teams:** Running high-volume product image washing, SKU multi-angle fission, batch darkroom crop/resize/tone adjustments, and structured renaming at scale.
 - **Content Studios & Media Operators:** Acquiring source assets via batch web downloads, deduplicating image collections, and running repeatable prompt pipelines.
-- **Design & Production Teams:** Operating shared multi-account pools across `豆包` and `千问` while handling daily quotas, rate-limit cooldowns, and CAPTCHA/login gates without interrupting batch throughput.
+- **Design & Production Teams:** Operating shared multi-account pools across `豆包`, `千问`, `千问国际`, `Gemini`, and `即梦` while handling daily quotas, rate-limit cooldowns, and CAPTCHA/login gates without interrupting batch throughput.
 
 ## Creative North Star (Operate Mode)
 
