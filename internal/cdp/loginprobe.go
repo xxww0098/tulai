@@ -8,6 +8,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/xxww0098/tulai/internal/provider"
 )
 
 // loginProbeJS 跟页面桥的 loginWall、composer 的 hasComposer 用同一组信号。
@@ -525,20 +527,8 @@ func SanitizeAccountUsername(raw string) string {
 const RegionBlocked = "region"
 
 // RegionBlockedURL 报告这个地址是不是地区限制页。
-// 豆包是 /security/doubao-region-ban。千问没有公开的固定路径，平行的
-// qianwen-region-ban、tongyi-region-ban、qwen-region-ban 一并认。
 func RegionBlockedURL(raw string) bool {
-	u := strings.ToLower(strings.TrimSpace(raw))
-	if u == "" {
-		return false
-	}
-	return strings.Contains(u, "/security/doubao-region-ban") ||
-		strings.Contains(u, "qianwen-region-ban") ||
-		strings.Contains(u, "tongyi-region-ban") ||
-		strings.Contains(u, "qwen-region-ban") ||
-		strings.Contains(u, "gemini-region-ban") ||
-		strings.Contains(u, "gemini.google.com/unsupported") ||
-		strings.Contains(u, "jimeng-region-ban")
+	return provider.IsRegionBlockedURL(raw)
 }
 
 // 返回 in、out、challenge、region 或 unknown。没有页面时返回 unknown，方便继续等。
@@ -676,17 +666,17 @@ func pickLoginTarget(list []sliderTarget) (string, bool) {
 		if item.Type != "page" || item.ID == "" {
 			continue
 		}
-		url := strings.ToLower(item.URL)
-		if strings.Contains(url, "doubao.com") || strings.Contains(url, "qianwen.com") || strings.Contains(url, "tongyi.com") || strings.Contains(url, "qwen.ai") || strings.Contains(url, "gemini.google.com") || strings.Contains(url, "jimeng.jianying.com") {
+		u := strings.ToLower(item.URL)
+		if _, ok := provider.ByURL(item.URL); ok {
 			return item.ID, true
 		}
-		if auth == "" && strings.Contains(url, "accounts.google.com") {
+		if auth == "" && strings.Contains(u, "accounts.google.com") {
 			auth = item.ID
 		}
 		if page == "" {
 			page = item.ID
 		}
-		if https == "" && (strings.HasPrefix(url, "https://") || strings.HasPrefix(url, "http://")) {
+		if https == "" && (strings.HasPrefix(u, "https://") || strings.HasPrefix(u, "http://")) {
 			https = item.ID
 		}
 	}

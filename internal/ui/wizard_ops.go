@@ -12,6 +12,7 @@ import (
 	"github.com/xxww0098/tulai/internal/browser"
 	"github.com/xxww0098/tulai/internal/cdp"
 	"github.com/xxww0098/tulai/internal/logging"
+	"github.com/xxww0098/tulai/internal/provider"
 	"github.com/xxww0098/tulai/internal/store"
 )
 
@@ -119,39 +120,24 @@ func (a *App) wizardStepIndex(step wizardStep) int {
 }
 
 func (a *App) wizardApplyChoice() {
-	if !wizardValidPlatform(a.wizardChoice) {
+	spec, ok := provider.ByName(a.wizardChoice)
+	if !ok {
 		return
 	}
 	if a.wizardFirst {
-		a.platDoubao, a.platQianwen, a.platQwenIntl, a.platGemini, a.platJimeng = false, false, false, false, false
+		a.selectOnlyProvider(spec.ID)
+		return
 	}
-	switch a.wizardChoice {
-	case "豆包":
-		a.platDoubao = true
-	case "千问":
-		a.platQianwen = true
-	case "千问国际":
-		a.platQwenIntl = true
-	case "Gemini":
-		a.platGemini = true
-	case "即梦":
-		a.platJimeng = true
-	}
+	a.providerCfg(spec.ID).selected = true
 }
 
 func stageIndex(platform string) int {
-	switch platform {
-	case "千问":
-		return 1
-	case "千问国际":
-		return 2
-	case "Gemini":
-		return 3
-	case "即梦":
-		return 4
-	default:
-		return 0
+	for i, spec := range provider.All() {
+		if spec.Name == platform {
+			return i
+		}
 	}
+	return 0
 }
 
 func (a *App) wizardLandOnChoice() {

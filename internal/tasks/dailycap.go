@@ -1,5 +1,7 @@
 package tasks
 
+import "github.com/xxww0098/tulai/internal/provider"
+
 // CapFor 返回某个供应商每个账号每天的出图上限。0 表示不限制。
 type CapFor func(platform string) int
 
@@ -22,7 +24,7 @@ func CapsFrom(byPlatform map[string]int, fallback int) CapFor {
 			}
 			return n
 		}
-		if platform == "豆包" && unlimitedDoubao {
+		if platform == provider.NameDoubao && unlimitedDoubao {
 			return 0
 		}
 		return fallback

@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/xxww0098/tulai/internal/provider"
 )
 
 // ErrDebugUnavailable 表示调试端口暂时连不上。浏览器若已带着登录地址启动，页面可以留着。
@@ -354,19 +356,10 @@ func sameSite(a, b string) bool {
 }
 
 func loginSite(host string) string {
-	switch {
-	case host == "tongyi.com" || strings.HasSuffix(host, ".tongyi.com") ||
-		host == "qianwen.com" || strings.HasSuffix(host, ".qianwen.com"):
-		return "qianwen"
-	case host == "qwen.ai" || strings.HasSuffix(host, ".qwen.ai"):
-		return "qwen_intl"
-	case host == "gemini.google.com" || strings.HasSuffix(host, ".gemini.google.com"):
-		return "gemini"
-	case host == "jimeng.jianying.com" || strings.HasSuffix(host, ".jimeng.jianying.com"):
-		return "jimeng"
-	default:
-		return ""
+	if spec, ok := provider.ByHost(host); ok {
+		return string(spec.ID)
 	}
+	return ""
 }
 
 type pageRef struct {

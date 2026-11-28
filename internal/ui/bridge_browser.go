@@ -15,6 +15,7 @@ import (
 
 	"github.com/xxww0098/tulai/internal/browser"
 	"github.com/xxww0098/tulai/internal/cdp"
+	"github.com/xxww0098/tulai/internal/provider"
 	"github.com/xxww0098/tulai/internal/store"
 )
 
@@ -271,14 +272,14 @@ func (a *App) buildBrowserState() BrowserStateDTO {
 		DlBrowserBusy:          a.dlBrowserBusy,
 		DlBrowserOpen:          a.dlBrowser != nil && a.dlBrowser.Alive(),
 		DlBrowserURL:           a.dlBrowserURL,
-		DoubaoConcurrencyAuto:  a.concurrencyAutoFor("豆包"),
-		DoubaoConcurrencyMax:   a.concurrencyMaxFor("豆包"),
-		QianwenConcurrencyAuto: a.concurrencyAutoFor("千问"),
-		QianwenConcurrencyMax:  a.concurrencyMaxFor("千问"),
-		GeminiConcurrencyAuto:  a.concurrencyAutoFor("Gemini"),
-		GeminiConcurrencyMax:   a.concurrencyMaxFor("Gemini"),
-		JimengConcurrencyAuto:  a.concurrencyAutoFor("即梦"),
-		JimengConcurrencyMax:   a.concurrencyMaxFor("即梦"),
+		DoubaoConcurrencyAuto:  a.concurrencyAutoFor(provider.NameDoubao),
+		DoubaoConcurrencyMax:   a.concurrencyMaxFor(provider.NameDoubao),
+		QianwenConcurrencyAuto: a.concurrencyAutoFor(provider.NameQianwen),
+		QianwenConcurrencyMax:  a.concurrencyMaxFor(provider.NameQianwen),
+		GeminiConcurrencyAuto:  a.concurrencyAutoFor(provider.NameGemini),
+		GeminiConcurrencyMax:   a.concurrencyMaxFor(provider.NameGemini),
+		JimengConcurrencyAuto:  a.concurrencyAutoFor(provider.NameJimeng),
+		JimengConcurrencyMax:   a.concurrencyMaxFor(provider.NameJimeng),
 	}
 }
 
@@ -298,7 +299,7 @@ func (a *App) loadDismissedSharedExitHints(s *store.Store) {
 	for platform, msg := range parsed {
 		platform = strings.TrimSpace(platform)
 		msg = strings.TrimSpace(msg)
-		if (platform == "豆包" || platform == "千问" || platform == "千问国际" || platform == "Gemini" || platform == "即梦") && msg != "" {
+		if _, ok := provider.ByName(platform); ok && msg != "" {
 			a.dismissedSharedExitHints[platform] = msg
 		}
 	}

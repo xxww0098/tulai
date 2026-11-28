@@ -16,6 +16,7 @@ import (
 	"github.com/xxww0098/tulai/internal/browser"
 	"github.com/xxww0098/tulai/internal/cdp"
 	"github.com/xxww0098/tulai/internal/logging"
+	"github.com/xxww0098/tulai/internal/provider"
 	"github.com/xxww0098/tulai/internal/store"
 	"github.com/xxww0098/tulai/internal/tasks"
 )
@@ -169,7 +170,9 @@ func TestWashWorkbenchBatchesFreshSourcesAndIsolatesModerationRetries(t *testing
 	st.UpdateBrowser(account.ID, false, true)
 	engine := tasks.NewEngine(st, nil, nil, dir)
 	defer engine.Shutdown()
-	a := &App{tab: pageWash, statePage: pageWash, dailyCap: 50, dailyCapSet: true}
+	a := &App{tab: pageWash, statePage: pageWash}
+	a.providerCfg(provider.Doubao).dailyCap = 50
+	a.providerCfg(provider.Doubao).dailyCapSet = true
 	for i := 1; i <= 23; i++ {
 		a.sources = append(a.sources, sourceImage{Path: fmt.Sprintf("source-%02d.png", i)})
 	}
@@ -236,8 +239,8 @@ func TestControllerSettingsRoundTrip(t *testing.T) {
 	if reloaded.shownDailyCap() != 15 {
 		t.Fatalf("dailyCap = %d", reloaded.shownDailyCap())
 	}
-	if !reloaded.concurrencyAuto || int(reloaded.concurrencyMax) != 4 || reloaded.taskConcurrency() != 4 {
-		t.Fatalf("concurrency = (%v, %v, task=%d)", reloaded.concurrencyAuto, reloaded.concurrencyMax, reloaded.taskConcurrency())
+	if !reloaded.concurrencyAutoFor(provider.NameDoubao) || reloaded.concurrencyMaxFor(provider.NameDoubao) != 4 || reloaded.taskConcurrency() != 4 {
+		t.Fatalf("concurrency = (%v, %v, task=%d)", reloaded.concurrencyAutoFor(provider.NameDoubao), reloaded.concurrencyMaxFor(provider.NameDoubao), reloaded.taskConcurrency())
 	}
 	if !reloaded.removeWatermark {
 		t.Fatal("removeWatermark = false, want true")
@@ -1182,5 +1185,64 @@ func TestLoadSourceFilesHeaderOnlyAndParallelHash(t *testing.T) {
 		if item.Path != wantPaths[i] || item.Hash != wantHashes[i] {
 			t.Fatalf("parallel-hash[%d] = (%s, %s), want (%s, %s)", i, item.Path, item.Hash, wantPaths[i], wantHashes[i])
 		}
+	}
+}
+
+func TestSetSettingFieldEmitsBrowsersForAllProviders(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(filepath.Join(dir, "config.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	eng := tasks.NewEngine(st, browser.NewManager(), nil, dir)
+	defer eng.Shutdown()
+	a := NewApp(st, nil, eng, dir)
+	svc := &SettingsService{app: a}
+
+	subID, ch := a.subscribeEvents()
+	defer a.unsubscribeEvents(subID)
+
+	drainTopics := func() []string {
+		var got []string
+		for {
+			select {
+			case topic := <-ch:
+				got = append(got, topic)
+			default:
+				return got
+			}
+		}
+	}
+
+	assertEmitsBrowsers := func(field, value string) {
+		t.Helper()
+		drainTopics()
+		svc.SetSettingField(context.Background(), field, value)
+		topics := drainTopics()
+		if !slices.Contains(topics, "browsers") {
+			t.Fatalf("SetSettingField(%q, %q) emitted %v, expected \"browsers\" topic", field, value, topics)
+		}
+	}
+
+	// Explicit regression coverage for the previously missing QwenIntl fields.
+	assertEmitsBrowsers("concurrencyAutoQwenIntl", "true")
+	assertEmitsBrowsers("concurrencyMaxQwenIntl", "4")
+
+	// Also verify legacy Doubao aliases and every provider field in the SSOT registry.
+	assertEmitsBrowsers("concurrencyAuto", "false")
+	assertEmitsBrowsers("concurrencyMax", "3")
+	for _, spec := range provider.All() {
+		assertEmitsBrowsers(spec.ConcurrencyAutoField, "true")
+		assertEmitsBrowsers(spec.ConcurrencyMaxField, "5")
+		assertEmitsBrowsers(spec.DailyCapField, "42")
+	}
+
+	// Non-browser fields must not emit "browsers".
+	drainTopics()
+	svc.SetSettingField(context.Background(), "numPrefix", "p-")
+	if topics := drainTopics(); slices.Contains(topics, "browsers") {
+		t.Fatalf("SetSettingField(numPrefix) unexpectedly emitted browsers: %v", topics)
 	}
 }

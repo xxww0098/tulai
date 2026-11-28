@@ -20,6 +20,7 @@ import (
 	"github.com/xxww0098/tulai/internal/images"
 	"github.com/xxww0098/tulai/internal/logging"
 	"github.com/xxww0098/tulai/internal/prompts"
+	"github.com/xxww0098/tulai/internal/provider"
 	"github.com/xxww0098/tulai/internal/store"
 	"github.com/xxww0098/tulai/internal/tasks"
 )
@@ -224,7 +225,7 @@ func (a *App) saveWashStyle() {
 
 func (a *App) outputCapsFor(platform string) store.ProviderOutputCaps {
 	if !store.OutputCapsSupportedPlatform(platform) {
-		platform = "豆包"
+		platform = provider.NameDoubao
 	}
 	if a == nil {
 		return store.DefaultProviderOutputCaps(platform)
@@ -249,18 +250,7 @@ func (a *App) outputCapsFor(platform string) store.ProviderOutputCaps {
 }
 
 func (a *App) outputPrefsPtr(platform string) *outputSizePrefs {
-	switch platform {
-	case "千问":
-		return &a.qianwenOutput
-	case "千问国际":
-		return &a.qwenIntlOutput
-	case "Gemini":
-		return &a.geminiOutput
-	case "即梦":
-		return &a.jimengOutput
-	default:
-		return &a.doubaoOutput
-	}
+	return &a.providerCfgByName(platform).output
 }
 
 func (a *App) outputPrefsFor(platform string) *outputSizePrefs {
@@ -275,22 +265,14 @@ func (a *App) activeOutputPrefs() *outputSizePrefs {
 }
 
 func outputStorePrefix(platform string) string {
-	switch platform {
-	case "千问":
-		return "qianwen_output_"
-	case "千问国际":
-		return "qwen_intl_output_"
-	case "Gemini":
-		return "gemini_output_"
-	case "即梦":
-		return "jimeng_output_"
-	default:
-		return "doubao_output_"
+	if spec, ok := provider.ByName(platform); ok {
+		return spec.OutputPrefPrefix
 	}
+	return provider.MustByID(provider.Doubao).OutputPrefPrefix
 }
 
 func (p *outputSizePrefs) ensureInit() {
-	p.reconcileWithCaps(store.DefaultProviderOutputCaps("豆包"))
+	p.reconcileWithCaps(store.DefaultProviderOutputCaps(provider.NameDoubao))
 }
 
 func (p *outputSizePrefs) ensureInitFor(platform string) {
@@ -393,30 +375,24 @@ func (a *App) loadOutputSize() {
 	if a.outputCaps == nil {
 		a.outputCaps = map[string]store.ProviderOutputCaps{}
 	}
-	for _, plat := range []string{"豆包", "千问", "千问国际", "Gemini", "即梦"} {
+	for _, spec := range provider.All() {
 		if a.store != nil {
-			if cached, ok := a.store.GetOutputCaps(plat); ok {
-				a.outputCaps[plat] = cached
+			if cached, ok := a.store.GetOutputCaps(spec.Name); ok {
+				a.outputCaps[spec.Name] = cached
 			}
 		}
+		a.providerCfg(spec.ID).output = loadPlatformOutputPrefs(a.store, spec.Name, a.outputCapsFor(spec.Name))
 	}
-	a.doubaoOutput = loadPlatformOutputPrefs(a.store, "豆包", a.outputCapsFor("豆包"))
-	a.qianwenOutput = loadPlatformOutputPrefs(a.store, "千问", a.outputCapsFor("千问"))
-	a.qwenIntlOutput = loadPlatformOutputPrefs(a.store, "千问国际", a.outputCapsFor("千问国际"))
-	a.geminiOutput = loadPlatformOutputPrefs(a.store, "Gemini", a.outputCapsFor("Gemini"))
-	a.jimengOutput = loadPlatformOutputPrefs(a.store, "即梦", a.outputCapsFor("即梦"))
 }
 
 func (a *App) saveOutputSize() {
-	savePlatformOutputPrefs(a.store, "豆包", a.doubaoOutput, a.outputCapsFor("豆包"))
-	savePlatformOutputPrefs(a.store, "千问", a.qianwenOutput, a.outputCapsFor("千问"))
-	savePlatformOutputPrefs(a.store, "千问国际", a.qwenIntlOutput, a.outputCapsFor("千问国际"))
-	savePlatformOutputPrefs(a.store, "Gemini", a.geminiOutput, a.outputCapsFor("Gemini"))
-	savePlatformOutputPrefs(a.store, "即梦", a.jimengOutput, a.outputCapsFor("即梦"))
+	for _, spec := range provider.All() {
+		savePlatformOutputPrefs(a.store, spec.Name, a.providerCfg(spec.ID).output, a.outputCapsFor(spec.Name))
+	}
 }
 
 func (p *outputSizePrefs) syncPreset() {
-	p.reconcileWithCaps(store.DefaultProviderOutputCaps("豆包"))
+	p.reconcileWithCaps(store.DefaultProviderOutputCaps(provider.NameDoubao))
 }
 
 func (p *outputSizePrefs) syncPresetFor(platform string) {
@@ -543,22 +519,14 @@ func (a *App) outputSizeFor(platform string) tasks.OutputSize {
 // ---- Page switching & session management ----
 
 func platformSettingKey(platform, base string) string {
-	switch platform {
-	case "千问":
-		return base + "_qianwen"
-	case "千问国际":
-		return base + "_qwen_intl"
-	case "Gemini":
-		return base + "_gemini"
-	case "即梦":
-		return base + "_jimeng"
-	default:
-		return base
+	if spec, ok := provider.ByName(platform); ok && spec.WorkspaceKeySuffix != "" {
+		return base + "_" + spec.WorkspaceKeySuffix
 	}
+	return base
 }
 
 func defaultWashPromptFor(platform string) string {
-	if platform == "豆包" || platform == "即梦" {
+	if platform == provider.NameDoubao || platform == provider.NameJimeng {
 		return prompts.DoubaoWashPrompt
 	}
 	return DefaultWashPrompt
@@ -995,7 +963,8 @@ func (a *App) onWorkspace(platform string, page int, fn func()) {
 	}
 	a.syncPage()
 	prevPlatform := a.selectedPlatform()
-	prevDoubao, prevQianwen, prevQwenIntl, prevGemini, prevJimeng := a.platDoubao, a.platQianwen, a.platQwenIntl, a.platGemini, a.platJimeng
+	prevSpec, hasPrev := provider.ByName(prevPlatform)
+	hadPrev := a.anyProviderSelected()
 	if a.platformSpaces == nil {
 		a.platformSpaces = map[string]platformWorkspace{}
 	}
@@ -1004,15 +973,19 @@ func (a *App) onWorkspace(platform string, page int, fn func()) {
 	if !ok {
 		targetWS = defaultPlatformWorkspace(platform)
 	}
-	a.platDoubao = platform == "豆包"
-	a.platQianwen = platform == "千问"
-	a.platQwenIntl = platform == "千问国际"
-	a.platGemini = platform == "Gemini"
-	a.platJimeng = platform == "即梦"
+	if spec, ok := provider.ByName(platform); ok {
+		a.selectOnlyProvider(spec.ID)
+	} else {
+		a.clearSelectedProviders()
+	}
 	a.restorePlatformWorkspace(targetWS, platform)
 	a.onPage(page, fn)
 	a.platformSpaces[platform] = a.capturePlatformWorkspace()
-	a.platDoubao, a.platQianwen, a.platQwenIntl, a.platGemini, a.platJimeng = prevDoubao, prevQianwen, prevQwenIntl, prevGemini, prevJimeng
+	if !hadPrev || !hasPrev {
+		a.clearSelectedProviders()
+	} else {
+		a.selectOnlyProvider(prevSpec.ID)
+	}
 	a.restorePlatformWorkspace(a.platformSpaces[prevPlatform], prevPlatform)
 }
 
@@ -1059,41 +1032,11 @@ func workspacePageKey(page int) string {
 }
 
 func workspacePageKeyFor(platform string, page int) string {
-	switch platform {
-	case "千问":
-		if page == pageFission {
-			return store.PageFissionQianwen
-		}
-		if page == pageWash {
-			return store.PageWashQianwen
-		}
-		return store.PageGenQianwen
-	case "千问国际":
-		if page == pageFission {
-			return store.PageFissionQwenIntl
-		}
-		if page == pageWash {
-			return store.PageWashQwenIntl
-		}
-		return store.PageGenQwenIntl
-	case "Gemini":
-		if page == pageFission {
-			return store.PageFissionGemini
-		}
-		if page == pageWash {
-			return store.PageWashGemini
-		}
-		return store.PageGenGemini
-	case "即梦":
-		if page == pageFission {
-			return store.PageFissionJimeng
-		}
-		if page == pageWash {
-			return store.PageWashJimeng
-		}
-		return store.PageGenJimeng
+	base := workspacePageKey(page)
+	if spec, ok := provider.ByName(platform); ok && spec.SessionPagePrefix != "" {
+		return spec.SessionPagePrefix + base
 	}
-	return workspacePageKey(page)
+	return base
 }
 
 func (a *App) sessionID(page int) int64 {
@@ -1646,64 +1589,112 @@ func (a *App) promptExtras(page int, parts *promptParts) string {
 
 // ---- Platform & Quota helpers ----
 
-func (a *App) selectedPlatform() string {
-	switch {
-	case a.platDoubao:
-		return "豆包"
-	case a.platQianwen:
-		return "千问"
-	case a.platQwenIntl:
-		return "千问国际"
-	case a.platGemini:
-		return "Gemini"
-	case a.platJimeng:
-		return "即梦"
-	default:
-		return "豆包"
+func (a *App) ensureProviders() map[provider.ID]*providerConfig {
+	if a.providers == nil {
+		a.providers = make(map[provider.ID]*providerConfig, len(provider.All()))
+	}
+	for _, spec := range provider.All() {
+		if a.providers[spec.ID] == nil {
+			a.providers[spec.ID] = &providerConfig{}
+		}
+	}
+	return a.providers
+}
+
+func (a *App) providerCfg(id provider.ID) *providerConfig {
+	if a == nil {
+		return &providerConfig{}
+	}
+	m := a.ensureProviders()
+	if cfg := m[id]; cfg != nil {
+		return cfg
+	}
+	cfg := &providerConfig{}
+	m[id] = cfg
+	return cfg
+}
+
+func (a *App) providerCfgByName(platform string) *providerConfig {
+	if spec, ok := provider.Lookup(platform); ok {
+		return a.providerCfg(spec.ID)
+	}
+	return a.providerCfg(provider.Doubao)
+}
+
+func (a *App) anyProviderSelected() bool {
+	if a == nil {
+		return false
+	}
+	for _, spec := range provider.All() {
+		if a.providerCfg(spec.ID).selected {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *App) selectOnlyProvider(target provider.ID) {
+	if a == nil {
+		return
+	}
+	for _, spec := range provider.All() {
+		a.providerCfg(spec.ID).selected = (spec.ID == target)
 	}
 }
 
+func (a *App) clearSelectedProviders() {
+	if a == nil {
+		return
+	}
+	for _, spec := range provider.All() {
+		a.providerCfg(spec.ID).selected = false
+	}
+}
+
+func (a *App) selectedPlatform() string {
+	if a == nil {
+		return provider.NameDoubao
+	}
+	for _, spec := range provider.All() {
+		if a.providerCfg(spec.ID).selected {
+			return spec.Name
+		}
+	}
+	return provider.NameDoubao
+}
+
 func (a *App) setSinglePlatform(platform string) bool {
-	switch platform {
-	case "豆包", "千问", "千问国际", "Gemini", "即梦":
-		hadPlatform := a.platDoubao || a.platQianwen || a.platQwenIntl || a.platGemini || a.platJimeng
-		prevPlatform := a.selectedPlatform()
-		if !hadPlatform {
-			a.platDoubao = platform == "豆包"
-			a.platQianwen = platform == "千问"
-			a.platQwenIntl = platform == "千问国际"
-			a.platGemini = platform == "Gemini"
-			a.platJimeng = platform == "即梦"
-			a.platformAuto = false
-			return true
-		}
-		if prevPlatform == platform {
-			a.platformAuto = false
-			return true
-		}
-		a.syncPage()
-		if a.platformSpaces == nil {
-			a.platformSpaces = map[string]platformWorkspace{}
-		}
-		a.platformSpaces[prevPlatform] = a.capturePlatformWorkspace()
-		a.platDoubao = platform == "豆包"
-		a.platQianwen = platform == "千问"
-		a.platQwenIntl = platform == "千问国际"
-		a.platGemini = platform == "Gemini"
-		a.platJimeng = platform == "即梦"
-		a.platformAuto = false
-		a.galleryOn = false
-		a.previewOn = false
-		a.previewPath = ""
-		nextWS, ok := a.platformSpaces[platform]
-		if !ok {
-			nextWS = defaultPlatformWorkspace(platform)
-		}
-		a.restorePlatformWorkspace(nextWS, platform)
-		return true
-	default:
+	spec, ok := provider.ByName(platform)
+	if !ok {
 		return false
 	}
+	hadPlatform := a.anyProviderSelected()
+	prevPlatform := a.selectedPlatform()
+	if !hadPlatform {
+		a.selectOnlyProvider(spec.ID)
+		a.platformAuto = false
+		return true
+	}
+	if prevPlatform == spec.Name {
+		a.platformAuto = false
+		return true
+	}
+	a.syncPage()
+	if a.platformSpaces == nil {
+		a.platformSpaces = map[string]platformWorkspace{}
+	}
+	a.platformSpaces[prevPlatform] = a.capturePlatformWorkspace()
+	a.selectOnlyProvider(spec.ID)
+	a.platformAuto = false
+	a.galleryOn = false
+	a.previewOn = false
+	a.previewPath = ""
+	nextWS, ok := a.platformSpaces[spec.Name]
+	if !ok {
+		nextWS = defaultPlatformWorkspace(spec.Name)
+	}
+	a.restorePlatformWorkspace(nextWS, spec.Name)
+	return true
 }
 
 func (a *App) selectedPlatforms() []string {
@@ -1722,85 +1713,46 @@ func (a *App) toggleStage(platform string) {
 }
 
 func (a *App) stageEnabled(platform string) bool {
-	switch platform {
-	case "豆包":
-		return a.platDoubao
-	case "千问":
-		return a.platQianwen
-	case "千问国际":
-		return a.platQwenIntl
-	case "Gemini":
-		return a.platGemini
-	case "即梦":
-		return a.platJimeng
+	if a == nil {
+		return false
 	}
-	return false
+	spec, ok := provider.ByName(platform)
+	if !ok {
+		return false
+	}
+	return a.providerCfg(spec.ID).selected
 }
 
 func (a *App) shownDailyCap() int {
-	return clampInt(int(a.dailyCap), 0, 200)
+	return clampInt(a.providerCfg(provider.Doubao).dailyCap, 0, 200)
 }
 
 func (a *App) shownDailyCapFor(platform string) int {
-	switch platform {
-	case "千问":
-		if a.dailyCapQianwenSet {
-			return clampInt(int(a.dailyCapQianwen), 0, 200)
-		}
-	case "千问国际":
-		if a.dailyCapQwenIntlSet {
-			return clampInt(int(a.dailyCapQwenIntl), 0, 200)
-		}
-	case "Gemini":
-		if a.dailyCapGeminiSet {
-			return clampInt(int(a.dailyCapGemini), 0, 200)
-		}
-	case "即梦":
-		if a.dailyCapJimengSet {
-			return clampInt(int(a.dailyCapJimeng), 0, 200)
+	if spec, ok := provider.ByName(platform); ok {
+		cfg := a.providerCfg(spec.ID)
+		if cfg.dailyCapSet {
+			return clampInt(cfg.dailyCap, 0, 200)
 		}
 	}
 	return a.shownDailyCap()
 }
 
 func (a *App) dailyCaps() map[string]int {
-	return map[string]int{
-		"豆包":     a.shownDailyCap(),
-		"千问":     a.shownDailyCapFor("千问"),
-		"千问国际":   a.shownDailyCapFor("千问国际"),
-		"Gemini": a.shownDailyCapFor("Gemini"),
-		"即梦":     a.shownDailyCapFor("即梦"),
+	all := provider.All()
+	out := make(map[string]int, len(all))
+	for _, spec := range all {
+		out[spec.Name] = a.shownDailyCapFor(spec.Name)
 	}
+	return out
 }
 
 func (a *App) concurrencyAutoFor(platform string) bool {
-	switch platform {
-	case "千问":
-		return a.concurrencyAutoQianwen
-	case "千问国际":
-		return a.concurrencyAutoQwenIntl
-	case "Gemini":
-		return a.concurrencyAutoGemini
-	case "即梦":
-		return a.concurrencyAutoJimeng
-	default:
-		return a.concurrencyAuto
-	}
+	return a.providerCfgByName(platform).concurrencyAuto
 }
 
 func (a *App) concurrencyMaxFor(platform string) int {
-	raw := a.concurrencyMax
-	switch platform {
-	case "千问":
-		raw = a.concurrencyMaxQianwen
-	case "千问国际":
-		raw = a.concurrencyMaxQwenIntl
-	case "Gemini":
-		raw = a.concurrencyMaxGemini
-	case "即梦":
-		raw = a.concurrencyMaxJimeng
-	}
-	return clampInt(int(raw), tasks.PlatformInFlight, tasks.MaxPlatformInFlight)
+	raw := a.providerCfgByName(platform).concurrencyMax
+	return clampInt(raw, tasks.PlatformInFlight, tasks.MaxPlatformInFlight)
 }
 
 func (a *App) taskConcurrencyFor(platform string) int {
@@ -1859,11 +1811,11 @@ func (a *App) workbenchPlan(rows []store.Browser) WorkbenchPlan {
 		HasPrompts:   hasPrompts,
 		AutoPlatform: false,
 		OnlyPlatform: a.selectedPlatform(),
-		WantDoubao:   a.platDoubao,
-		WantQianwen:  a.platQianwen,
-		WantQwenIntl: a.platQwenIntl,
-		WantGemini:   a.platGemini,
-		WantJimeng:   a.platJimeng,
+		WantDoubao:   a.stageEnabled(provider.NameDoubao),
+		WantQianwen:  a.stageEnabled(provider.NameQianwen),
+		WantQwenIntl: a.stageEnabled(provider.NameQwenIntl),
+		WantGemini:   a.stageEnabled(provider.NameGemini),
+		WantJimeng:   a.stageEnabled(provider.NameJimeng),
 		Accounts:     snaps,
 		Now:          time.Now(),
 	})
@@ -1944,7 +1896,7 @@ func (a *App) runQueue(platforms, promptList, paths []string, retry []tasks.Task
 		}
 	}
 	for _, platform := range platforms {
-		if platform == "豆包" || platform == "千问" || platform == "千问国际" || platform == "Gemini" || platform == "即梦" {
+		if _, ok := provider.ByName(platform); ok {
 			if err := a.outputSizeFor(platform).ValidateFor(platform); err != nil {
 				a.progText = platform + "输出尺寸：" + err.Error()
 				logging.Log.Errorf("%s", a.progText)
@@ -1954,7 +1906,7 @@ func (a *App) runQueue(platforms, promptList, paths []string, retry []tasks.Task
 	}
 	rows := a.configuredBrowsers()
 	for _, platform := range platforms {
-		if platform != "豆包" && platform != "千问" && platform != "千问国际" && platform != "Gemini" && platform != "即梦" {
+		if _, ok := provider.ByName(platform); !ok {
 			continue
 		}
 		kinds := browser.AccountEngines(rows, platform, a.browserBackend)

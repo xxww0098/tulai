@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+
+	"github.com/xxww0098/tulai/internal/provider"
 )
 
 // ProviderOutputCaps 描述单个供应商网页端实际支持的输出规格（自动/智能比例、支持的比例集合、
@@ -28,59 +30,45 @@ type ProviderOutputCaps struct {
 
 // OutputCapsSupportedPlatform 报告该平台是否支持网页端原生输出尺寸探测与配置。
 func OutputCapsSupportedPlatform(platform string) bool {
-	switch strings.TrimSpace(platform) {
-	case "豆包", "千问", "千问国际", "Gemini", "即梦":
-		return true
-	default:
-		return false
-	}
+	_, ok := provider.ByName(platform)
+	return ok
 }
 
 func outputCapsSettingKey(platform string) string {
-	switch strings.TrimSpace(platform) {
-	case "豆包":
-		return "output_caps_doubao"
-	case "千问":
-		return "output_caps_qianwen"
-	case "千问国际":
-		return "output_caps_qwen_intl"
-	case "Gemini":
-		return "output_caps_gemini"
-	case "即梦":
-		return "output_caps_jimeng"
-	default:
-		return ""
+	if spec, ok := provider.ByName(platform); ok {
+		return spec.OutputCapsSettingKey
 	}
+	return ""
 }
 
 // DefaultProviderOutputCaps 返回指定供应商网页端在尚未实时探测前的原生默认规格兜底。
 // 各平台严格对应其网页真实控件能力，不再共用一份固定配置。
 func DefaultProviderOutputCaps(platform string) ProviderOutputCaps {
 	switch strings.TrimSpace(platform) {
-	case "千问":
+	case provider.NameQianwen:
 		// 千问网页「AI生图」比例菜单无自动项，默认 3:4。
 		return ProviderOutputCaps{
-			Platform:     "千问",
+			Platform:     provider.NameQianwen,
 			Source:       "default",
 			SupportsAuto: false,
 			Ratios:       []string{"3:4", "1:1", "4:3", "16:9", "9:16", "3:2", "2:3"},
 			DefaultRatio: "3:4",
 			Resolutions:  []string{},
 		}
-	case "千问国际":
+	case provider.NameQwenIntl:
 		// 千问国际网页「Create Image / 生成图像」比例下拉默认 16:9；若实时探测到 Auto/自动会自动启用自动项。
 		return ProviderOutputCaps{
-			Platform:     "千问国际",
+			Platform:     provider.NameQwenIntl,
 			Source:       "default",
 			SupportsAuto: false,
 			Ratios:       []string{"16:9", "1:1", "4:3", "3:4", "9:16", "3:2", "2:3"},
 			DefaultRatio: "16:9",
 			Resolutions:  []string{},
 		}
-	case "Gemini":
+	case provider.NameGemini:
 		// Gemini 网页「制作图片 → 宽高比」默认未指定比例（由网页自动决定），原生菜单支持 5 个比例。
 		return ProviderOutputCaps{
-			Platform:     "Gemini",
+			Platform:     provider.NameGemini,
 			Source:       "default",
 			SupportsAuto: true,
 			AutoValue:    "",
@@ -89,10 +77,10 @@ func DefaultProviderOutputCaps(platform string) ProviderOutputCaps {
 			DefaultRatio: "",
 			Resolutions:  []string{},
 		}
-	case "即梦":
+	case provider.NameJimeng:
 		// 即梦网页 Seedream 4.7 比例与分辨率浮层原生支持「智能比例」+ 8 种比例 + 1.5K/2K/4K 分辨率。
 		return ProviderOutputCaps{
-			Platform:          "即梦",
+			Platform:          provider.NameJimeng,
 			Source:            "default",
 			Model:             "Seedream 4.7",
 			SupportsAuto:      true,
@@ -106,7 +94,7 @@ func DefaultProviderOutputCaps(platform string) ProviderOutputCaps {
 	default:
 		// 豆包网页「图像生成 → 比例」原生提供「自动」与 7 种比例。
 		return ProviderOutputCaps{
-			Platform:     "豆包",
+			Platform:     provider.NameDoubao,
 			Source:       "default",
 			SupportsAuto: true,
 			AutoValue:    "自动",
