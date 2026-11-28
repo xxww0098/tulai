@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/xxww0098/tulai/internal/logging"
+	"github.com/xxww0098/tulai/internal/provider"
 
 	_ "modernc.org/sqlite"
 )
@@ -141,10 +142,10 @@ type Store struct {
 }
 
 // defaults 是新库的初始设置。除 browser_backend、concurrency 外，键与原软件 settings 表实测默认值对应。
-// 账号统一使用受管 Fingerprint 浏览器。
+// 账号统一使用受管 Fingerprint 浏览器；各供应商的 daily_cap* 键与默认值从 internal/provider 同步，保持兼容旧库键名。
 // concurrency 为 0 时按当前可用账号数自动调度；正数是手动上限。
 var defaults = map[string]string{
-	"selected_platforms":      "豆包",
+	"selected_platforms":      provider.NameDoubao,
 	"task_type":               "ImageGeneration",
 	"send_strategy":           "顺序循环",
 	"concurrency":             "0",
@@ -192,6 +193,12 @@ var defaults = map[string]string{
 	"risky_words":             "血腥,暴力,裸体,色情,性感,裸露,枪支,武器,自杀,毒品",
 	"dot_matrix_effect":       "grain",
 	"auto_delete_history":     "0",
+}
+
+func init() {
+	for _, spec := range provider.All() {
+		defaults[spec.DailyCapSettingKey] = strconv.Itoa(spec.DefaultDailyCap)
+	}
 }
 
 const schema = `
@@ -385,8 +392,9 @@ func initSettings(db *sql.DB) error {
 		return fmt.Errorf("读取旧每日上限: %w", err)
 	}
 	hasLegacy := err == nil
+	qianwenCapKey := provider.MustByID(provider.Qianwen).DailyCapSettingKey
 	for k, v := range defaults {
-		if hasLegacy && k == "daily_cap_qianwen" {
+		if hasLegacy && k == qianwenCapKey {
 			v = legacy
 		}
 		if _, err := tx.Exec(`INSERT OR IGNORE INTO settings(key, value) VALUES(?, ?)`, k, v); err != nil {

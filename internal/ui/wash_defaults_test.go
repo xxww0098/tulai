@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/xxww0098/tulai/internal/prompts"
+	"github.com/xxww0098/tulai/internal/provider"
 	"github.com/xxww0098/tulai/internal/store"
 	"github.com/xxww0098/tulai/internal/tasks"
 )
@@ -46,7 +47,8 @@ func TestDoubaoWashDefaultFromDraftToTask(t *testing.T) {
 }
 
 func TestWashPlatformSwitchPreservesCustomInstructions(t *testing.T) {
-	a := &App{statePage: pageWash, tab: pageWash, platDoubao: true, prompts: prompts.DoubaoWashPrompt}
+	a := &App{statePage: pageWash, tab: pageWash, prompts: prompts.DoubaoWashPrompt}
+	a.selectOnlyProvider(provider.Doubao)
 	a.setSinglePlatform("千问")
 	if a.prompts != DefaultWashPrompt {
 		t.Fatal("another provider lost its general redraw default")
@@ -102,7 +104,8 @@ func TestWorkbenchOnlyShowsActiveCooldownError(t *testing.T) {
 }
 
 func TestFissionTaskPromptListBuildsFourDirectionalQueue(t *testing.T) {
-	a := &App{statePage: pageFission, tab: pageFission, platDoubao: true, prompts: "保留核心主体花纹"}
+	a := &App{statePage: pageFission, tab: pageFission, prompts: "保留核心主体花纹"}
+	a.selectOnlyProvider(provider.Doubao)
 	list := a.taskPromptList()
 	if len(list) != 4 {
 		t.Fatalf("fission taskPromptList len = %d, want 4", len(list))
@@ -121,7 +124,8 @@ func TestWorkbenchPlanStartGuardsAndTextOnlyFission(t *testing.T) {
 	}
 
 	// Wash requires at least 1 pending source image
-	a := &App{statePage: pageWash, tab: pageWash, platDoubao: true, prompts: prompts.DoubaoWashPrompt}
+	a := &App{statePage: pageWash, tab: pageWash, prompts: prompts.DoubaoWashPrompt}
+	a.selectOnlyProvider(provider.Doubao)
 	if plan := a.workbenchPlan(rows); plan.Action != StartNone {
 		t.Fatalf("wash with 0 images should not be startable: %+v", plan)
 	}
@@ -131,11 +135,13 @@ func TestWorkbenchPlanStartGuardsAndTextOnlyFission(t *testing.T) {
 	}
 
 	// Free mode image-to-image requires images; text-to-image with blank promptPick cannot start
-	a = &App{statePage: pageHome, tab: pageHome, batchMode: batchImage, platDoubao: true, prompts: "油画"}
+	a = &App{statePage: pageHome, tab: pageHome, batchMode: batchImage, prompts: "油画"}
+	a.selectOnlyProvider(provider.Doubao)
 	if plan := a.workbenchPlan(rows); plan.Action != StartNone {
 		t.Fatalf("free batchImage with 0 images should not be startable: %+v", plan)
 	}
-	a = &App{statePage: pageHome, tab: pageHome, batchMode: batchText, platDoubao: true, promptPick: "u1", prompts: "   "}
+	a = &App{statePage: pageHome, tab: pageHome, batchMode: batchText, promptPick: "u1", prompts: "   "}
+	a.selectOnlyProvider(provider.Doubao)
 	if got := a.taskPromptList(); len(got) != 0 {
 		t.Fatalf("blank prompt with promptPick should yield empty list, got %v", got)
 	}
@@ -144,7 +150,8 @@ func TestWorkbenchPlanStartGuardsAndTextOnlyFission(t *testing.T) {
 	}
 
 	// Fission with !skipImages requires 1 mother image; with skipImages requires real text theme/directions
-	a = &App{statePage: pageFission, tab: pageFission, platQianwen: true, prompts: DefaultFissionPrompt}
+	a = &App{statePage: pageFission, tab: pageFission, prompts: DefaultFissionPrompt}
+	a.selectOnlyProvider(provider.Qianwen)
 	if plan := a.workbenchPlan(rows); plan.Action != StartNone {
 		t.Fatalf("fission with 0 images and skipImages=false should not be startable: %+v", plan)
 	}
@@ -170,7 +177,6 @@ func TestResultTileDTOPropagatesQualityNote(t *testing.T) {
 	a := &App{
 		statePage: pageWash,
 		tab:       pageWash,
-		platDoubao: true,
 		queue: []tasks.Task{
 			{
 				Index:       1,
@@ -181,6 +187,7 @@ func TestResultTileDTOPropagatesQualityNote(t *testing.T) {
 			},
 		},
 	}
+	a.selectOnlyProvider(provider.Doubao)
 	wb := a.buildWorkbenchState()
 	if len(wb.DoneTiles) != 1 || wb.DoneTiles[0].QualityNote != "边缘疑似留白/黑边(left/right)" {
 		t.Fatalf("ResultTileDTO QualityNote mismatch: %+v", wb.DoneTiles)
@@ -374,7 +381,7 @@ func TestFreeBatchTextStructuredOnlyStartableAndRunningGuards(t *testing.T) {
 	defer st.Close()
 	st.Set("workspace_page", store.PageGen)
 	a := NewApp(st, nil, nil, "")
-	a.platDoubao = true
+	a.selectOnlyProvider(provider.Doubao)
 	a.batchMode = batchText
 	a.prompts = ""
 	if plan := a.workbenchPlan(rows); plan.Action != StartNone {

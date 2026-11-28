@@ -12,6 +12,7 @@ import (
 
 	"github.com/xxww0098/tulai/internal/cdp"
 	"github.com/xxww0098/tulai/internal/logging"
+	"github.com/xxww0098/tulai/internal/provider"
 	"github.com/xxww0098/tulai/internal/store"
 	"github.com/xxww0098/tulai/internal/strategy"
 )
@@ -61,13 +62,13 @@ func buildAccountQuotaView(b store.Browser, dailyCap int, now time.Time) account
 		UsagePercent:  -1,
 	}
 	switch b.Platform {
-	case "千问":
+	case provider.NameQianwen:
 		return buildQwenQuotaView(b, usedToday, dailyCap, now)
-	case "豆包":
+	case provider.NameDoubao:
 		return buildDoubaoQuotaView(b, usedToday, dailyCap, now)
-	case "Gemini":
+	case provider.NameGemini:
 		return buildGeminiQuotaView(b, usedToday, dailyCap, now)
-	case "即梦":
+	case provider.NameJimeng:
 		return buildJimengQuotaView(b, usedToday, dailyCap, now)
 	default:
 		if dailyCap > 0 {
@@ -767,7 +768,8 @@ func (a *App) syncAccountStatus(ids []int64, platformFilter string) error {
 		if platformFilter != "" {
 			return plat == platformFilter
 		}
-		return plat == "豆包" || plat == "千问" || plat == "Gemini" || plat == "即梦"
+		spec, ok := provider.ByName(plat)
+		return ok && spec.QuotaTracked
 	}
 
 	var requested []store.Browser

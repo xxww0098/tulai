@@ -17,6 +17,7 @@ import (
 	"github.com/xxww0098/tulai/internal/captcha"
 	"github.com/xxww0098/tulai/internal/cdp"
 	"github.com/xxww0098/tulai/internal/logging"
+	"github.com/xxww0098/tulai/internal/provider"
 )
 
 //go:embed js/hook.js
@@ -81,15 +82,15 @@ type Strategy interface {
 // Factory 按平台名构造策略（PlatformStrategyFactory 等价）。
 func Factory(platform string) Strategy {
 	switch strings.TrimSpace(platform) {
-	case "豆包":
+	case provider.NameDoubao:
 		return &Doubao{}
-	case "千问":
+	case provider.NameQianwen:
 		return &Qianwen{}
-	case "千问国际":
+	case provider.NameQwenIntl:
 		return &QwenIntl{}
-	case "Gemini":
+	case provider.NameGemini:
 		return &Gemini{}
-	case "即梦":
+	case provider.NameJimeng:
 		return &Jimeng{}
 	}
 	return nil

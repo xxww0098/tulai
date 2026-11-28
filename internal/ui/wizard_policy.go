@@ -8,6 +8,7 @@ import (
 
 	"github.com/xxww0098/tulai/internal/browser"
 	"github.com/xxww0098/tulai/internal/cdp"
+	"github.com/xxww0098/tulai/internal/provider"
 )
 
 // WizardKeyComplete 记录向导已完成，或已识别出旧版用户。
@@ -108,15 +109,11 @@ func planAccountBrowser(engine string, ready, supported bool) wizardBrowserPlan 
 	}
 }
 
-var wizardSupportedPlatforms = []string{"豆包", "千问", "千问国际", "Gemini", "即梦"}
+var wizardSupportedPlatforms = provider.Names()
 
 func wizardValidPlatform(name string) bool {
-	for _, p := range wizardSupportedPlatforms {
-		if p == name {
-			return true
-		}
-	}
-	return false
+	_, ok := provider.ByName(name)
+	return ok
 }
 
 func wizardDefaultChoice(selected []string) string {

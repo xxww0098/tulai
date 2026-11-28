@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/xxww0098/tulai/internal/logging"
+	"github.com/xxww0098/tulai/internal/provider"
 	"github.com/xxww0098/tulai/internal/tasks"
 )
 
@@ -101,24 +102,24 @@ func (s *SettingsService) GetSettingsState(ctx context.Context) SettingsStateDTO
 			DownloadRateKB:     int(a.downloadRateKB),
 			RemoveWatermark:    a.removeWatermark,
 			AutoDeleteHistory:  a.autoDeleteHistory,
-			ConcurrencyAuto:         a.concurrencyAutoFor("豆包"),
-			ConcurrencyMax:          a.concurrencyMaxFor("豆包"),
-			ConcurrencyAutoQianwen:  a.concurrencyAutoFor("千问"),
-			ConcurrencyMaxQianwen:   a.concurrencyMaxFor("千问"),
-			ConcurrencyAutoQwenIntl: a.concurrencyAutoFor("千问国际"),
-			ConcurrencyMaxQwenIntl:  a.concurrencyMaxFor("千问国际"),
-			ConcurrencyAutoGemini:   a.concurrencyAutoFor("Gemini"),
-			ConcurrencyMaxGemini:    a.concurrencyMaxFor("Gemini"),
-			ConcurrencyAutoJimeng:   a.concurrencyAutoFor("即梦"),
-			ConcurrencyMaxJimeng:    a.concurrencyMaxFor("即梦"),
+			ConcurrencyAuto:         a.concurrencyAutoFor(provider.NameDoubao),
+			ConcurrencyMax:          a.concurrencyMaxFor(provider.NameDoubao),
+			ConcurrencyAutoQianwen:  a.concurrencyAutoFor(provider.NameQianwen),
+			ConcurrencyMaxQianwen:   a.concurrencyMaxFor(provider.NameQianwen),
+			ConcurrencyAutoQwenIntl: a.concurrencyAutoFor(provider.NameQwenIntl),
+			ConcurrencyMaxQwenIntl:  a.concurrencyMaxFor(provider.NameQwenIntl),
+			ConcurrencyAutoGemini:   a.concurrencyAutoFor(provider.NameGemini),
+			ConcurrencyMaxGemini:    a.concurrencyMaxFor(provider.NameGemini),
+			ConcurrencyAutoJimeng:   a.concurrencyAutoFor(provider.NameJimeng),
+			ConcurrencyMaxJimeng:    a.concurrencyMaxFor(provider.NameJimeng),
 			SendStrategy:       a.sendStrategy,
 			RetryCount:         int(a.retryCount),
 			SendWait:           int(a.sendWait),
 			DailyCapDoubao:     a.shownDailyCap(),
-			DailyCapQianwen:    a.shownDailyCapFor("千问"),
-			DailyCapQwenIntl:   a.shownDailyCapFor("千问国际"),
-			DailyCapGemini:     a.shownDailyCapFor("Gemini"),
-			DailyCapJimeng:     a.shownDailyCapFor("即梦"),
+			DailyCapQianwen:    a.shownDailyCapFor(provider.NameQianwen),
+			DailyCapQwenIntl:   a.shownDailyCapFor(provider.NameQwenIntl),
+			DailyCapGemini:     a.shownDailyCapFor(provider.NameGemini),
+			DailyCapJimeng:     a.shownDailyCapFor(provider.NameJimeng),
 			WaitBefore:         int(a.waitBefore),
 			WaitResult:         a.waitResult,
 			WaitResultSeconds:  int(a.waitResultS),
@@ -151,168 +152,125 @@ func (s *SettingsService) GetSettingsState(ctx context.Context) SettingsStateDTO
 	return out
 }
 
+func (a *App) setProviderSettingField(sf provider.SettingField, value string) {
+	cfg := a.providerCfg(sf.Provider.ID)
+	switch sf.Kind {
+	case provider.SettingConcurrencyAuto:
+		cfg.concurrencyAuto = value == "true" || value == "1"
+		if a.engine != nil {
+			a.engine.SetConcurrency(sf.Provider.Name, a.taskConcurrencyFor(sf.Provider.Name))
+		}
+	case provider.SettingConcurrencyMax:
+		cfg.concurrencyMax = clampInt(parseIntDefault(value, tasks.PlatformInFlight), tasks.PlatformInFlight, tasks.MaxPlatformInFlight)
+		if a.engine != nil {
+			a.engine.SetConcurrency(sf.Provider.Name, a.taskConcurrencyFor(sf.Provider.Name))
+		}
+	case provider.SettingDailyCap:
+		cfg.dailyCap = clampInt(parseIntDefault(value, 0), 0, 200)
+		cfg.dailyCapSet = true
+	}
+}
+
 func (a *App) setSettingFieldInternal(field, value string) {
-	switch field {
-	case "tab":
-		a.settingsTab = clampInt(parseIntDefault(value, 0), 0, 3)
-	case "outputPath":
-		a.outputPath = strings.TrimSpace(value)
-	case "genAutoNumber":
-		a.genAutoNumber = value == "true" || value == "1"
-	case "washAutoNumber":
-		a.washAutoNumber = value == "true" || value == "1"
-	case "numPrefix":
-		a.numPrefix = value
-	case "numStart":
-		a.numStart = float64(clampInt(parseIntDefault(value, 1), 0, 9_000_000_000_000_000))
-	case "numWidth":
-		a.numWidth = float64(clampInt(parseIntDefault(value, 0), 0, 16))
-	case "dlDir":
-		a.dlDir = strings.TrimSpace(value)
-	case "downloadConc":
-		a.downloadConc = float64(clampInt(parseIntDefault(value, 4), 1, 8))
-	case "downloadRetries":
-		a.downloadRetries = float64(clampInt(parseIntDefault(value, 1), 0, 10))
-	case "downloadRateKB", "downloadRateKb":
-		a.downloadRateKB = float64(clampInt(parseIntDefault(value, 0), 0, 102400))
-	case "removeWatermark":
-		a.removeWatermark = value == "true" || value == "1"
-	case "autoDeleteHistory":
-		a.autoDeleteHistory = value == "true" || value == "1"
-	case "concurrencyAuto", "concurrencyAutoDoubao":
-		a.concurrencyAuto = value == "true" || value == "1"
-		if a.engine != nil {
-			a.engine.SetConcurrency("豆包", a.taskConcurrencyFor("豆包"))
+	emitBrowsers := false
+	if sf, ok := provider.ParseSettingField(field); ok {
+		a.setProviderSettingField(sf, value)
+		emitBrowsers = true
+	} else {
+		switch field {
+		case "tab":
+			a.settingsTab = clampInt(parseIntDefault(value, 0), 0, 3)
+		case "outputPath":
+			a.outputPath = strings.TrimSpace(value)
+		case "genAutoNumber":
+			a.genAutoNumber = value == "true" || value == "1"
+		case "washAutoNumber":
+			a.washAutoNumber = value == "true" || value == "1"
+		case "numPrefix":
+			a.numPrefix = value
+		case "numStart":
+			a.numStart = float64(clampInt(parseIntDefault(value, 1), 0, 9_000_000_000_000_000))
+		case "numWidth":
+			a.numWidth = float64(clampInt(parseIntDefault(value, 0), 0, 16))
+		case "dlDir":
+			a.dlDir = strings.TrimSpace(value)
+		case "downloadConc":
+			a.downloadConc = float64(clampInt(parseIntDefault(value, 4), 1, 8))
+		case "downloadRetries":
+			a.downloadRetries = float64(clampInt(parseIntDefault(value, 1), 0, 10))
+		case "downloadRateKB", "downloadRateKb":
+			a.downloadRateKB = float64(clampInt(parseIntDefault(value, 0), 0, 102400))
+		case "removeWatermark":
+			a.removeWatermark = value == "true" || value == "1"
+		case "autoDeleteHistory":
+			a.autoDeleteHistory = value == "true" || value == "1"
+		case "sendStrategy":
+			a.sendStrategy = pickStr(value, "顺序循环", []string{"顺序循环", "随机循环"})
+		case "retryCount":
+			a.retryCount = float64(clampInt(parseIntDefault(value, 0), 0, 20))
+		case "sendWait":
+			a.sendWait = float64(clampInt(parseIntDefault(value, 0), 0, 600))
+		case "waitBefore":
+			a.waitBefore = float64(clampInt(parseIntDefault(value, 0), 0, 60))
+		case "waitResult":
+			a.waitResult = value == "true" || value == "1"
+		case "waitResultSeconds":
+			a.waitResultS = float64(clampInt(parseIntDefault(value, 60), 10, 1800))
+		case "taskSwitch":
+			a.taskSwitch = value == "true" || value == "1"
+		case "switchCount":
+			a.switchCount = float64(clampInt(parseIntDefault(value, 1), 1, 9999))
+		case "startBrowserIdx":
+			a.startBrowserIdx = float64(clampInt(parseIntDefault(value, 1), 1, 999))
+		case "taskBrowserVisible":
+			vis := value == "true" || value == "1"
+			if a.store != nil {
+				a.store.SetInt(settingTaskBrowserVisible, boolInt(vis))
+			}
+			if a.manager != nil {
+				a.manager.SetTaskVisible(vis)
+			}
+		case "riskyWords":
+			a.riskyWords = value
+		case "resetRiskyWords":
+			a.riskyWords = tasks.RiskySetting()
+		case "proxyCustom":
+			a.proxyCustom = value == "true" || value == "1"
+			a.persistProxy()
+			emitBrowsers = true
+		case "proxyURL", "proxyUrl":
+			a.proxyURL = strings.TrimSpace(value)
+			a.persistProxy()
+			emitBrowsers = true
+		case "captchaEnabled":
+			a.captchaEnabled = value == "true" || value == "1"
+		case "captchaBackend":
+			a.captchaBackend = pickStr(value, "free", []string{"free", "custom", "ikunocr"})
+			a.captchaChoice = a.captchaBackend
+		case "customURL", "customUrl":
+			a.customURL = value
+		case "customKey":
+			a.customKey = value
+		case "customModel":
+			a.customModel = value
+		case "ikunocrKey":
+			a.ikunocrKey = value
+		case "kernelAutoUpdate":
+			if a.store != nil {
+				a.store.SetInt(settingKernelAutoUpdate, boolInt(value == "true" || value == "1"))
+			}
+		case "autoCheck":
+			a.autoCheck = value == "true" || value == "1"
+			a.persistUpdatePrefs()
+		case "updateMirror":
+			a.updateMirror = strings.TrimSpace(value)
+			a.persistUpdatePrefs()
+		case "dotMatrixEffect":
+			a.dotMatrixEffect = normalizeDotMatrixEffect(value)
 		}
-	case "concurrencyMax", "concurrencyMaxDoubao":
-		a.concurrencyMax = float64(clampInt(parseIntDefault(value, tasks.PlatformInFlight), tasks.PlatformInFlight, tasks.MaxPlatformInFlight))
-		if a.engine != nil {
-			a.engine.SetConcurrency("豆包", a.taskConcurrencyFor("豆包"))
-		}
-	case "concurrencyAutoQianwen":
-		a.concurrencyAutoQianwen = value == "true" || value == "1"
-		if a.engine != nil {
-			a.engine.SetConcurrency("千问", a.taskConcurrencyFor("千问"))
-		}
-	case "concurrencyMaxQianwen":
-		a.concurrencyMaxQianwen = float64(clampInt(parseIntDefault(value, tasks.PlatformInFlight), tasks.PlatformInFlight, tasks.MaxPlatformInFlight))
-		if a.engine != nil {
-			a.engine.SetConcurrency("千问", a.taskConcurrencyFor("千问"))
-		}
-	case "concurrencyAutoQwenIntl":
-		a.concurrencyAutoQwenIntl = value == "true" || value == "1"
-		if a.engine != nil {
-			a.engine.SetConcurrency("千问国际", a.taskConcurrencyFor("千问国际"))
-		}
-	case "concurrencyMaxQwenIntl":
-		a.concurrencyMaxQwenIntl = float64(clampInt(parseIntDefault(value, tasks.PlatformInFlight), tasks.PlatformInFlight, tasks.MaxPlatformInFlight))
-		if a.engine != nil {
-			a.engine.SetConcurrency("千问国际", a.taskConcurrencyFor("千问国际"))
-		}
-	case "concurrencyAutoGemini":
-		a.concurrencyAutoGemini = value == "true" || value == "1"
-		if a.engine != nil {
-			a.engine.SetConcurrency("Gemini", a.taskConcurrencyFor("Gemini"))
-		}
-	case "concurrencyMaxGemini":
-		a.concurrencyMaxGemini = float64(clampInt(parseIntDefault(value, tasks.PlatformInFlight), tasks.PlatformInFlight, tasks.MaxPlatformInFlight))
-		if a.engine != nil {
-			a.engine.SetConcurrency("Gemini", a.taskConcurrencyFor("Gemini"))
-		}
-	case "concurrencyAutoJimeng":
-		a.concurrencyAutoJimeng = value == "true" || value == "1"
-		if a.engine != nil {
-			a.engine.SetConcurrency("即梦", a.taskConcurrencyFor("即梦"))
-		}
-	case "concurrencyMaxJimeng":
-		a.concurrencyMaxJimeng = float64(clampInt(parseIntDefault(value, tasks.PlatformInFlight), tasks.PlatformInFlight, tasks.MaxPlatformInFlight))
-		if a.engine != nil {
-			a.engine.SetConcurrency("即梦", a.taskConcurrencyFor("即梦"))
-		}
-	case "sendStrategy":
-		a.sendStrategy = pickStr(value, "顺序循环", []string{"顺序循环", "随机循环"})
-	case "retryCount":
-		a.retryCount = float64(clampInt(parseIntDefault(value, 0), 0, 20))
-	case "sendWait":
-		a.sendWait = float64(clampInt(parseIntDefault(value, 0), 0, 600))
-	case "dailyCapDoubao":
-		a.dailyCap = float64(clampInt(parseIntDefault(value, 0), 0, 200))
-		a.dailyCapSet = true
-	case "dailyCapQianwen":
-		a.dailyCapQianwen = float64(clampInt(parseIntDefault(value, 0), 0, 200))
-		a.dailyCapQianwenSet = true
-	case "dailyCapQwenIntl":
-		a.dailyCapQwenIntl = float64(clampInt(parseIntDefault(value, 0), 0, 200))
-		a.dailyCapQwenIntlSet = true
-	case "dailyCapGemini":
-		a.dailyCapGemini = float64(clampInt(parseIntDefault(value, 0), 0, 200))
-		a.dailyCapGeminiSet = true
-	case "dailyCapJimeng":
-		a.dailyCapJimeng = float64(clampInt(parseIntDefault(value, 0), 0, 200))
-		a.dailyCapJimengSet = true
-	case "waitBefore":
-		a.waitBefore = float64(clampInt(parseIntDefault(value, 0), 0, 60))
-	case "waitResult":
-		a.waitResult = value == "true" || value == "1"
-	case "waitResultSeconds":
-		a.waitResultS = float64(clampInt(parseIntDefault(value, 60), 10, 1800))
-	case "taskSwitch":
-		a.taskSwitch = value == "true" || value == "1"
-	case "switchCount":
-		a.switchCount = float64(clampInt(parseIntDefault(value, 1), 1, 9999))
-	case "startBrowserIdx":
-		a.startBrowserIdx = float64(clampInt(parseIntDefault(value, 1), 1, 999))
-	case "taskBrowserVisible":
-		vis := value == "true" || value == "1"
-		if a.store != nil {
-			a.store.SetInt(settingTaskBrowserVisible, boolInt(vis))
-		}
-		if a.manager != nil {
-			a.manager.SetTaskVisible(vis)
-		}
-	case "riskyWords":
-		a.riskyWords = value
-	case "resetRiskyWords":
-		a.riskyWords = tasks.RiskySetting()
-	case "proxyCustom":
-		a.proxyCustom = value == "true" || value == "1"
-		a.persistProxy()
-	case "proxyURL", "proxyUrl":
-		a.proxyURL = strings.TrimSpace(value)
-		a.persistProxy()
-	case "captchaEnabled":
-		a.captchaEnabled = value == "true" || value == "1"
-	case "captchaBackend":
-		a.captchaBackend = pickStr(value, "free", []string{"free", "custom", "ikunocr"})
-		a.captchaChoice = a.captchaBackend
-	case "customURL", "customUrl":
-		a.customURL = value
-	case "customKey":
-		a.customKey = value
-	case "customModel":
-		a.customModel = value
-	case "ikunocrKey":
-		a.ikunocrKey = value
-	case "kernelAutoUpdate":
-		if a.store != nil {
-			a.store.SetInt(settingKernelAutoUpdate, boolInt(value == "true" || value == "1"))
-		}
-	case "autoCheck":
-		a.autoCheck = value == "true" || value == "1"
-		a.persistUpdatePrefs()
-	case "updateMirror":
-		a.updateMirror = strings.TrimSpace(value)
-		a.persistUpdatePrefs()
-	case "dotMatrixEffect":
-		a.dotMatrixEffect = normalizeDotMatrixEffect(value)
 	}
 	a.saveSettings()
-	if field == "proxyCustom" || field == "proxyURL" || field == "proxyUrl" ||
-		field == "concurrencyAuto" || field == "concurrencyAutoDoubao" || field == "concurrencyMax" || field == "concurrencyMaxDoubao" ||
-		field == "concurrencyAutoQianwen" || field == "concurrencyMaxQianwen" ||
-		field == "concurrencyAutoGemini" || field == "concurrencyMaxGemini" ||
-		field == "concurrencyAutoJimeng" || field == "concurrencyMaxJimeng" ||
-		field == "dailyCapDoubao" || field == "dailyCapQianwen" || field == "dailyCapQwenIntl" || field == "dailyCapGemini" || field == "dailyCapJimeng" {
+	if emitBrowsers {
 		a.emit("settings", "shell", "workbench", "browsers")
 		return
 	}

@@ -8,6 +8,7 @@ import (
 
 	"github.com/xxww0098/tulai/internal/captcha"
 	"github.com/xxww0098/tulai/internal/logging"
+	"github.com/xxww0098/tulai/internal/provider"
 	"github.com/xxww0098/tulai/internal/store"
 	"github.com/xxww0098/tulai/internal/strategy"
 )
@@ -113,13 +114,17 @@ func (e *Engine) noteFault(id int64, kind faultKind, err error, now time.Time) {
 	}
 	e.store.UpdateBrowserHealth(id, health, until, msg)
 	if prev != nil {
-		if kind == faultQuota && (prev.Platform == "千问" || prev.Platform == "Gemini" || prev.Platform == "即梦") {
-			// 即梦若已同步且余分不足当前清晰度单价（如 4K 需 2 分但余 1 分），保留真实余分，不强行清零。
-			if prev.Platform != "即梦" || !prev.QuotaSynced() || prev.CreditsRemain <= 0 || prev.CreditsRemain >= e.jimengCreditCostFor(*prev) {
-				e.store.MarkBrowserCreditsExhausted(id, now)
+		if spec, ok := provider.ByName(prev.Platform); ok && spec.QuotaTracked {
+			if spec.ID == provider.Doubao {
+				if kind == faultQuota || kind == faultRate {
+					e.store.MarkBrowserPlatformLimited(id, msg, until, now)
+				}
+			} else if kind == faultQuota {
+				// 即梦若已同步且余分不足当前清晰度单价（如 4K 需 2 分但余 1 分），保留真实余分，不强行清零。
+				if spec.ID != provider.Jimeng || !prev.QuotaSynced() || prev.CreditsRemain <= 0 || prev.CreditsRemain >= e.jimengCreditCostFor(*prev) {
+					e.store.MarkBrowserCreditsExhausted(id, now)
+				}
 			}
-		} else if (kind == faultQuota || kind == faultRate) && prev.Platform == "豆包" {
-			e.store.MarkBrowserPlatformLimited(id, msg, until, now)
 		}
 	}
 	if kind == faultQuota && (prev == nil || prev.Health != store.HealthExhausted || prev.CoolUntil != until) {

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/xxww0098/tulai/internal/logging"
+	"github.com/xxww0098/tulai/internal/provider"
 )
 
 // CoreService exposes shell, logging, desktop OS helpers, onboarding wizard,
@@ -157,19 +158,18 @@ type WizardStateDTO struct {
 }
 
 func defaultPlatformNavs() []PlatformNavDTO {
-	return []PlatformNavDTO{
-		{ID: "doubao", Name: "豆包"},
-		{ID: "qianwen", Name: "千问"},
-		{ID: "qwen_intl", Name: "千问国际"},
-		{ID: "gemini", Name: "Gemini"},
-		{ID: "jimeng", Name: "即梦"},
+	all := provider.All()
+	out := make([]PlatformNavDTO, 0, len(all))
+	for _, spec := range all {
+		out = append(out, PlatformNavDTO{ID: string(spec.ID), Name: spec.Name})
 	}
+	return out
 }
 
 func (a *App) buildShellState() ShellStateDTO {
 	if a == nil {
 		return ShellStateDTO{
-			Platform:        "豆包",
+			Platform:        provider.NameDoubao,
 			Platforms:       defaultPlatformNavs(),
 			Version:         currentVersion(),
 			OS:              runtime.GOOS,

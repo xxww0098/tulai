@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/xxww0098/tulai/internal/provider"
 	"github.com/xxww0098/tulai/internal/store"
 )
 
@@ -209,26 +210,14 @@ func effectiveExitKey(accountProxy, globalProxy string) (string, bool) {
 func managedPlatforms(raw string) map[string]struct{} {
 	var out map[string]struct{}
 	for _, part := range strings.Split(raw, ",") {
-		canonical := ""
-		switch strings.ToLower(strings.TrimSpace(part)) {
-		case "豆包":
-			canonical = "豆包"
-		case "千问":
-			canonical = "千问"
-		case "千问国际":
-			canonical = "千问国际"
-		case "gemini":
-			canonical = "Gemini"
-		case "即梦", "jimeng":
-			canonical = "即梦"
-		}
-		if canonical == "" {
+		spec, ok := provider.Lookup(part)
+		if !ok {
 			continue
 		}
 		if out == nil {
 			out = map[string]struct{}{}
 		}
-		out[canonical] = struct{}{}
+		out[spec.Name] = struct{}{}
 	}
 	return out
 }

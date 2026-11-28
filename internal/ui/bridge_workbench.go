@@ -12,6 +12,7 @@ import (
 	"github.com/xxww0098/tulai/internal/browser"
 	"github.com/xxww0098/tulai/internal/logging"
 	"github.com/xxww0098/tulai/internal/prompts"
+	"github.com/xxww0098/tulai/internal/provider"
 	"github.com/xxww0098/tulai/internal/store"
 	"github.com/xxww0098/tulai/internal/tasks"
 )
@@ -587,11 +588,11 @@ func (a *App) buildWorkbenchState() WorkbenchStateDTO {
 		BatchMode:        a.batchMode,
 		Platform:         selectedPlatform,
 		Platforms:        planPlatforms,
-		Doubao:           a.platDoubao,
-		Qianwen:          a.platQianwen,
-		QwenIntl:         a.platQwenIntl,
-		Gemini:           a.platGemini,
-		Jimeng:           a.platJimeng,
+		Doubao:           a.stageEnabled(provider.NameDoubao),
+		Qianwen:          a.stageEnabled(provider.NameQianwen),
+		QwenIntl:         a.stageEnabled(provider.NameQwenIntl),
+		Gemini:           a.stageEnabled(provider.NameGemini),
+		Jimeng:           a.stageEnabled(provider.NameJimeng),
 		Prompts:          a.prompts,
 		PromptChoice:     curChoice,
 		PromptOptions:    optLabels,

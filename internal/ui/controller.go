@@ -32,6 +32,7 @@ import (
 	"github.com/xxww0098/tulai/internal/images"
 	"github.com/xxww0098/tulai/internal/logging"
 	"github.com/xxww0098/tulai/internal/prompts"
+	"github.com/xxww0098/tulai/internal/provider"
 	"github.com/xxww0098/tulai/internal/store"
 	"github.com/xxww0098/tulai/internal/strategy"
 	"github.com/xxww0098/tulai/internal/tasks"
@@ -112,6 +113,15 @@ type workspaceSlot struct {
 	page     int
 }
 
+type providerConfig struct {
+	selected        bool
+	concurrencyAuto bool
+	concurrencyMax  int
+	dailyCap        int
+	dailyCapSet     bool
+	output          outputSizePrefs
+}
+
 type platformWorkspace struct {
 	pages               map[int]pageState
 	batchMode           int
@@ -187,34 +197,10 @@ type App struct {
 	runtimeAt        time.Time
 	runtimeReady     bool
 
-	platDoubao              bool
-	platQianwen             bool
-	platQwenIntl            bool
-	platGemini              bool
-	platJimeng              bool
+	providers               map[provider.ID]*providerConfig
 	sendStrategy            string
-	concurrencyAuto         bool
-	concurrencyMax          float64
-	concurrencyAutoQianwen  bool
-	concurrencyMaxQianwen   float64
-	concurrencyAutoQwenIntl bool
-	concurrencyMaxQwenIntl  float64
-	concurrencyAutoGemini   bool
-	concurrencyMaxGemini    float64
-	concurrencyAutoJimeng   bool
-	concurrencyMaxJimeng    float64
 	retryCount              float64
 	sendWait                float64
-	dailyCap                float64
-	dailyCapSet             bool
-	dailyCapQianwen         float64
-	dailyCapQianwenSet      bool
-	dailyCapQwenIntl        float64
-	dailyCapQwenIntlSet     bool
-	dailyCapGemini          float64
-	dailyCapGeminiSet       bool
-	dailyCapJimeng          float64
-	dailyCapJimengSet       bool
 	riskyWords              string
 	pickFile                func() (string, error)
 	waitBefore              float64
@@ -229,11 +215,6 @@ type App struct {
 	numPrefix               string
 	numStart                float64
 	numWidth                float64
-	doubaoOutput            outputSizePrefs
-	qianwenOutput           outputSizePrefs
-	qwenIntlOutput          outputSizePrefs
-	geminiOutput            outputSizePrefs
-	jimengOutput            outputSizePrefs
 	outputCaps              map[string]store.ProviderOutputCaps
 	outputCapsSyncing       map[string]bool
 	washStyle          string
@@ -1052,79 +1033,61 @@ func (a *App) loadSettings() {
 	a.browserBackend = browser.NormalizeStoredBackend(runtime.GOOS, s.Get("browser_backend"))
 	s.Set("browser_backend", a.browserBackend)
 	a.browserChoice = browser.ChoiceLabel(a.browserBackend)
-	chosenPlatform := "豆包"
+	chosenPlatform := provider.NameDoubao
 	for _, p := range s.Platforms() {
-		switch p {
-		case "豆包", "千问", "千问国际", "Gemini", "即梦":
-			chosenPlatform = p
-		default:
-			continue
+		if spec, ok := provider.ByName(p); ok {
+			chosenPlatform = spec.Name
+			break
 		}
-		break
 	}
 	a.setSinglePlatform(chosenPlatform)
 	a.platformAuto = false
 	a.sendStrategy = pickStr(s.Get("send_strategy"), "顺序循环", []string{"顺序循环", "随机循环"})
-	a.concurrencyAuto = s.GetInt("concurrency") != 1
-	if raw := strings.TrimSpace(s.Get("concurrency_max")); raw == "" {
-		a.concurrencyMax = float64(tasks.PlatformInFlight)
+
+	doubaoSpec := provider.MustByID(provider.Doubao)
+	doubaoCfg := a.providerCfg(provider.Doubao)
+	doubaoCfg.concurrencyAuto = s.GetInt(doubaoSpec.ConcurrencySettingKey) != 1
+	if raw := strings.TrimSpace(s.Get(doubaoSpec.ConcurrencyMaxSettingKey)); raw == "" {
+		doubaoCfg.concurrencyMax = tasks.PlatformInFlight
 	} else {
-		a.concurrencyMax = float64(clampInt(s.GetInt("concurrency_max"), tasks.PlatformInFlight, tasks.MaxPlatformInFlight))
+		doubaoCfg.concurrencyMax = clampInt(s.GetInt(doubaoSpec.ConcurrencyMaxSettingKey), tasks.PlatformInFlight, tasks.MaxPlatformInFlight)
 	}
-	if raw := strings.TrimSpace(s.Get("concurrency_qianwen")); raw == "" {
-		a.concurrencyAutoQianwen = a.concurrencyAuto
-	} else {
-		a.concurrencyAutoQianwen = s.GetInt("concurrency_qianwen") != 1
-	}
-	if raw := strings.TrimSpace(s.Get("concurrency_max_qianwen")); raw == "" {
-		a.concurrencyMaxQianwen = a.concurrencyMax
-	} else {
-		a.concurrencyMaxQianwen = float64(clampInt(s.GetInt("concurrency_max_qianwen"), tasks.PlatformInFlight, tasks.MaxPlatformInFlight))
-	}
-	if raw := strings.TrimSpace(s.Get("concurrency_qwen_intl")); raw == "" {
-		a.concurrencyAutoQwenIntl = a.concurrencyAuto
-	} else {
-		a.concurrencyAutoQwenIntl = s.GetInt("concurrency_qwen_intl") != 1
-	}
-	if raw := strings.TrimSpace(s.Get("concurrency_max_qwen_intl")); raw == "" {
-		a.concurrencyMaxQwenIntl = a.concurrencyMax
-	} else {
-		a.concurrencyMaxQwenIntl = float64(clampInt(s.GetInt("concurrency_max_qwen_intl"), tasks.PlatformInFlight, tasks.MaxPlatformInFlight))
-	}
-	if raw := strings.TrimSpace(s.Get("concurrency_gemini")); raw == "" {
-		a.concurrencyAutoGemini = a.concurrencyAuto
-	} else {
-		a.concurrencyAutoGemini = s.GetInt("concurrency_gemini") != 1
-	}
-	if raw := strings.TrimSpace(s.Get("concurrency_max_gemini")); raw == "" {
-		a.concurrencyMaxGemini = a.concurrencyMax
-	} else {
-		a.concurrencyMaxGemini = float64(clampInt(s.GetInt("concurrency_max_gemini"), tasks.PlatformInFlight, tasks.MaxPlatformInFlight))
-	}
-	if raw := strings.TrimSpace(s.Get("concurrency_jimeng")); raw == "" {
-		a.concurrencyAutoJimeng = a.concurrencyAuto
-	} else {
-		a.concurrencyAutoJimeng = s.GetInt("concurrency_jimeng") != 1
-	}
-	if raw := strings.TrimSpace(s.Get("concurrency_max_jimeng")); raw == "" {
-		a.concurrencyMaxJimeng = a.concurrencyMax
-	} else {
-		a.concurrencyMaxJimeng = float64(clampInt(s.GetInt("concurrency_max_jimeng"), tasks.PlatformInFlight, tasks.MaxPlatformInFlight))
+	for _, spec := range provider.All() {
+		if spec.ID == provider.Doubao {
+			continue
+		}
+		cfg := a.providerCfg(spec.ID)
+		if raw := strings.TrimSpace(s.Get(spec.ConcurrencySettingKey)); raw == "" {
+			cfg.concurrencyAuto = doubaoCfg.concurrencyAuto
+		} else {
+			cfg.concurrencyAuto = s.GetInt(spec.ConcurrencySettingKey) != 1
+		}
+		if raw := strings.TrimSpace(s.Get(spec.ConcurrencyMaxSettingKey)); raw == "" {
+			cfg.concurrencyMax = doubaoCfg.concurrencyMax
+		} else {
+			cfg.concurrencyMax = clampInt(s.GetInt(spec.ConcurrencyMaxSettingKey), tasks.PlatformInFlight, tasks.MaxPlatformInFlight)
+		}
 	}
 	a.retryCount = float64(clampInt(s.GetInt("retry_count"), 0, 20))
 	a.sendWait = float64(clampInt(s.GetInt("send_wait_seconds"), 0, 600))
-	a.dailyCap = float64(clampInt(s.GetInt("daily_cap"), 0, 200))
-	a.dailyCapSet = true
-	capOr := func(key string, fallback float64) (float64, bool) {
-		if strings.TrimSpace(s.Get(key)) == "" {
-			return fallback, true
+	doubaoCfg.dailyCap = clampInt(s.GetInt(doubaoSpec.DailyCapSettingKey), 0, 200)
+	doubaoCfg.dailyCapSet = true
+	for _, spec := range provider.All() {
+		if spec.ID == provider.Doubao {
+			continue
 		}
-		return float64(clampInt(s.GetInt(key), 0, 200)), true
+		cfg := a.providerCfg(spec.ID)
+		fallback := spec.DefaultDailyCap
+		if spec.ID == provider.Qianwen {
+			fallback = doubaoCfg.dailyCap
+		}
+		if strings.TrimSpace(s.Get(spec.DailyCapSettingKey)) == "" {
+			cfg.dailyCap = fallback
+		} else {
+			cfg.dailyCap = clampInt(s.GetInt(spec.DailyCapSettingKey), 0, 200)
+		}
+		cfg.dailyCapSet = true
 	}
-	a.dailyCapQianwen, a.dailyCapQianwenSet = capOr("daily_cap_qianwen", a.dailyCap)
-	a.dailyCapQwenIntl, a.dailyCapQwenIntlSet = capOr("daily_cap_qwen_intl", 100)
-	a.dailyCapGemini, a.dailyCapGeminiSet = capOr("daily_cap_gemini", 100)
-	a.dailyCapJimeng, a.dailyCapJimengSet = capOr("daily_cap_jimeng", 100)
 	a.riskyWords = s.Get("risky_words")
 	if strings.TrimSpace(a.riskyWords) == "" {
 		a.riskyWords = tasks.RiskySetting()
@@ -1203,19 +1166,13 @@ func (a *App) loadSettings() {
 
 	a.loadDismissedSharedExitHints(s)
 	a.refreshBrowsers()
-	a.newBrowserPlat = "豆包"
+	a.newBrowserPlat = provider.NameDoubao
 	a.logs = logging.Log.Entries()
 
-	a.loadPlatformWorkspaceFromStore("豆包", s)
-	a.loadPlatformWorkspaceFromStore("千问", s)
-	a.loadPlatformWorkspaceFromStore("千问国际", s)
-	a.loadPlatformWorkspaceFromStore("Gemini", s)
-	a.loadPlatformWorkspaceFromStore("即梦", s)
-	a.platDoubao = false
-	a.platQianwen = false
-	a.platQwenIntl = false
-	a.platGemini = false
-	a.platJimeng = false
+	for _, spec := range provider.All() {
+		a.loadPlatformWorkspaceFromStore(spec.Name, s)
+	}
+	a.clearSelectedProviders()
 	a.setSinglePlatform(chosenPlatform)
 	if ws, ok := a.platformSpaces[chosenPlatform]; ok {
 		a.restorePlatformWorkspace(ws, chosenPlatform)
@@ -1242,11 +1199,11 @@ func (a *App) loadPlatformWorkspaceFromStore(platform string, s *store.Store) {
 	if a.platformSpaces == nil {
 		a.platformSpaces = map[string]platformWorkspace{}
 	}
-	a.platDoubao = platform == "豆包"
-	a.platQianwen = platform == "千问"
-	a.platQwenIntl = platform == "千问国际"
-	a.platGemini = platform == "Gemini"
-	a.platJimeng = platform == "即梦"
+	if spec, ok := provider.ByName(platform); ok {
+		a.selectOnlyProvider(spec.ID)
+	} else {
+		a.clearSelectedProviders()
+	}
 	a.statePage = pageHome
 	a.tab = pageHome
 	a.restorePlatformWorkspace(defaultPlatformWorkspace(platform), platform)
@@ -1356,23 +1313,15 @@ func (a *App) saveSettings() {
 	s.SetPlatforms(a.selectedPlatforms())
 	s.SetInt("platform_auto", boolInt(a.platformAuto))
 	s.Set("send_strategy", a.sendStrategy)
-	s.SetInt("concurrency", a.taskConcurrencyFor("豆包"))
-	s.SetInt("concurrency_max", a.concurrencyMaxFor("豆包"))
-	s.SetInt("concurrency_qianwen", a.taskConcurrencyFor("千问"))
-	s.SetInt("concurrency_max_qianwen", a.concurrencyMaxFor("千问"))
-	s.SetInt("concurrency_qwen_intl", a.taskConcurrencyFor("千问国际"))
-	s.SetInt("concurrency_max_qwen_intl", a.concurrencyMaxFor("千问国际"))
-	s.SetInt("concurrency_gemini", a.taskConcurrencyFor("Gemini"))
-	s.SetInt("concurrency_max_gemini", a.concurrencyMaxFor("Gemini"))
-	s.SetInt("concurrency_jimeng", a.taskConcurrencyFor("即梦"))
-	s.SetInt("concurrency_max_jimeng", a.concurrencyMaxFor("即梦"))
+	for _, spec := range provider.All() {
+		s.SetInt(spec.ConcurrencySettingKey, a.taskConcurrencyFor(spec.Name))
+		s.SetInt(spec.ConcurrencyMaxSettingKey, a.concurrencyMaxFor(spec.Name))
+	}
 	s.SetInt("retry_count", int(a.retryCount))
 	s.SetInt("send_wait_seconds", int(a.sendWait))
-	s.SetInt("daily_cap", a.shownDailyCap())
-	s.SetInt("daily_cap_qianwen", a.shownDailyCapFor("千问"))
-	s.SetInt("daily_cap_qwen_intl", a.shownDailyCapFor("千问国际"))
-	s.SetInt("daily_cap_gemini", a.shownDailyCapFor("Gemini"))
-	s.SetInt("daily_cap_jimeng", a.shownDailyCapFor("即梦"))
+	for _, spec := range provider.All() {
+		s.SetInt(spec.DailyCapSettingKey, a.shownDailyCapFor(spec.Name))
+	}
 	words := a.riskyWords
 	if strings.TrimSpace(words) == "" {
 		words = tasks.RiskySetting()
@@ -1456,11 +1405,9 @@ func (a *App) saveSettings() {
 			s.Set("source_images", joinPaths(sourcePaths(gen.sources)))
 		}
 	}
-	savePlatformMeta("豆包")
-	savePlatformMeta("千问")
-	savePlatformMeta("千问国际")
-	savePlatformMeta("Gemini")
-	savePlatformMeta("即梦")
+	for _, spec := range provider.All() {
+		savePlatformMeta(spec.Name)
+	}
 	s.Set("user_prompts", prompts.FormatUser(a.userPrompts))
 	s.Set("prompt_suffix", a.promptSuffix)
 	s.SetInt("use_suffix", boolInt(a.useSuffix))
@@ -1479,13 +1426,13 @@ func (a *App) saveSettings() {
 	s.Set(settingDotMatrixEffect, a.resolvedDotMatrixEffect())
 	a.saveImageEditSettings()
 	a.savePromptParts()
-	for _, plat := range []string{"豆包", "千问", "千问国际", "Gemini", "即梦"} {
-		if _, ok := a.workspaceSnapshotIfPresent(plat); !ok {
+	for _, spec := range provider.All() {
+		if _, ok := a.workspaceSnapshotIfPresent(spec.Name); !ok {
 			continue
 		}
-		a.persistWorkspaceFor(plat, pageHome)
-		a.persistWorkspaceFor(plat, pageWash)
-		a.persistWorkspaceFor(plat, pageFission)
+		a.persistWorkspaceFor(spec.Name, pageHome)
+		a.persistWorkspaceFor(spec.Name, pageWash)
+		a.persistWorkspaceFor(spec.Name, pageFission)
 	}
 	a.saveDownloadRecords()
 }
@@ -1575,8 +1522,10 @@ func (a *App) numberingFor(page int) tasks.Numbering {
 
 func (a *App) taskOptions(platforms, promptList, paths []string) tasks.Options {
 	concPlatform := a.selectedPlatform()
-	if len(platforms) == 1 && (platforms[0] == "豆包" || platforms[0] == "千问" || platforms[0] == "千问国际" || platforms[0] == "Gemini" || platforms[0] == "即梦") {
-		concPlatform = platforms[0]
+	if len(platforms) == 1 {
+		if _, ok := provider.ByName(platforms[0]); ok {
+			concPlatform = platforms[0]
+		}
 	}
 	opts := tasks.Options{
 		Platforms:           platforms,
