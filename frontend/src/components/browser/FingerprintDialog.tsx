@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Button, Dialog, Input, Select } from "@/components/ui";
 import { Browser, formatCallError } from "@/lib/ipc";
+import { useEscapeHandler } from "@/lib/shortcuts";
 import type { BrowserFingerprintDTO } from "@/mygo";
 
 type Props = { id: number; name: string; onClose: () => void };
@@ -16,6 +17,11 @@ export function FingerprintDialog({ id, name, onClose }: Props) {
   const [value, setValue] = useState<BrowserFingerprintDTO | null>(null);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
+
+  const handleEscapeClose = useCallback(() => {
+    if (!saving) onClose();
+  }, [saving, onClose]);
+  useEscapeHandler("browser-fingerprint-dialog", true, handleEscapeClose, 40);
 
   useEffect(() => {
     let active = true;

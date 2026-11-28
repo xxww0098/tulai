@@ -17,6 +17,7 @@ import {
   type CropSyncScope,
   type EditSectionId,
 } from "@/components/imageedit/ImageEditInspector";
+import { ImageEditCanvasToolbar } from "@/components/imageedit/ImageEditCanvasToolbar";
 import {
   ImageEditStage,
   clampSplit,
@@ -31,8 +32,6 @@ import {
   Icon,
   IconButton,
   Progress,
-  Slider,
-  Switch,
   Tooltip,
   TooltipGroup,
 } from "@/components/ui";
@@ -895,115 +894,30 @@ export function ImageEditPage() {
             data-testid="edit-canvas"
             className="animate-tulai-panel-in bento-shadow flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-[16px] border border-darkroom-border bg-darkroom-bg"
           >
-            {/* Darkroom Toolbar */}
-            <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-darkroom-border bg-darkroom-bar px-3.5 py-2">
-              <TooltipGroup className="flex flex-wrap items-center gap-1.5">
-                <Tooltip content="缩小" shortcut="-" side="bottom">
-                  <IconButton
-                    icon="zoom-out"
-                    size={24}
-                    variant="ghost"
-                    aria-label="缩小"
-                    disabled={!st.hasSelection}
-                    onClick={() => handleZoomStep(0.8)}
-                    className="text-slate-300 hover:bg-slate-800 hover:text-white"
-                  />
-                </Tooltip>
-                <span
-                  data-testid="edit-zoom-label"
-                  className="tnum w-[44px] text-center text-xs font-medium text-slate-200"
-                >
-                  {`${Math.round(localZoom * 100)}%`}
-                </span>
-                <Tooltip content="放大" shortcut="+" side="bottom">
-                  <IconButton
-                    icon="zoom-in"
-                    size={24}
-                    variant="ghost"
-                    aria-label="放大"
-                    disabled={!st.hasSelection}
-                    onClick={() => handleZoomStep(1.25)}
-                    className="text-slate-300 hover:bg-slate-800 hover:text-white"
-                  />
-                </Tooltip>
-                <Button
-                  text="适应"
-                  size="xs"
-                  variant="ghost"
-                  disabled={!st.hasSelection}
-                  onClick={handleResetView}
-                  className="text-slate-300 hover:bg-slate-800 hover:text-white"
-                />
-
-                {st.hasSelection ? (
-                  <span
-                    data-testid="edit-dims-pill"
-                    className="tnum rounded-full border border-slate-700/70 bg-darkroom-surface px-2.5 py-0.5 text-[11px] text-slate-300"
-                  >
-                    {`${st.srcW}×${st.srcH} → ${st.outW || st.srcW}×${st.outH || st.srcH}`}
-                  </span>
-                ) : null}
-              </TooltipGroup>
-
-              <div className="flex items-center gap-2.5">
-                <div className="flex items-center gap-1.5">
-                  <Switch
-                    size="small"
-                    data-testid="edit-compare-switch"
-                    aria-label="原图对比"
-                    disabled={!st.hasSelection}
-                    checked={Boolean(st.compare)}
-                    onCheckedChange={(checked) =>
-                      void runAction(() =>
-                        ImageEdit.editSetField("compare", checked ? "true" : "false"),
-                      )
-                    }
-                  />
-                  <span className="text-xs text-slate-200 select-none">原图对比</span>
-                </div>
-
-                {st.compare ? (
-                  <div className="animate-tulai-banner-in flex items-center gap-1.5">
-                    <div className="w-[96px]">
-                      <Slider
-                        data-testid="edit-split-slider"
-                        aria-label="原图对比比例"
-                        min={5}
-                        max={95}
-                        step={1}
-                        value={effectiveSplit}
-                        onValueChange={handleSplitLive}
-                        onValueCommit={handleSplitCommit}
-                      />
-                    </div>
-                    <span
-                      data-testid="edit-split-value"
-                      className="tnum w-[30px] text-right text-[11px] text-slate-400"
-                    >
-                      {`${Math.round(effectiveSplit)}%`}
-                    </span>
-                  </div>
-                ) : null}
-
-                {files.length > 0 ? (
-                  <Tooltip content="网格批览" shortcut="G" side="bottom">
-                    <Button
-                      text="网格批览"
-                      size="xs"
-                      icon="layout-grid"
-                      variant="ghost"
-                      data-testid="edit-canvas-grid-btn"
-                      aria-label="进入网格批览"
-                      onClick={() => {
-                        clearHoverPreview();
-                        setViewMode("grid");
-                      }}
-                      className="text-slate-300 hover:bg-slate-800 hover:text-white"
-                    />
-                  </Tooltip>
-                ) : null}
-              </div>
-            </div>
+            <ImageEditCanvasToolbar
+              hasSelection={Boolean(st.hasSelection)}
+              localZoom={localZoom}
+              srcW={st.srcW}
+              srcH={st.srcH}
+              outW={st.outW}
+              outH={st.outH}
+              compare={Boolean(st.compare)}
+              effectiveSplit={effectiveSplit}
+              hasFiles={files.length > 0}
+              onZoomStep={handleZoomStep}
+              onResetView={handleResetView}
+              onToggleCompare={(checked) =>
+                void runAction(() =>
+                  ImageEdit.editSetField("compare", checked ? "true" : "false"),
+                )
+              }
+              onSplitLive={handleSplitLive}
+              onSplitCommit={handleSplitCommit}
+              onEnterGridMode={() => {
+                clearHoverPreview();
+                setViewMode("grid");
+              }}
+            />
 
             <ImageEditStage
               hasSelection={Boolean(st.hasSelection)}
