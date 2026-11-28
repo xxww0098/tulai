@@ -5,7 +5,7 @@
 ## 技术栈与运行环境
 
 - **后端与桌面壳**：Go `1.27.4`（`CGO_ENABLED=0`，见 [go.mod](go.mod)）+ [MyGo](https://mygo.run) `v0.10.0` WebView 框架（`go tool mygo`，配置在 [mygo.json](mygo.json)）+ 纯 Go SQLite（`modernc.org/sqlite`）。
-- **前端**：React 19 + Vite 6 + Tailwind CSS v4 + TypeScript 5（strict）+ Zustand + Radix UI + Vitest，包管理与脚本运行使用 `Bun`（见 [frontend/package.json](frontend/package.json)）。
+- **前端**：React 19 + Vite 8 + Tailwind CSS v4 + TypeScript 7（strict）+ Zustand + Radix UI + Vitest 5，包管理与脚本运行使用 `Bun`（见 [frontend/package.json](frontend/package.json)）。
 - **受管浏览器**：项目管理的 `Fingerprint`（基于 `adryfish/fingerprint-chromium` + 内置 Node/Playwright 私有 CDP 管道与隔离世界页面桥，同时承载网页账号与下载专用环境）。
 - **本地数据目录**：Windows 为 `%APPDATA%\tulai\`，macOS 为 `~/Library/Application Support/tulai/`，Linux 普通二进制为当前工作目录。Windows / macOS 的源码开发版与安装版共用应用数据目录，切勿在两个进程中同时打开同一账号资料目录。
 
@@ -112,6 +112,16 @@ Windows x64 打包使用 [build-windows.cmd](build-windows.cmd)（会先执行 `
 - **内置页面脚本与下载助手**：`extension/`（由 `extension/bundle.go` 嵌入桌面端，供受管 Fingerprint 通过私有 CDP 与隔离世界注入：`extension/refuse.js`、`extension/doubao/` 与 `extension/download/`，说明见 [extension/README.md](extension/README.md)）。
 - **自动化架构契约与文档**：[cmd/tulai/arch_contract_test.go](cmd/tulai/arch_contract_test.go)（Go 包依赖边界、前后端 Provider SSOT 一致性、生产卫生与 `os.Getenv` AST 白名单）、[internal/ui/arch_contract_test.go](internal/ui/arch_contract_test.go)（服务商设置分发与 `"browsers"` 主题推送）、[frontend/src/__tests__/architecture.test.ts](frontend/src/__tests__/architecture.test.ts)（单一 IPC 层、零页面/组件硬编码十六进制色值、`tulaimedia://localhost` 约束与 5 服务商 SSOT 校验）；架构全景与治理台账见 [docs/architecture/ARCHITECTURE_MAP.md](docs/architecture/ARCHITECTURE_MAP.md)、[docs/architecture/GOVERNANCE_PROGRESS.md](docs/architecture/GOVERNANCE_PROGRESS.md) 与 ADR 文档。
 
+## 架构治理与防回归约束（CI 强制执行）
+
+以下规范已通过 [cmd/tulai/arch_contract_test.go](cmd/tulai/arch_contract_test.go)、[internal/ui/arch_contract_test.go](internal/ui/arch_contract_test.go) 与 [frontend/src/__tests__/architecture.test.ts](frontend/src/__tests__/architecture.test.ts) 固化为自动化回归门禁，任何违背都会直接导致单测失败：
+
+- **Go 包依赖边界（严格 DAG）**：`internal/provider` 与 `internal/netproxy` 保持零本仓内部依赖；叶子包（`internal/appdata`、`internal/logging`、`internal/prompts`、`internal/images`、`internal/dedup`）与 `internal/store` 严禁依赖 `internal/ui`、`internal/tasks`、`internal/strategy`、`internal/browser`、`internal/cdp`；执行与浏览器控制层（`internal/tasks`、`internal/strategy`、`internal/browser`、`internal/cdp`、`internal/download`、`internal/fingerprint`）严禁反向依赖 `internal/ui`。
+- **服务商 SSOT 与前后端对齐**：[internal/provider/provider.go](internal/provider/provider.go) 与 [frontend/src/lib/providers.ts](frontend/src/lib/providers.ts) 为唯一权威源，且 5 个服务商（`doubao`、`qianwen`、`qwen_intl`、`gemini`、`jimeng`）的顺序与展示名严格保持 1:1 一致；增改服务商必须同步覆盖 `strategy.Factory`、`store.OutputCapsSupportedPlatform` / `DefaultProviderOutputCaps`、`ui` 导航与 `SettingsService` 并发/上限分发（并触发 `"browsers"` 主题推送）。
+- **生产卫生与环境变量白名单**：`internal/ui` 非测试文件禁止保留 `*Bridge()` 测试桩（统一收口在 `bridge_test_helpers_test.go`）；`internal/fingerprint` 统一使用 `Supported` / `Installed` / `Ensure`（禁止恢复 `FingerprintSupported` / `InstalledFingerprint` / `EnsureFingerprint`）；非测试 Go 代码禁止引入 `camoufox` / `wails` / `fyne` 遗留引用；新增非测试 `os.Getenv` / `os.LookupEnv` 调用必须在 [cmd/tulai/arch_contract_test.go](cmd/tulai/arch_contract_test.go) 显式登记，代理环境变量统一经 `internal/netproxy` 读取。
+- **前端单一边界与令牌纪律**：IPC 调用（`fireIpc` / `safeIpcCall` / `invokeIpc`）与运行时探测（`isMyGoRuntime` / `getRuntimePlatform`）统一收口于 [frontend/src/lib/ipc.ts](frontend/src/lib/ipc.ts)，禁止在页面或组件内重复定义 `fireIpc` / `runIpc` / `invokeSafe`，除 `lib/ipc.ts` 与生成的 [frontend/src/mygo.ts](frontend/src/mygo.ts) 外禁止直接导入 `mygo-runtime` 或访问 `window.mygo`；`App.tsx`、`pages/`、`components/` 禁止出现硬编码 `#RGB`/`#RRGGBB`/`#RRGGBBAA` 色值；账号配额逻辑统一使用 [frontend/src/lib/accountQuota.ts](frontend/src/lib/accountQuota.ts)（禁止恢复 `qwenStatus.ts`）。
+- **模块深度与文档同步**：新增或重构模块须满足 Deep Modules 与 Deletion Test（引入规范实现须同期迁移全部调用方并删除旧实现）；变更包边界、SSOT 或环境变量时同步更新 [docs/architecture/ARCHITECTURE_MAP.md](docs/architecture/ARCHITECTURE_MAP.md) 与对应 ADR。
+
 ## 生成文件与版本同步约束
 
 - **严禁手改 [frontend/src/mygo.ts](frontend/src/mygo.ts)**：该文件由 `go tool mygo generate` 自动生成。修改 Go 服务签名、事件或 DTO 后，必须在仓库根目录运行 `go tool mygo generate` 并提交最新生成结果。
@@ -121,16 +131,16 @@ Windows x64 打包使用 [build-windows.cmd](build-windows.cmd)（会先执行 `
 
 ## UI 与设计规范
 
-- **遵循设计系统**：严格遵循 [DESIGN.md](DESIGN.md)（**Modular Bento Dispatch Console**）与 [PRODUCT.md](PRODUCT.md)。复用 [frontend/src/styles/tokens.css](frontend/src/styles/tokens.css) 和 [frontend/src/styles/global.css](frontend/src/styles/global.css) 的 Light/Dark 双主题令牌及 [frontend/src/components/primitives.tsx](frontend/src/components/primitives.tsx) 卡片原语；避免单页私自配色、装饰性渐变/毛玻璃、低对比度灰字，以及多余的工作台顶栏、重复品牌条或遮挡操作流的弹窗。
+- **遵循设计系统**：严格遵循 [DESIGN.md](DESIGN.md)（**Modular Bento Dispatch Console**）与 [PRODUCT.md](PRODUCT.md)。复用 [frontend/src/styles/tokens.css](frontend/src/styles/tokens.css)（含 Console / Darkroom / Rail 语义令牌）和 [frontend/src/styles/global.css](frontend/src/styles/global.css) 的 Light/Dark 双主题令牌及 [frontend/src/components/primitives.tsx](frontend/src/components/primitives.tsx) 卡片原语；`App.tsx`、`pages/`、`components/` 中保持零硬编码十六进制色值（由 [frontend/src/__tests__/architecture.test.ts](frontend/src/__tests__/architecture.test.ts) 强制校验），避免单页私自配色、装饰性渐变/毛玻璃、低对比度灰字，以及多余的工作台顶栏、重复品牌条或遮挡操作流的弹窗。
 - **数据排版与标题栏**：计数器、配额、进度、耗时、尺寸一律加 `.tnum`（`tabular-nums`）；macOS 隐藏内嵌标题栏（`TitleBarHeight: 38`）内的可交互控件必须保持 `.app-no-drag`，拖拽区使用 `.app-drag-region`。
 - **中文输入法安全**：凡与 Go 异步 IPC 同步的输入框/文本域，一律使用 [frontend/src/lib/useSyncedDraft.ts](frontend/src/lib/useSyncedDraft.ts)（处理 `compositionstart` / `compositionend` 与防抖提交），防止拼音组合被回写打断或光标跳动。
 - **图片加载规范**：列表、网格、队列与悬停预览统一用 `toThumbUrl(url, width)`（控制单图体积以适配 Windows WebView2 限制）；Lightbox 与图片编辑原图视图用 `toFullUrl(url)`。不得硬编码 `tulaimedia://localhost`。
 - **快捷键与 `Escape` 优先级栈**：弹窗、抽屉与页面模式退出统一注册到 [frontend/src/lib/shortcuts.ts](frontend/src/lib/shortcuts.ts) 的 `useEscapeHandler` / `pushEscapeHandler`（优先级：`50` Lightbox > `40` Modal Dialog > `30` BrowserDrawer > `20` LogDrawer > `10` 页面模式）。全局快捷键须在 `e.isComposing` 期间跳过；其中 `⌘/Ctrl+1..8` 与 `⌘/Ctrl+J` 须避开 `isEditableTarget`，`⌘/Ctrl+\` 与 `⌘/Ctrl+,` 允许在输入焦点内生效。
-- **脱离 MyGo 运行时兜底**：前端单发不等待的 IPC 调用须通过 `fireIpc` / `safeIpcCall` 或 `isMyGoRuntime()`（[frontend/src/lib/ipc.ts](frontend/src/lib/ipc.ts)）保护，确保独立 Vite 预览与 Vitest 不会因缺少 `mygo-runtime` 宿主抛未捕获异常。
+- **脱离 MyGo 运行时兜底**：前端 IPC 调用与运行时探测须统一通过 [frontend/src/lib/ipc.ts](frontend/src/lib/ipc.ts)（`fireIpc` / `safeIpcCall` / `invokeIpc` / `isMyGoRuntime()` / `getRuntimePlatform()`）保护，确保独立 Vite 预览与 Vitest 不会因缺少 `mygo-runtime` 宿主抛未捕获异常；禁止在 `lib/ipc.ts` 之外自建本地 IPC 包装器或直接导入 `mygo-runtime`。
 
 ## 提交与完成前检查
 
 - **任务提交边界安全**：修改任务执行、重试或会话恢复逻辑时遵守 [docs/CORE_FLOW.md](docs/CORE_FLOW.md)，发送状态未确认（`E_SEND_UNCERTAIN` / `需核对`）绝不静默自动重发。
-- **改动 Go 或 IPC**：必须通过 `go vet ./...`、`go test -short -race ./...`；改动 `internal/ui/bridge_*.go` 或 `internal/ui/host.go` 后必须执行 `go tool mygo generate && git diff --exit-code frontend/src/mygo.ts`。
-- **改动前端**：必须通过 `bun run --cwd frontend typecheck` 与 `bun run --cwd frontend test`；涉及样式、资源或打包配置时加跑 `bun run --cwd frontend build`。
+- **改动 Go 或 IPC**：必须通过 `go vet ./...`、`go test -short -race ./...`（自动覆盖 Go 架构契约测试 [cmd/tulai/arch_contract_test.go](cmd/tulai/arch_contract_test.go) 与 [internal/ui/arch_contract_test.go](internal/ui/arch_contract_test.go)）；改动 `internal/ui/bridge_*.go` 或 `internal/ui/host.go` 后必须执行 `go tool mygo generate && git diff --exit-code frontend/src/mygo.ts`；涉及跨平台构建标签（`internal/fingerprint`、`internal/update`、`internal/rename`）时加跑 `GOOS=windows GOARCH=amd64 go build ./cmd/...`。
+- **改动前端**：必须通过 `bun run --cwd frontend typecheck` 与 `bun run --cwd frontend test`（自动覆盖 [frontend/src/__tests__/architecture.test.ts](frontend/src/__tests__/architecture.test.ts)）；涉及样式、资源或打包配置时加跑 `bun run --cwd frontend build`。
 - **改动扩展、驱动或发布脚本**：补跑对应专项测试（`find extension -name '*_test.js'` 全量用例、`node --test internal/fingerprint/driver/*.test.mjs`、`bash scripts/check-release-ci.test.sh`、`python3 -m unittest discover -s scripts -p '*_test.py'`）。
