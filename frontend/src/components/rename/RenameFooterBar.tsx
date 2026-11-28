@@ -42,7 +42,7 @@ export function RenameFooterBar({ st }: { st: RenameStateDTO }) {
   const applyDisabled = st.changedCount === 0 || busy;
 
   return (
-    <footer className="flex h-[48px] shrink-0 items-center justify-between gap-2 border-t border-[#E5E7EB] bg-card px-3 dark:border-divider">
+    <footer className="flex h-[48px] shrink-0 items-center justify-between gap-2 border-t border-divider bg-card px-3">
       <TooltipGroup className="flex min-w-0 items-center gap-1">
         <DropdownMenu
           align="start"
@@ -53,7 +53,7 @@ export function RenameFooterBar({ st }: { st: RenameStateDTO }) {
                 type="button"
                 disabled={busy}
                 aria-label="添加文件夹"
-                className="flex size-8 cursor-pointer items-center justify-center rounded-[6px] text-[#5F5F5F] transition-colors hover:bg-sunken hover:text-ink disabled:pointer-events-none disabled:opacity-45 dark:text-muted"
+                className="flex size-8 cursor-pointer items-center justify-center rounded-[6px] text-muted transition-colors hover:bg-sunken hover:text-ink disabled:pointer-events-none disabled:opacity-45"
               >
                 <AddFolderIcon />
               </button>
@@ -77,7 +77,7 @@ export function RenameFooterBar({ st }: { st: RenameStateDTO }) {
           ]}
         />
 
-        <span aria-hidden="true" className="mx-1.5 h-4 w-px bg-[#E0E0E0] dark:bg-divider" />
+        <span aria-hidden="true" className="mx-1.5 h-4 w-px bg-divider" />
 
         <Tooltip content="添加文件" side="top">
           <button
@@ -85,13 +85,13 @@ export function RenameFooterBar({ st }: { st: RenameStateDTO }) {
             disabled={busy}
             aria-label="添加文件"
             onClick={() => void invokeIpc(() => Rename.renamePickFiles(), { toastOnError: true })}
-            className="flex size-8 cursor-pointer items-center justify-center rounded-[6px] text-[#5F5F5F] transition-colors hover:bg-sunken hover:text-ink disabled:pointer-events-none disabled:opacity-45 dark:text-muted"
+            className="flex size-8 cursor-pointer items-center justify-center rounded-[6px] text-muted transition-colors hover:bg-sunken hover:text-ink disabled:pointer-events-none disabled:opacity-45"
           >
             <AddFileFilledIcon />
           </button>
         </Tooltip>
 
-        <span aria-hidden="true" className="mx-1.5 h-4 w-px bg-[#E0E0E0] dark:bg-divider" />
+        <span aria-hidden="true" className="mx-1.5 h-4 w-px bg-divider" />
 
         <Tooltip content="清空文件列表" side="top">
           <button
@@ -99,7 +99,7 @@ export function RenameFooterBar({ st }: { st: RenameStateDTO }) {
             disabled={busy || rows.length === 0}
             aria-label="清空列表"
             onClick={() => void invokeIpc(() => Rename.renameClear(), { toastOnError: true })}
-            className="flex size-8 cursor-pointer items-center justify-center rounded-[6px] text-[#5F5F5F] transition-colors hover:bg-sunken hover:text-ink disabled:pointer-events-none disabled:opacity-45 dark:text-muted"
+            className="flex size-8 cursor-pointer items-center justify-center rounded-[6px] text-muted transition-colors hover:bg-sunken hover:text-ink disabled:pointer-events-none disabled:opacity-45"
           >
             <ClearSweepIcon />
           </button>
@@ -124,7 +124,7 @@ export function RenameFooterBar({ st }: { st: RenameStateDTO }) {
           </Tooltip>
         ) : null}
 
-        <span aria-hidden="true" className="mx-1.5 h-4 w-px bg-[#E0E0E0] dark:bg-divider" />
+        <span aria-hidden="true" className="mx-1.5 h-4 w-px bg-divider" />
 
         <DropdownMenu
           align="start"
@@ -135,9 +135,9 @@ export function RenameFooterBar({ st }: { st: RenameStateDTO }) {
               data-testid="rename-sort-select"
               disabled={busy}
               aria-label="排序方式"
-              className="inline-flex h-[30px] cursor-pointer items-center gap-1.5 rounded-[4px] border border-dashed border-[#737373] bg-card px-2.5 text-[12.5px] text-[#374151] transition-colors hover:bg-[#F5F5F5] disabled:pointer-events-none disabled:opacity-45 dark:border-strong dark:text-ink dark:hover:bg-sunken"
+              className="inline-flex h-[30px] cursor-pointer items-center gap-1.5 rounded-[4px] border border-dashed border-strong bg-card px-2.5 text-[12.5px] text-ink transition-colors hover:bg-sunken disabled:pointer-events-none disabled:opacity-45"
             >
-              <Icon name="arrow-up-down" size={13} className="text-[#595959] dark:text-subtle" />
+              <Icon name="arrow-up-down" size={13} className="text-subtle" />
               <span>排序 · {sortValue}</span>
             </button>
           }
@@ -152,7 +152,7 @@ export function RenameFooterBar({ st }: { st: RenameStateDTO }) {
           }))}
         />
 
-        <span className="tnum ml-2.5 truncate text-[12.5px] text-[#4B5563] select-none dark:text-muted">
+        <span className="tnum ml-2.5 truncate text-[12.5px] text-muted select-none">
           共 {rows.length} 个文件
           {st.changedCount > 0 ? (
             <span className="ml-1.5 font-medium text-accent">
@@ -170,7 +170,7 @@ export function RenameFooterBar({ st }: { st: RenameStateDTO }) {
         className={cn(
           "tnum inline-flex h-[34px] shrink-0 items-center gap-2 rounded-[5px] px-4 text-[13px] font-medium transition-colors select-none",
           applyDisabled
-            ? "cursor-not-allowed bg-[#D4D4D4] text-[#8C8C8C] dark:bg-sunken dark:text-subtle"
+            ? "cursor-not-allowed bg-sunken text-subtle"
             : "cursor-pointer bg-accent text-on-accent hover:bg-accent-hover active:bg-accent-pressed shadow-[0_1px_2px_rgba(37,99,235,0.18)] dark:shadow-none",
         )}
       >

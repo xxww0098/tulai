@@ -246,7 +246,7 @@ function SettingsDotMatrixOptionCard({
         cornerRadius={8}
         fit="cover"
         className="w-full"
-        boxClassName="h-[clamp(96px,9vw,148px)] flex-none border border-hairline/75 dark:border-[#1E293B]"
+        boxClassName="h-[clamp(96px,9vw,148px)] flex-none border border-hairline/75 dark:border-darkroom-border"
       />
       <div className="flex items-center justify-between gap-1.5 px-1 pb-0.5">
         <span

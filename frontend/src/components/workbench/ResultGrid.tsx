@@ -356,7 +356,7 @@ const ResultTileCard = memo(
         )}
       >
         {/* Square compact artwork stage */}
-        <div className="relative aspect-square w-full overflow-hidden bg-sunken dark:bg-[#0D1118]">
+        <div className="relative aspect-square w-full overflow-hidden bg-sunken dark:bg-media">
           <div
             role={(!live && tile.path) || selectMode ? "button" : undefined}
             tabIndex={(!live && tile.path) || selectMode ? 0 : undefined}
@@ -520,7 +520,7 @@ const PendingQueueTile = memo(
         data-testid={`pending-tile-${tile.taskIndex}`}
         className="group overflow-hidden rounded-[12px] border border-dashed border-strong/80 bg-card-header transition-colors duration-150 hover:border-strong dark:bg-sunken"
       >
-        <div className="relative aspect-square w-full overflow-hidden bg-sunken dark:bg-[#0D1118]">
+        <div className="relative aspect-square w-full overflow-hidden bg-sunken dark:bg-media">
           <div className="flex h-full w-full items-center justify-center p-1">
             {thumbSrc ? (
               <img

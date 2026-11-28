@@ -244,8 +244,8 @@ export function BrowserDrawer() {
         height: frame.height,
       }}
       className={cn(
-        "fixed z-[45] flex flex-col overflow-hidden rounded-[16px] border border-hairline bg-card float-shadow",
-        "dark:border-[#2D3A52] animate-tulai-dialog",
+        "fixed z-[45] flex flex-col overflow-hidden rounded-[16px] border border-float-border bg-card float-shadow",
+        "animate-tulai-dialog",
       )}
     >
       {/* Header */}

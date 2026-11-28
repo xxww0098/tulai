@@ -96,9 +96,9 @@ export function StatusSheenLine({
           style={{
             width: `${SHEEN_WINDOW_PX}px`,
             maskImage:
-              "linear-gradient(90deg, transparent 0%, #000 28%, #000 72%, transparent 100%)",
+              "linear-gradient(90deg, transparent 0%, black 28%, black 72%, transparent 100%)",
             WebkitMaskImage:
-              "linear-gradient(90deg, transparent 0%, #000 28%, #000 72%, transparent 100%)",
+              "linear-gradient(90deg, transparent 0%, black 28%, black 72%, transparent 100%)",
           }}
         >
           <span

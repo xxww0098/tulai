@@ -74,7 +74,7 @@ export function LinePromptEditor({
     <div
       className={cn(
         "relative flex flex-1 flex-col overflow-hidden rounded-[10px] border border-hairline bg-sunken/80 transition-[border-color,box-shadow,background-color] duration-150",
-        "hover:border-[var(--text-subtle)] focus-within:border-accent focus-within:bg-field focus-within:ring-2 focus-within:ring-[var(--focus-ring)] dark:bg-[#0B0F17] dark:focus-within:bg-field",
+        "hover:border-[var(--text-subtle)] focus-within:border-accent focus-within:bg-field focus-within:ring-2 focus-within:ring-[var(--focus-ring)] dark:bg-editor dark:focus-within:bg-field",
         disabled && "cursor-not-allowed opacity-50",
         className,
       )}
@@ -82,7 +82,7 @@ export function LinePromptEditor({
       <div
         aria-hidden="true"
         style={{ width: gutterWidth }}
-        className="pointer-events-none absolute top-0 bottom-0 left-0 border-r border-divider/80 bg-card-header/60 dark:bg-[#0E1420]/85"
+        className="pointer-events-none absolute top-0 bottom-0 left-0 border-r border-divider/80 bg-card-header/60 dark:bg-editor-gutter/85"
       />
 
       <div

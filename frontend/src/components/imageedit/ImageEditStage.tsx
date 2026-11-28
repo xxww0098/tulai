@@ -1087,7 +1087,7 @@ export function ImageEditStage({
       onPointerDown={handleStagePointerDown}
       onDoubleClick={handleDoubleClick}
       className={cn(
-        "relative min-h-0 w-full flex-1 overflow-hidden bg-[#0F172A] select-none",
+        "relative min-h-0 w-full flex-1 overflow-hidden bg-darkroom-bg select-none",
         stageCursor,
         className,
       )}
@@ -1177,7 +1177,7 @@ export function ImageEditStage({
               data-testid="edit-stage-context-pill"
               onPointerDown={(e) => e.stopPropagation()}
               onDoubleClick={(e) => e.stopPropagation()}
-              className="absolute top-3 left-3 z-30 flex max-w-[min(380px,calc(100%-120px))] items-center gap-1.5 rounded-full border border-slate-700/80 bg-[#0F172A]/88 px-2.5 py-1 text-[11px] text-slate-200 shadow-md backdrop-blur-[2px]"
+              className="absolute top-3 left-3 z-30 flex max-w-[min(380px,calc(100%-120px))] items-center gap-1.5 rounded-full border border-slate-700/80 bg-darkroom-bg/88 px-2.5 py-1 text-[11px] text-slate-200 shadow-md backdrop-blur-[2px]"
             >
               {totalFiles > 1 && (onPrevFile || onNextFile) ? (
                 <TooltipGroup className="flex items-center gap-0.5">
@@ -1237,7 +1237,7 @@ export function ImageEditStage({
                   className={cn(
                     "ml-0.5 inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full border px-2 py-0.5 text-[10.5px] font-medium transition-colors",
                     isPicked
-                      ? "border-[#60A5FA]/60 bg-[#2563EB]/30 text-[#93C5FD] hover:bg-[#2563EB]/40"
+                      ? "border-darkroom-accent/60 bg-darkroom-accent-strong/30 text-darkroom-accent-tint hover:bg-darkroom-accent-strong/40"
                       : "border-slate-600/80 bg-slate-800/80 text-slate-300 hover:border-slate-500 hover:text-white",
                   )}
                 >
@@ -1316,10 +1316,10 @@ export function ImageEditStage({
                     </div>
 
                     {/* Floating Original / Output micro-tags */}
-                    <span className="pointer-events-none absolute top-2.5 left-2.5 z-10 rounded-full border border-white/15 bg-[#0F172A]/80 px-2 py-0.5 text-[10px] font-medium text-slate-200 backdrop-blur-[2px]">
+                    <span className="pointer-events-none absolute top-2.5 left-2.5 z-10 rounded-full border border-white/15 bg-darkroom-bg/80 px-2 py-0.5 text-[10px] font-medium text-slate-200 backdrop-blur-[2px]">
                       原图
                     </span>
-                    <span className="pointer-events-none absolute top-2.5 right-2.5 z-10 rounded-full border border-white/15 bg-[#0F172A]/80 px-2 py-0.5 text-[10px] font-medium text-slate-200 backdrop-blur-[2px]">
+                    <span className="pointer-events-none absolute top-2.5 right-2.5 z-10 rounded-full border border-white/15 bg-darkroom-bg/80 px-2 py-0.5 text-[10px] font-medium text-slate-200 backdrop-blur-[2px]">
                       成图
                     </span>
 
@@ -1333,7 +1333,9 @@ export function ImageEditStage({
                       <div
                         className={cn(
                           "pointer-events-none absolute top-0 bottom-0 left-1/2 w-[2px] -translate-x-1/2 shadow-[0_0_0_1px_rgba(15,23,42,0.55)] transition-colors",
-                          isDraggingSplit ? "bg-[#60A5FA]" : "bg-[#3B82F6] group-hover:bg-[#60A5FA]",
+                          isDraggingSplit
+                            ? "bg-darkroom-accent"
+                            : "bg-darkroom-accent-mid group-hover:bg-darkroom-accent",
                         )}
                       />
                       <button
@@ -1342,7 +1344,7 @@ export function ImageEditStage({
                         aria-label="拖动原图对比分割线"
                         onPointerDown={startSplitDrag}
                         className={cn(
-                          "absolute top-1/2 left-1/2 flex size-8 -translate-x-1/2 -translate-y-1/2 cursor-ew-resize items-center justify-center rounded-full border-2 border-[#60A5FA] bg-[#0F172A]/95 text-white shadow-[0_2px_10px_rgba(0,0,0,0.45)] transition-transform",
+                          "absolute top-1/2 left-1/2 flex size-8 -translate-x-1/2 -translate-y-1/2 cursor-ew-resize items-center justify-center rounded-full border-2 border-darkroom-accent bg-darkroom-bg/95 text-white shadow-[0_2px_10px_rgba(0,0,0,0.45)] transition-transform",
                           isDraggingSplit ? "scale-105" : "group-hover:scale-105",
                         )}
                       >
@@ -1423,7 +1425,7 @@ export function ImageEditStage({
                   width={cropScreenRect.w}
                   height={cropScreenRect.h}
                   fill="none"
-                  stroke="#0F172A"
+                  stroke="var(--darkroom-bg)"
                   strokeOpacity={0.65}
                   strokeWidth={3}
                 />
@@ -1433,7 +1435,7 @@ export function ImageEditStage({
                   width={cropScreenRect.w}
                   height={cropScreenRect.h}
                   fill="none"
-                  stroke="#FFFFFF"
+                  stroke="white"
                   strokeWidth={1.5}
                 />
 
@@ -1453,8 +1455,8 @@ export function ImageEditStage({
                             width={visualW}
                             height={visualH}
                             rx={isCorner ? 2.5 : 3}
-                            fill="#FFFFFF"
-                            stroke="#2563EB"
+                            fill="white"
+                            stroke="var(--darkroom-accent-strong)"
                             strokeWidth={1.5}
                           />
                           <rect
@@ -1482,13 +1484,13 @@ export function ImageEditStage({
                   top: `${Math.max(10, cropScreenRect.y > 36 ? cropScreenRect.y - 30 : cropScreenRect.y + 8)}px`,
                 }}
                 onPointerDown={(e) => e.stopPropagation()}
-                className="tnum absolute z-30 flex items-center gap-1.5 rounded-full border border-white/15 bg-[#0F172A]/88 px-2.5 py-0.5 text-[11px] font-medium text-slate-100 shadow-md backdrop-blur-[2px]"
+                className="tnum absolute z-30 flex items-center gap-1.5 rounded-full border border-white/15 bg-darkroom-bg/88 px-2.5 py-0.5 text-[11px] font-medium text-slate-100 shadow-md backdrop-blur-[2px]"
               >
                 <span>
                   {`${Math.round(activeCropBox.w)} × ${Math.round(activeCropBox.h)} px`}
                 </span>
                 {cropRatio ? (
-                  <span className="rounded bg-[#2563EB]/30 px-1 text-[10px] text-[#93C5FD]">
+                  <span className="rounded bg-darkroom-accent-strong/30 px-1 text-[10px] text-darkroom-accent-tint">
                     {cropRatio}
                   </span>
                 ) : null}
@@ -1517,20 +1519,20 @@ export function ImageEditStage({
           {previewPending ? (
             <div
               data-testid="edit-preview-pending"
-              className="pointer-events-none absolute top-3 right-3 z-30 flex items-center gap-1.5 rounded-full border border-slate-700/80 bg-[#0F172A]/85 px-2.5 py-1 text-[11px] text-slate-200 backdrop-blur-[2px]"
+              className="pointer-events-none absolute top-3 right-3 z-30 flex items-center gap-1.5 rounded-full border border-slate-700/80 bg-darkroom-bg/85 px-2.5 py-1 text-[11px] text-slate-200 backdrop-blur-[2px]"
             >
-              <span className="size-1.5 animate-pulse rounded-full bg-[#60A5FA]" />
+              <span className="size-1.5 animate-pulse rounded-full bg-darkroom-accent" />
               <span>渲染中…</span>
             </div>
           ) : null}
 
           {/* Subtle Bottom-Left Interaction Hint Pill */}
           {spacePanning ? (
-            <div className="pointer-events-none absolute bottom-3 left-3 z-30 rounded-full border border-slate-700/80 bg-[#0F172A]/85 px-2.5 py-1 text-[11px] text-slate-300">
+            <div className="pointer-events-none absolute bottom-3 left-3 z-30 rounded-full border border-slate-700/80 bg-darkroom-bg/85 px-2.5 py-1 text-[11px] text-slate-300">
               抓手平移模式 · 拖动移动画布
             </div>
           ) : isCropMode && !activeCropBox ? (
-            <div className="pointer-events-none absolute bottom-3 left-3 z-30 rounded-full border border-slate-700/80 bg-[#0F172A]/85 px-2.5 py-1 text-[11px] text-slate-300">
+            <div className="pointer-events-none absolute bottom-3 left-3 z-30 rounded-full border border-slate-700/80 bg-darkroom-bg/85 px-2.5 py-1 text-[11px] text-slate-300">
               在画面上拖拽框选裁剪区域 · 按住空格键可拖动画布
             </div>
           ) : null}
@@ -1545,8 +1547,8 @@ export function ImageEditStage({
                 className={cn(
                   "rounded-full border px-2.5 py-1 text-[10.5px] font-medium backdrop-blur-[2px]",
                   !uniformCrop && hasCustomCrop
-                    ? "border-[#60A5FA]/50 bg-[#1E3A8A]/70 text-[#BFDBFE]"
-                    : "border-slate-700/80 bg-[#0F172A]/85 text-slate-300",
+                    ? "border-darkroom-accent/50 bg-darkroom-accent-pill/70 text-darkroom-accent-pill-text"
+                    : "border-slate-700/80 bg-darkroom-bg/85 text-slate-300",
                 )}
               >
                 {uniformCrop
@@ -1556,7 +1558,7 @@ export function ImageEditStage({
                     : "单图独立裁剪"}
               </span>
             ) : null}
-            <span className="tnum hidden rounded-full border border-slate-700/80 bg-[#0F172A]/85 px-2.5 py-1 text-[10.5px] text-slate-400 backdrop-blur-[2px] sm:inline-flex">
+            <span className="tnum hidden rounded-full border border-slate-700/80 bg-darkroom-bg/85 px-2.5 py-1 text-[10.5px] text-slate-400 backdrop-blur-[2px] sm:inline-flex">
               {Math.round(safeZoom * 100) !== 100
                 ? `${Math.round(safeZoom * 100)}% · 双击适应`
                 : "滚轮缩放 · 空格拖拽 · 双击适应"}

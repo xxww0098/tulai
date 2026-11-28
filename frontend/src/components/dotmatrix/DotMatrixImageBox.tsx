@@ -460,7 +460,7 @@ export function DotMatrixImageBox({
           "relative min-h-0 w-full flex-auto overflow-hidden transition-colors duration-[480ms]",
           isSettled && transparentWhenSettled
             ? "bg-transparent"
-            : "bg-[#F4F5F7] dark:bg-[#0D1118]",
+            : "bg-media",
           boxClassName,
         )}
       >
@@ -495,7 +495,7 @@ export function DotMatrixImageBox({
 
         {/* Error overlay on frozen dots: says what happened and offers retry (Section 1) */}
         {isError ? (
-          <div className="absolute inset-0 z-[2] flex flex-col items-center justify-center gap-2 bg-card/75 px-3 text-center backdrop-blur-[1px] dark:bg-[#0D1118]/78">
+          <div className="absolute inset-0 z-[2] flex flex-col items-center justify-center gap-2 bg-card/75 px-3 text-center backdrop-blur-[1px] dark:bg-media/78">
             <Icon name="alert-triangle" size={18} className="text-status-danger" />
             <span className="line-clamp-2 max-w-full select-text text-[11px] font-medium text-ink">
               {errorText || decodeErr || "生成失败"}

@@ -48,11 +48,10 @@ function ClearCircleButton({
   );
 }
 
-const MATERIAL_BOX_CLASSES = cn(
-  "flex min-w-0 items-center gap-2 rounded-t-[4px] border-b border-[#595959] bg-[#EBEBEB] px-3.5",
-  "transition-[border-color,background-color] duration-150",
-  "hover:bg-[#E5E5E5] focus-within:border-b-2 focus-within:border-accent focus-within:bg-[#E8E8E8]",
-  "dark:border-strong dark:bg-sunken dark:hover:bg-sunken-hover dark:focus-within:border-accent dark:focus-within:bg-field",
+const RENAME_INPUT_BOX_CLASSES = cn(
+  "flex min-w-0 items-center gap-2 rounded-[10px] border border-hairline bg-sunken px-3.5",
+  "transition-[border-color,background-color,box-shadow] duration-150",
+  "hover:border-strong hover:bg-sunken-hover focus-within:border-accent focus-within:bg-field focus-within:ring-2 focus-within:ring-[var(--focus-ring)]",
 );
 
 function RenameRuleRow({
@@ -165,8 +164,8 @@ function RenameRuleRow({
       data-testid={`rename-rule-${rule.index}`}
       className="flex flex-row items-center gap-5"
     >
-      {/* Left Material filled box: 查找 */}
-      <div className={cn(MATERIAL_BOX_CLASSES, "group/find h-[54px] flex-1")}>
+      {/* Left Bento input box: 查找 */}
+      <div className={cn(RENAME_INPUT_BOX_CLASSES, "group/find h-[54px] flex-1")}>
         {tpl === 0 ? (
           <>
             <input
@@ -179,7 +178,7 @@ function RenameRuleRow({
               onCompositionStart={findDraft.onCompositionStart}
               onCompositionEnd={(e) => findDraft.onCompositionEnd(e.currentTarget.value)}
               onBlur={findDraft.onBlur}
-              className="min-w-0 flex-1 bg-transparent text-[13.5px] text-[#1F2937] placeholder:text-[#6B7280] focus:outline-none disabled:cursor-not-allowed disabled:opacity-50 dark:text-ink dark:placeholder:text-subtle"
+              className="min-w-0 flex-1 bg-transparent text-[13.5px] text-ink placeholder:text-subtle focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
             />
             {findDraft.value ? (
               <ClearCircleButton
@@ -202,7 +201,7 @@ function RenameRuleRow({
                   "inline-flex shrink-0 cursor-pointer items-center gap-0.5 rounded-[4px] px-1.5 py-0.5 font-mono-console text-[10.5px] leading-none transition-all",
                   regexActive
                     ? "bg-accent-soft font-semibold text-accent opacity-100"
-                    : "touch-visible text-[#6B7280] opacity-0 group-hover/find:opacity-80 group-focus-within/find:opacity-80 hover:bg-black/5 hover:opacity-100 dark:text-subtle dark:hover:bg-white/10",
+                    : "touch-visible text-subtle opacity-0 group-hover/find:opacity-80 group-focus-within/find:opacity-80 hover:bg-card hover:text-ink hover:opacity-100",
                 )}
               >
                 <Icon name="regex" size={11} />
@@ -212,7 +211,7 @@ function RenameRuleRow({
           </>
         ) : (
           <div className="flex min-w-0 flex-1 items-center gap-2 text-xs text-muted">
-            <span className="shrink-0 rounded-[4px] bg-black/5 px-1.5 py-0.5 text-[11px] font-medium text-[#374151] dark:bg-white/10 dark:text-ink">
+            <span className="shrink-0 rounded-[4px] bg-card px-1.5 py-0.5 text-[11px] font-medium text-ink">
               {activeTplLabel}
             </span>
             {needsText ? (
@@ -227,7 +226,7 @@ function RenameRuleRow({
                   onCompositionStart={textDraft.onCompositionStart}
                   onCompositionEnd={(e) => textDraft.onCompositionEnd(e.currentTarget.value)}
                   onBlur={textDraft.onBlur}
-                  className="min-w-0 flex-1 bg-transparent text-xs text-ink placeholder:text-[#6B7280] focus:outline-none"
+                  className="min-w-0 flex-1 bg-transparent text-xs text-ink placeholder:text-subtle focus:outline-none"
                 />
                 {textDraft.value ? (
                   <ClearCircleButton
@@ -287,7 +286,7 @@ function RenameRuleRow({
               type="button"
               disabled={busy}
               aria-label={`规则 ${rule.index + 1} 匹配方式`}
-              className="flex size-[20px] shrink-0 cursor-pointer items-center justify-center rounded-full bg-[#616161] text-white transition-colors hover:bg-[#424242] disabled:cursor-not-allowed disabled:opacity-50 dark:bg-subtle dark:text-card dark:hover:bg-muted"
+              className="flex size-[20px] shrink-0 cursor-pointer items-center justify-center rounded-full bg-muted text-card transition-colors hover:bg-ink disabled:cursor-not-allowed disabled:opacity-50 dark:bg-subtle dark:hover:bg-muted"
             >
               <Icon name="chevron-down" size={12} strokeWidth={2.5} />
             </button>
@@ -301,10 +300,10 @@ function RenameRuleRow({
         />
       </div>
 
-      <Icon name="arrow-right" size={17} className="shrink-0 text-[#A3A3A3] dark:text-subtle" />
+      <Icon name="arrow-right" size={17} className="shrink-0 text-subtle" />
 
-      {/* Right Material filled box: 替换成 */}
-      <div className={cn(MATERIAL_BOX_CLASSES, "h-[54px] flex-1")}>
+      {/* Right Bento input box: 替换成 */}
+      <div className={cn(RENAME_INPUT_BOX_CLASSES, "h-[54px] flex-1")}>
         <input
           type="text"
           value={withDraft.value}
@@ -315,7 +314,7 @@ function RenameRuleRow({
           onCompositionStart={withDraft.onCompositionStart}
           onCompositionEnd={(e) => withDraft.onCompositionEnd(e.currentTarget.value)}
           onBlur={withDraft.onBlur}
-          className="min-w-0 flex-1 bg-transparent text-[13.5px] text-[#1F2937] placeholder:text-[#6B7280] focus:outline-none disabled:cursor-not-allowed disabled:opacity-50 dark:text-ink dark:placeholder:text-subtle"
+          className="min-w-0 flex-1 bg-transparent text-[13.5px] text-ink placeholder:text-subtle focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
         />
         {regexActive || tpl !== 0 ? (
           <Tooltip content="正则替换引用：$& 代表匹配原文，$1 代表第 1 个捕获组" side="top">
@@ -365,13 +364,13 @@ function SegmentedGroup<T extends string>({
   tone?: "blue" | "rose";
 }) {
   return (
-    <div className="inline-flex rounded-[5px] border border-[#D4D4D8] bg-card select-none dark:border-strong">
+    <div className="inline-flex rounded-[8px] border border-strong bg-card select-none">
       {items.map((item, idx) => {
         const active = item.value === value;
         const activeCls =
           tone === "rose"
-            ? "z-10 bg-[#FDF0F2] text-[#D94B64] ring-1 ring-[#F2B8C2] font-medium dark:bg-rose-950/50 dark:text-rose-300 dark:ring-rose-700/60"
-            : "z-10 bg-[#EDF2FE] text-[#3B6CE2] ring-1 ring-[#9BB5F4] font-medium dark:bg-accent-soft dark:text-accent dark:ring-accent-border";
+            ? "z-10 bg-[var(--status-danger-bg)] text-status-danger ring-1 ring-[var(--status-danger-border)] font-medium"
+            : "z-10 bg-accent-soft text-accent ring-1 ring-accent-border font-medium";
 
         return (
           <button
@@ -383,12 +382,12 @@ function SegmentedGroup<T extends string>({
             onClick={() => onChange(item.value)}
             className={cn(
               "relative h-[30px] cursor-pointer px-3 text-[12.5px] whitespace-nowrap transition-colors duration-150",
-              "first:rounded-l-[4px] last:rounded-r-[4px]",
+              "first:rounded-l-[7px] last:rounded-r-[7px]",
               "disabled:cursor-not-allowed disabled:opacity-50",
-              idx > 0 && "border-l border-[#D4D4D8] dark:border-strong",
+              idx > 0 && "border-l border-strong",
               active
                 ? activeCls
-                : "text-[#374151] hover:bg-[#F5F5F5] hover:text-[#111827] dark:text-muted dark:hover:bg-sunken dark:hover:text-ink",
+                : "text-muted hover:bg-sunken hover:text-ink",
             )}
           >
             {item.label}
@@ -564,9 +563,9 @@ export function RenameRulePanels({
       <section
         key={st.mode}
         data-testid="rename-config"
-        className="animate-tulai-panel-in relative flex shrink-0 items-center justify-center border-b border-[#E5E7EB] bg-card px-4 py-1.5 dark:border-divider"
+        className="animate-tulai-panel-in relative flex shrink-0 items-center justify-center border-b border-divider bg-card px-4 py-1.5"
       >
-        <span className="text-center text-[11.5px] text-[#6B7280] dark:text-muted">
+        <span className="text-center text-[11.5px] text-muted">
           点击任意新文件名即可修改；粘贴多行文本（如 Excel 列）将按行向下批量填入
         </span>
         {hasRows ? (
@@ -624,7 +623,7 @@ export function RenameRulePanels({
               type="button"
               disabled={busy}
               onClick={() => void invokeIpc(() => Rename.renameAddRule(), { toastOnError: true })}
-              className="inline-flex h-[32px] cursor-pointer items-center gap-1.5 rounded-[5px] border border-[#8BA3EA] bg-card px-3 text-xs font-medium text-[#4169E1] transition-colors hover:bg-[#F5F8FF] disabled:pointer-events-none disabled:opacity-45 dark:border-accent-border dark:text-accent dark:hover:bg-accent-soft"
+              className="inline-flex h-[32px] cursor-pointer items-center gap-1.5 rounded-[8px] border border-accent-border bg-card px-3 text-xs font-medium text-accent transition-colors hover:bg-accent-soft disabled:pointer-events-none disabled:opacity-45"
             >
               <Icon name="plus" size={14} />
               <span>添加替换规则</span>
@@ -638,8 +637,8 @@ export function RenameRulePanels({
         <div className="flex flex-1 flex-col items-center justify-center gap-2.5 px-4">
           <div
             className={cn(
-              "flex w-full max-w-[840px] flex-col rounded-[14px] border border-[#E2E4E8] bg-card transition-[border-color,box-shadow] duration-150",
-              "shadow-[0_4px_18px_rgba(0,0,0,0.06)] dark:border-hairline dark:bg-sunken/50 dark:shadow-none",
+              "flex w-full max-w-[840px] flex-col rounded-[14px] border border-hairline bg-card transition-[border-color,box-shadow] duration-150",
+              "bento-shadow dark:bg-sunken/50",
               "focus-within:border-accent focus-within:ring-2 focus-within:ring-[var(--focus-ring)]",
             )}
           >
@@ -660,7 +659,7 @@ export function RenameRulePanels({
                   triggerAISuggest();
                 }
               }}
-              className="w-full resize-none bg-transparent px-5 pt-4 pb-2 text-[13.5px] leading-relaxed text-[#1F2937] placeholder:text-[#9CA3AF] focus:outline-none disabled:cursor-not-allowed disabled:opacity-50 dark:text-ink dark:placeholder:text-subtle"
+              className="w-full resize-none bg-transparent px-5 pt-4 pb-2 text-[13.5px] leading-relaxed text-ink placeholder:text-subtle focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
             />
 
             <div className="flex items-center justify-between gap-3 px-5 pt-1 pb-3.5">
@@ -673,7 +672,7 @@ export function RenameRulePanels({
                     { toastOnError: true },
                   )
                 }
-                className="group inline-flex min-w-[136px] max-w-[240px] cursor-pointer items-center justify-between gap-3 border-b border-[#8C8C8C] pb-1 text-[13px] text-[#1F2937] transition-colors hover:border-[#374151] dark:border-strong dark:text-ink dark:hover:border-muted"
+                className="group inline-flex min-w-[136px] max-w-[240px] cursor-pointer items-center justify-between gap-3 border-b border-strong pb-1 text-[13px] text-ink transition-colors hover:border-muted"
               >
                 <span className="truncate">{st.aiModel || "配置 AI 模型"}</span>
                 <svg
@@ -683,7 +682,7 @@ export function RenameRulePanels({
                   fill="currentColor"
                   aria-hidden="true"
                   className={cn(
-                    "shrink-0 text-[#595959] transition-transform dark:text-subtle",
+                    "shrink-0 text-subtle transition-transform",
                     st.aiSettings && "rotate-180",
                   )}
                 >
@@ -704,7 +703,7 @@ export function RenameRulePanels({
                   className={
                     rows.length > 0 && aiPromptDraft.value.trim()
                       ? undefined
-                      : "text-[#BDBDBD] hover:text-[#6B7280]"
+                      : "text-subtle hover:text-muted"
                   }
                 />
               </Tooltip>
@@ -779,7 +778,7 @@ export function RenameRulePanels({
         <div className="flex flex-1 flex-col gap-7">
           <div className="flex flex-wrap items-center justify-between gap-2.5">
             <div className="flex items-center gap-1.5">
-              <span className="text-[13px] font-medium text-[#1F2937] dark:text-ink">内容：</span>
+              <span className="text-[13px] font-medium text-ink">内容：</span>
               <SegmentedGroup
                 items={INSERT_CONTENT_TABS}
                 value={insertTab}
@@ -791,7 +790,7 @@ export function RenameRulePanels({
             </div>
 
             <div className="flex items-center gap-1.5">
-              <span className="text-[13px] font-medium text-[#1F2937] dark:text-ink">位置：</span>
+              <span className="text-[13px] font-medium text-ink">位置：</span>
               <SegmentedGroup
                 items={INSERT_POSITION_OPTIONS}
                 value={activePosition}
@@ -810,8 +809,8 @@ export function RenameRulePanels({
           {insertTab === "文本" ? (
             <div className="flex flex-wrap items-center gap-3">
               {activePosition === "指定位置" ? (
-                <div className={cn(MATERIAL_BOX_CLASSES, "h-[54px] shrink-0 px-3")}>
-                  <span className="text-xs text-[#6B7280] dark:text-muted">第</span>
+                <div className={cn(RENAME_INPUT_BOX_CLASSES, "h-[54px] shrink-0 px-3")}>
+                  <span className="text-xs text-muted">第</span>
                   <input
                     data-testid="rename-insert-index"
                     type="text"
@@ -827,11 +826,11 @@ export function RenameRulePanels({
                     onBlur={insertIndexDraft.onBlur}
                     className="tnum h-6 w-11 rounded-[4px] border border-strong bg-field px-1 text-center text-xs text-ink focus:border-accent focus:outline-none"
                   />
-                  <span className="text-xs text-[#6B7280] dark:text-muted">个字符后</span>
+                  <span className="text-xs text-muted">个字符后</span>
                 </div>
               ) : null}
 
-              <div className={cn(MATERIAL_BOX_CLASSES, "h-[54px] min-w-[200px] flex-1")}>
+              <div className={cn(RENAME_INPUT_BOX_CLASSES, "h-[54px] min-w-[200px] flex-1")}>
                 <input
                   data-testid="rename-insert-text"
                   type="text"
@@ -843,7 +842,7 @@ export function RenameRulePanels({
                   onCompositionStart={insertTextDraft.onCompositionStart}
                   onCompositionEnd={(e) => insertTextDraft.onCompositionEnd(e.currentTarget.value)}
                   onBlur={insertTextDraft.onBlur}
-                  className="min-w-0 flex-1 bg-transparent text-[13.5px] text-[#1F2937] placeholder:text-[#6B7280] focus:outline-none disabled:cursor-not-allowed disabled:opacity-50 dark:text-ink dark:placeholder:text-subtle"
+                  className="min-w-0 flex-1 bg-transparent text-[13.5px] text-ink placeholder:text-subtle focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
                 />
                 {insertTextDraft.value ? (
                   <ClearCircleButton
@@ -859,8 +858,8 @@ export function RenameRulePanels({
           {insertTab === "序号" ? (
             <div className="grid grid-cols-2 gap-2.5 md:grid-cols-6">
               {activePosition === "指定位置" ? (
-                <div className={cn(MATERIAL_BOX_CLASSES, "h-[50px] flex-col items-stretch justify-center gap-0 py-1")}>
-                  <span className="text-[10.5px] text-[#6B7280] dark:text-subtle">插入字符位</span>
+                <div className={cn(RENAME_INPUT_BOX_CLASSES, "h-[50px] flex-col items-stretch justify-center gap-0 py-1")}>
+                  <span className="text-[10.5px] text-subtle">插入字符位</span>
                   <input
                     data-testid="rename-insert-index"
                     type="text"
@@ -886,17 +885,17 @@ export function RenameRulePanels({
                     disabled={busy}
                     aria-label="插入序号格式"
                     className={cn(
-                      MATERIAL_BOX_CLASSES,
+                      RENAME_INPUT_BOX_CLASSES,
                       "h-[50px] w-full cursor-pointer justify-between py-1 text-left",
                     )}
                   >
                     <div className="flex min-w-0 flex-col">
-                      <span className="text-[10.5px] text-[#6B7280] dark:text-subtle">序号类型</span>
-                      <span className="truncate text-[13px] text-[#111827] dark:text-ink">
+                      <span className="text-[10.5px] text-subtle">序号类型</span>
+                      <span className="truncate text-[13px] text-ink">
                         {activeNumFormat}
                       </span>
                     </div>
-                    <svg width="9" height="5" viewBox="0 0 10 6" fill="currentColor" aria-hidden="true" className="shrink-0 text-[#595959] dark:text-subtle">
+                    <svg width="9" height="5" viewBox="0 0 10 6" fill="currentColor" aria-hidden="true" className="shrink-0 text-subtle">
                       <path d="M0 0h10L5 6z" />
                     </svg>
                   </button>
@@ -908,8 +907,8 @@ export function RenameRulePanels({
                   onSelect: () => handleSelectNumFormat(opt.value),
                 }))}
               />
-              <div className={cn(MATERIAL_BOX_CLASSES, "h-[50px] flex-col items-stretch justify-center gap-0 py-1")}>
-                <span className="text-[10.5px] text-[#6B7280] dark:text-subtle">序号前缀</span>
+              <div className={cn(RENAME_INPUT_BOX_CLASSES, "h-[50px] flex-col items-stretch justify-center gap-0 py-1")}>
+                <span className="text-[10.5px] text-subtle">序号前缀</span>
                 <input
                   type="text"
                   value={numPrefixDraft.value}
@@ -920,11 +919,11 @@ export function RenameRulePanels({
                   onCompositionStart={numPrefixDraft.onCompositionStart}
                   onCompositionEnd={(e) => numPrefixDraft.onCompositionEnd(e.currentTarget.value)}
                   onBlur={numPrefixDraft.onBlur}
-                  className="bg-transparent text-[13px] text-ink placeholder:text-[#6B7280] focus:outline-none dark:placeholder:text-subtle"
+                  className="bg-transparent text-[13px] text-ink placeholder:text-subtle focus:outline-none"
                 />
               </div>
-              <div className={cn(MATERIAL_BOX_CLASSES, "h-[50px] flex-col items-stretch justify-center gap-0 py-1")}>
-                <span className="text-[10.5px] text-[#6B7280] dark:text-subtle">开始序号</span>
+              <div className={cn(RENAME_INPUT_BOX_CLASSES, "h-[50px] flex-col items-stretch justify-center gap-0 py-1")}>
+                <span className="text-[10.5px] text-subtle">开始序号</span>
                 <input
                   type="text"
                   inputMode="numeric"
@@ -938,8 +937,8 @@ export function RenameRulePanels({
                   className="tnum bg-transparent text-[13px] text-ink focus:outline-none"
                 />
               </div>
-              <div className={cn(MATERIAL_BOX_CLASSES, "h-[50px] flex-col items-stretch justify-center gap-0 py-1")}>
-                <span className="text-[10.5px] text-[#6B7280] dark:text-subtle">补零位数</span>
+              <div className={cn(RENAME_INPUT_BOX_CLASSES, "h-[50px] flex-col items-stretch justify-center gap-0 py-1")}>
+                <span className="text-[10.5px] text-subtle">补零位数</span>
                 <input
                   type="text"
                   inputMode="numeric"
@@ -951,11 +950,11 @@ export function RenameRulePanels({
                   onCompositionStart={numWidthDraft.onCompositionStart}
                   onCompositionEnd={(e) => numWidthDraft.onCompositionEnd(e.currentTarget.value)}
                   onBlur={numWidthDraft.onBlur}
-                  className="tnum bg-transparent text-[13px] text-ink placeholder:text-[#6B7280] focus:outline-none disabled:opacity-45 dark:placeholder:text-subtle"
+                  className="tnum bg-transparent text-[13px] text-ink placeholder:text-subtle focus:outline-none disabled:opacity-45"
                 />
               </div>
-              <div className={cn(MATERIAL_BOX_CLASSES, "h-[50px] flex-col items-stretch justify-center gap-0 py-1")}>
-                <span className="text-[10.5px] text-[#6B7280] dark:text-subtle">序号后缀</span>
+              <div className={cn(RENAME_INPUT_BOX_CLASSES, "h-[50px] flex-col items-stretch justify-center gap-0 py-1")}>
+                <span className="text-[10.5px] text-subtle">序号后缀</span>
                 <input
                   type="text"
                   value={numSuffixDraft.value}
@@ -966,7 +965,7 @@ export function RenameRulePanels({
                   onCompositionStart={numSuffixDraft.onCompositionStart}
                   onCompositionEnd={(e) => numSuffixDraft.onCompositionEnd(e.currentTarget.value)}
                   onBlur={numSuffixDraft.onBlur}
-                  className="bg-transparent text-[13px] text-ink placeholder:text-[#6B7280] focus:outline-none dark:placeholder:text-subtle"
+                  className="bg-transparent text-[13px] text-ink placeholder:text-subtle focus:outline-none"
                 />
               </div>
             </div>
@@ -975,8 +974,8 @@ export function RenameRulePanels({
           {insertTab === "文件属性" ? (
             <div className="flex flex-wrap items-center gap-3">
               {activePosition === "指定位置" ? (
-                <div className={cn(MATERIAL_BOX_CLASSES, "h-[54px] shrink-0 px-3")}>
-                  <span className="text-xs text-[#6B7280] dark:text-muted">第</span>
+                <div className={cn(RENAME_INPUT_BOX_CLASSES, "h-[54px] shrink-0 px-3")}>
+                  <span className="text-xs text-muted">第</span>
                   <input
                     data-testid="rename-insert-index"
                     type="text"
@@ -992,7 +991,7 @@ export function RenameRulePanels({
                     onBlur={insertIndexDraft.onBlur}
                     className="tnum h-6 w-11 rounded-[4px] border border-strong bg-field px-1 text-center text-xs text-ink focus:border-accent focus:outline-none"
                   />
-                  <span className="text-xs text-[#6B7280] dark:text-muted">个字符后</span>
+                  <span className="text-xs text-muted">个字符后</span>
                 </div>
               ) : null}
 
@@ -1005,17 +1004,17 @@ export function RenameRulePanels({
                     disabled={busy}
                     aria-label="选择文件属性"
                     className={cn(
-                      MATERIAL_BOX_CLASSES,
+                      RENAME_INPUT_BOX_CLASSES,
                       "h-[54px] w-[200px] shrink-0 cursor-pointer justify-between py-1 text-left",
                     )}
                   >
                     <div className="flex min-w-0 flex-col">
-                      <span className="text-[10.5px] text-[#6B7280] dark:text-subtle">文件信息</span>
-                      <span className="truncate text-[13px] text-[#111827] dark:text-ink">
+                      <span className="text-[10.5px] text-subtle">文件信息</span>
+                      <span className="truncate text-[13px] text-ink">
                         {INSERT_ATTR_OPTIONS.find((o) => o.value === activeAttrKind)?.label ?? activeAttrKind}
                       </span>
                     </div>
-                    <svg width="9" height="5" viewBox="0 0 10 6" fill="currentColor" aria-hidden="true" className="shrink-0 text-[#595959] dark:text-subtle">
+                    <svg width="9" height="5" viewBox="0 0 10 6" fill="currentColor" aria-hidden="true" className="shrink-0 text-subtle">
                       <path d="M0 0h10L5 6z" />
                     </svg>
                   </button>
@@ -1033,7 +1032,7 @@ export function RenameRulePanels({
                 }))}
               />
 
-              <div className={cn(MATERIAL_BOX_CLASSES, "h-[54px] min-w-[120px] flex-1")}>
+              <div className={cn(RENAME_INPUT_BOX_CLASSES, "h-[54px] min-w-[120px] flex-1")}>
                 <input
                   data-testid="rename-insert-prefix"
                   type="text"
@@ -1045,10 +1044,10 @@ export function RenameRulePanels({
                   onCompositionStart={insertPrefixDraft.onCompositionStart}
                   onCompositionEnd={(e) => insertPrefixDraft.onCompositionEnd(e.currentTarget.value)}
                   onBlur={insertPrefixDraft.onBlur}
-                  className="min-w-0 flex-1 bg-transparent text-[13px] text-ink placeholder:text-[#6B7280] focus:outline-none dark:placeholder:text-subtle"
+                  className="min-w-0 flex-1 bg-transparent text-[13px] text-ink placeholder:text-subtle focus:outline-none"
                 />
               </div>
-              <div className={cn(MATERIAL_BOX_CLASSES, "h-[54px] min-w-[120px] flex-1")}>
+              <div className={cn(RENAME_INPUT_BOX_CLASSES, "h-[54px] min-w-[120px] flex-1")}>
                 <input
                   data-testid="rename-insert-suffix"
                   type="text"
@@ -1060,7 +1059,7 @@ export function RenameRulePanels({
                   onCompositionStart={insertSuffixDraft.onCompositionStart}
                   onCompositionEnd={(e) => insertSuffixDraft.onCompositionEnd(e.currentTarget.value)}
                   onBlur={insertSuffixDraft.onBlur}
-                  className="min-w-0 flex-1 bg-transparent text-[13px] text-ink placeholder:text-[#6B7280] focus:outline-none dark:placeholder:text-subtle"
+                  className="min-w-0 flex-1 bg-transparent text-[13px] text-ink placeholder:text-subtle focus:outline-none"
                 />
               </div>
             </div>
@@ -1073,7 +1072,7 @@ export function RenameRulePanels({
         <div className="flex flex-1 flex-col items-center justify-center gap-2">
           <div className="flex w-full items-center gap-5">
             {/* Left: 序号前面字符 */}
-            <div className={cn(MATERIAL_BOX_CLASSES, "h-[54px] flex-1")}>
+            <div className={cn(RENAME_INPUT_BOX_CLASSES, "h-[54px] flex-1")}>
               <input
                 data-testid="rename-num-prefix"
                 type="text"
@@ -1085,7 +1084,7 @@ export function RenameRulePanels({
                 onCompositionStart={numPrefixDraft.onCompositionStart}
                 onCompositionEnd={(e) => numPrefixDraft.onCompositionEnd(e.currentTarget.value)}
                 onBlur={numPrefixDraft.onBlur}
-                className="min-w-0 flex-1 bg-transparent text-[13.5px] text-[#1F2937] placeholder:text-[#6B7280] focus:outline-none dark:text-ink dark:placeholder:text-subtle"
+                className="min-w-0 flex-1 bg-transparent text-[13.5px] text-ink placeholder:text-subtle focus:outline-none"
               />
               {numPrefixDraft.value ? (
                 <ClearCircleButton
@@ -1097,11 +1096,11 @@ export function RenameRulePanels({
             </div>
 
             {/* Center stacked card: 开始序号 / 序号类型 / 固定位数 */}
-            <div className="flex w-[205px] shrink-0 flex-col gap-2 rounded-[10px] border border-[#D4D4D8] bg-card p-2.5 dark:border-strong">
+            <div className="flex w-[205px] shrink-0 flex-col gap-2 rounded-[10px] border border-strong bg-card p-2.5">
               {/* 开始序号 */}
-              <div className={cn(MATERIAL_BOX_CLASSES, "h-[46px] justify-between px-3 py-1")}>
+              <div className={cn(RENAME_INPUT_BOX_CLASSES, "h-[46px] justify-between px-3 py-1")}>
                 <div className="flex min-w-0 flex-1 flex-col">
-                  <span className="text-[10.5px] leading-tight text-[#6B7280] dark:text-subtle">
+                  <span className="text-[10.5px] leading-tight text-subtle">
                     开始序号
                   </span>
                   <input
@@ -1115,10 +1114,10 @@ export function RenameRulePanels({
                     onCompositionStart={numStartDraft.onCompositionStart}
                     onCompositionEnd={(e) => numStartDraft.onCompositionEnd(e.currentTarget.value)}
                     onBlur={numStartDraft.onBlur}
-                    className="tnum min-w-0 bg-transparent text-[13.5px] leading-tight text-[#111827] focus:outline-none dark:text-ink"
+                    className="tnum min-w-0 bg-transparent text-[13.5px] leading-tight text-ink focus:outline-none"
                   />
                 </div>
-                <div className="flex shrink-0 flex-col items-center justify-center gap-0.5 text-[#595959] dark:text-subtle">
+                <div className="flex shrink-0 flex-col items-center justify-center gap-0.5 text-subtle">
                   <button
                     type="button"
                     tabIndex={-1}
@@ -1156,15 +1155,15 @@ export function RenameRulePanels({
                     disabled={busy}
                     aria-label="序号类型"
                     className={cn(
-                      MATERIAL_BOX_CLASSES,
+                      RENAME_INPUT_BOX_CLASSES,
                       "h-[46px] w-full cursor-pointer justify-between px-3 py-1 text-left",
                     )}
                   >
                     <div className="flex min-w-0 flex-col">
-                      <span className="text-[10.5px] leading-tight text-[#6B7280] dark:text-subtle">
+                      <span className="text-[10.5px] leading-tight text-subtle">
                         序号类型
                       </span>
-                      <span className="truncate text-[13.5px] leading-tight text-[#111827] dark:text-ink">
+                      <span className="truncate text-[13.5px] leading-tight text-ink">
                         {activeNumFormat}
                       </span>
                     </div>
@@ -1174,7 +1173,7 @@ export function RenameRulePanels({
                       viewBox="0 0 10 6"
                       fill="currentColor"
                       aria-hidden="true"
-                      className="shrink-0 text-[#595959] dark:text-subtle"
+                      className="shrink-0 text-subtle"
                     >
                       <path d="M0 0h10L5 6z" />
                     </svg>
@@ -1190,9 +1189,9 @@ export function RenameRulePanels({
               />
 
               {/* 固定位数 */}
-              <div className={cn(MATERIAL_BOX_CLASSES, "h-[44px] flex-col items-stretch justify-center gap-0 px-3 py-1")}>
+              <div className={cn(RENAME_INPUT_BOX_CLASSES, "h-[44px] flex-col items-stretch justify-center gap-0 px-3 py-1")}>
                 {numWidthDraft.value ? (
-                  <span className="text-[10.5px] leading-tight text-[#6B7280] dark:text-subtle">
+                  <span className="text-[10.5px] leading-tight text-subtle">
                     {isArabicFormat ? "补零位数" : "补零位数（仅限阿拉伯数字）"}
                   </span>
                 ) : null}
@@ -1208,13 +1207,13 @@ export function RenameRulePanels({
                   onCompositionStart={numWidthDraft.onCompositionStart}
                   onCompositionEnd={(e) => numWidthDraft.onCompositionEnd(e.currentTarget.value)}
                   onBlur={numWidthDraft.onBlur}
-                  className="tnum min-w-0 bg-transparent text-[13.5px] leading-tight text-[#111827] placeholder:text-[#6B7280] focus:outline-none disabled:opacity-45 dark:text-ink dark:placeholder:text-subtle"
+                  className="tnum min-w-0 bg-transparent text-[13.5px] leading-tight text-ink placeholder:text-subtle focus:outline-none disabled:opacity-45"
                 />
               </div>
             </div>
 
             {/* Right: 序号后面字符 */}
-            <div className={cn(MATERIAL_BOX_CLASSES, "h-[54px] flex-1")}>
+            <div className={cn(RENAME_INPUT_BOX_CLASSES, "h-[54px] flex-1")}>
               <input
                 data-testid="rename-num-suffix"
                 type="text"
@@ -1226,7 +1225,7 @@ export function RenameRulePanels({
                 onCompositionStart={numSuffixDraft.onCompositionStart}
                 onCompositionEnd={(e) => numSuffixDraft.onCompositionEnd(e.currentTarget.value)}
                 onBlur={numSuffixDraft.onBlur}
-                className="min-w-0 flex-1 bg-transparent text-[13.5px] text-[#1F2937] placeholder:text-[#6B7280] focus:outline-none dark:text-ink dark:placeholder:text-subtle"
+                className="min-w-0 flex-1 bg-transparent text-[13.5px] text-ink placeholder:text-subtle focus:outline-none"
               />
               {numSuffixDraft.value ? (
                 <ClearCircleButton
