@@ -1,12 +1,12 @@
 # Tulai Architecture Map
 
 > Living architectural reference for `tulai` (界面标题「图来」).
-> Baseline: `f001c4f` (`v0.1.44`) | Updated through: `99748de` (Waves 1A–5A complete on `refactor/arch-governance`).
+> Baseline: `f001c4f` (`v0.1.44`) | Updated through: **Wave 6** (`10ce5cf` + Batch 6D) on `refactor/arch-governance`.
 
 ## 1. Module & Package Map
 
-Codebase footprint on `99748de` (tracked `.go`, `.ts`, `.tsx`, `.js`, `.mjs`, `.css`, excluding `node_modules/` and `dist/`):
-**760 files / 259,633 LOC** (**429 non-test files / 160,781 LOC**; **331 test files / 98,852 LOC**).
+Codebase footprint after Wave 6 (`10ce5cf`, tracked `.go`, `.ts`, `.tsx`, `.js`, `.mjs`, `.css`, excluding `node_modules/` and `dist/`):
+**760 files / 259,127 LOC** (**429 non-test files / 160,443 LOC**; **331 test files / 98,684 LOC**).
 
 ### 1.1 Entrypoints (`cmd/` — 6 non-test files / 593 LOC, 6 test files / 1,342 LOC)
 
@@ -20,7 +20,7 @@ Codebase footprint on `99748de` (tracked `.go`, `.ts`, `.tsx`, `.js`, `.mjs`, `.
 
 | Package | Non-test (Files / LOC) | Test (Files / LOC) | Largest Non-test Files (LOC) | Responsibility |
 |---|---:|---:|---|---|
-| `internal/provider` | 1 / 334 | 1 / 196 | `provider.go` (334) | Zero-internal-dep canonical SSOT for the 5 AI providers (`doubao`, `qianwen`, `qwen_intl`, `gemini`, `jimeng`), labels, defaults, and setting-field metadata |
+| `internal/provider` | 1 / 222 | 1 / 143 | `provider.go` (222) | Zero-internal-dep canonical SSOT for the 5 AI providers (`doubao`, `qianwen`, `qwen_intl`, `gemini`, `jimeng`), method-derived SQLite/session keys, `ParseSettingKind`, and default limits |
 | `internal/netproxy` | 1 / 52 | 1 / 52 | `proxy.go` (52) | Zero-internal-dep shared proxy env lookup (`EnvKeys`) & proxy URL parsing used by `browser`, `download`, `update` |
 | `internal/appdata` | 1 / 16 | 0 / 0 | `appdata.go` (16) | OS-specific app data root resolution |
 | `internal/logging` | 5 / 1,009 | 5 / 446 | `logging.go` | Ring-buffer structured logger, redaction, file sink |
@@ -29,8 +29,8 @@ Codebase footprint on `99748de` (tracked `.go`, `.ts`, `.tsx`, `.js`, `.mjs`, `.
 | `internal/images` | 2 / 757 | 2 / 404 | `watermark.go` (660) | Output validation, safe non-overwriting saves, watermark detection/removal |
 | `internal/dedup` | 1 / 888 | 1 / 472 | `dedup.go` (888) | Perceptual-hash (pHash) visual similarity grouping & highest-res export |
 | `internal/rename` | 10 / 861 | 4 / 551 | — | 5-mode batch file renaming (find/replace, insert, sequence, line-edit, AI naming) + conflict check + undo |
-| `internal/store` | 4 / 1,851 | 11 / 1,681 | `store.go` (1,178), `session.go` (332), `output_caps.go` (320) | SQLite config & session persistence (`modernc.org/sqlite`, `sync.Mutex`), account quota/health/output-caps |
-| `internal/fingerprint` | 12 / 3,393 | 9 / 2,612 | `install.go` (675), `process.go` (395), `driver/bridge.mjs` (1,629) | Managed `fingerprint-chromium` install, Node/Playwright private-pipe driver (`bridge.mjs`), canonical `Supported`/`Installed`/`Ensure` API (`FingerprintSupported`/`InstalledFingerprint`/`EnsureFingerprint` removed; `Version` & `Endpoint` remain) |
+| `internal/store` | 4 / 1,680 | 11 / 1,553 | `store.go` (1,026), `session.go` (315), `output_caps.go` (318) | Forward-only SQLite config & session persistence (`modernc.org/sqlite`, `sync.Mutex`), canonical `<key>_<id>` settings, `SessionPageKey`, account quota/health/output-caps |
+| `internal/fingerprint` | 12 / 3,377 | 9 / 2,615 | `install.go` (674), `process.go` (394), `driver/bridge.mjs` (1,629) | Managed `fingerprint-chromium` install, Node/Playwright private-pipe driver (`bridge.mjs`), canonical `Version`/`Endpoint`/`Supported`/`Installed`/`Ensure` API (all 5 legacy `Fingerprint*` aliases and `browser-path` fallback deleted) |
 | `internal/fingerprinttest` | 1 / 80 | 0 / 0 | `browser.go` (80) | Isolated Fingerprint test fixture helper (`t.TempDir` / `TULAI_FINGERPRINT_TEST_DATA`) |
 | `internal/browser` | 6 / 929 | 9 / 971 | — | `browser.Manager` account process lifecycle, serialized launch, proxy env via `netproxy`, exit observation |
 | `internal/cdp` | 18 / 6,932 | 20 / 4,663 | `output_caps.go` (924), `jimeng_status.go` (858), `gemini_status.go` (713), `loginprobe.go` (693), `open.go` (690) | High-level CDP session (`tulaiBridge`), login/quota/output-caps probes, mouse/upload/pageview, Baxia handling |
@@ -176,9 +176,9 @@ Leaf packages with **zero internal tulai imports**: `internal/provider`, `intern
 |---|---|---|
 | **4.1 Frontend IPC Wrappers** | 9 local `fireIpc` / `runIpc` / `invokeSafe` clones + stray `mygo-runtime` import in `lib/assets.ts` | **Resolved**: **0** local wrappers; canonical `safeIpcCall`, `fireIpc`, `invokeIpc`, `isMyGoRuntime`, `getRuntimePlatform` in `frontend/src/lib/ipc.ts` (enforced by `architecture.test.ts`) |
 | **4.2 Quota & Status Duplication** | `qwenStatus.ts` (861 LOC, duplicate pool structs) & `qwen_status.go` (1,498 LOC) | **Resolved**: `qwenStatus.ts` deleted -> `frontend/src/lib/accountQuota.ts` (793 LOC); `qwen_status.go` deleted -> `account_quota_view.go` (471 LOC) + `account_status_sync.go` (820 LOC) |
-| **4.3 Provider Scatter & Emit Bug** | Scattered across 38 Go files & 30+ `App` fields; `concurrencyAutoQwenIntl`/`MaxQwenIntl` omitted `"browsers"` emit | **Resolved**: `internal/provider` + `frontend/src/lib/providers.ts` (1:1 parity & `"browsers"` emit enforced by `arch_contract_test.go`); per-provider map in `ui.App` |
+| **4.3 Provider Scatter & DTO Duplication** | Scattered across 38 Go files, flat SQLite keys & 28 flat per-provider DTO fields (`Doubao`..`Jimeng`) | **Resolved (Waves 1A & 6B–6C)**: `internal/provider` method-derived keys + `frontend/src/lib/providers.ts`; forward-only `SettingsStateDTO.Providers` / `BrowserStateDTO.Providers` (`map[string]ProviderSettingDTO`), `WorkbenchStateDTO.EnabledProviders` (`map[string]bool`), `SettingsService.SetProviderSetting`, and reflection/AST guards (`cmd/tulai/arch_contract_test.go`, `internal/ui/arch_contract_test.go`) |
 | **4.4 Prod `*Bridge` Test Shims** | 24 package-private `*Bridge()` wrappers compiled into `internal/ui/bridge_*.go` | **Resolved**: **0** non-test `*Bridge()` funcs; moved to `internal/ui/bridge_test_helpers_test.go` (enforced by `arch_contract_test.go`) |
-| **4.5 `internal/fingerprint` Aliases** | 5 redundant aliases/wrappers (`Version`, `Supported`/`FingerprintSupported`, `Installed`/`InstalledFingerprint`, `Ensure`/`EnsureFingerprint`, `Endpoint`/`FingerprintEndpoint`) | **3 removed / 2 remaining**: Removed `FingerprintSupported`, `InstalledFingerprint`, `EnsureFingerprint` (`Supported`/`Installed`/`Ensure` canonicalized & enforced by `arch_contract_test.go`); `Version` & `Endpoint` remain |
+| **4.5 `internal/fingerprint` Aliases** | 5 redundant aliases/wrappers (`Version`, `Supported`/`FingerprintSupported`, `Installed`/`InstalledFingerprint`, `Ensure`/`EnsureFingerprint`, `Endpoint`/`FingerprintEndpoint`) | **Resolved (Waves 2A & 6A)**: All 5 `Fingerprint*` aliases (`FingerprintSupported`, `InstalledFingerprint`, `EnsureFingerprint`, `FingerprintVersion`, `FingerprintEndpoint`) and `browser-path` fallback removed and forbidden by `arch_contract_test.go` |
 | **4.6 `internal/cdp` Coupling** | Shadowed `runtime`/`input` package imports & tightly coupled status/probe calls | **Partially cleaned**: `client.go` switched `input`/`runtime` to `cdprotoInput`/`cdprotoRuntime` (`4c0d226`); remaining intra-package `Session`/`Client` methods across `internal/cdp/*.go` stay cohesive within the same package |
 | **4.7 `internal/download/crawl.go`** | 132-case `switch` monolith in `Discover()`; `rendered.go` (1,906 LOC) | **Resolved**: Declarative `siteRoutes` table in `site_routes.go` (194 LOC); `rendered.go` split into `rendered_{session,capture,assistant,transport}.go` |
 | **4.8 Frontend Hardcoded Hexes** | 348 non-test hex occurrences (270 outside `tokens.css`+`global.css`) | **Resolved**: **166** total non-test hexes (`tokens.css`: 158, `global.css`: 0, `lib/dotmatrix/{engine,shaders}.ts`: 8), **0** in `App.tsx`, `pages/`, `components/` (enforced by `architecture.test.ts`) |
@@ -240,7 +240,7 @@ All **24** non-test `os.Getenv` call sites across `cmd/` and `internal/` (explic
 | 6 | **Media Origin Handling** | Literal `tulaimedia://` fallback/checks in `store/types.ts` and `lib/assets.ts` | **Contained & Enforced**: Centralized exclusively in `lib/assets.ts` & `store/types.ts` fallback; guarded elsewhere by `architecture.test.ts` |
 | 7 | **Controller Actor & State Size** | `ui.App` 336 struct fields; monolithic `controller.go`, `workbench_ops.go`, `browser_ops.go`, `BrowserPage.tsx`, etc. | **Significantly Reduced**: `ui.App` reduced to **127 fields** (6 embedded sub-states + provider map); large backend/UI monoliths decomposed; remaining >1,000 LOC files reduced from 34 to 25 |
 | 8 | **Production Test Shims (`*Bridge`)** | 24 `*Bridge` shims in `internal/ui/bridge_*.go` | **Resolved**: Moved to `bridge_test_helpers_test.go`; forbidden in non-test code by `arch_contract_test.go` |
-| 9 | **Fingerprint Compatibility Aliases** | 5 redundant aliases/wrappers in `internal/fingerprint` | **Partially Resolved (Enforced)**: Removed 3 `Fingerprint*` wrappers (`FingerprintSupported`, `InstalledFingerprint`, `EnsureFingerprint` — canonical `Supported`/`Installed`/`Ensure` enforced by `arch_contract_test.go`); 2 aliases (`Version`, `Endpoint`) remain |
+| 9 | **Fingerprint Compatibility Aliases** | 5 redundant aliases/wrappers + `browser-path` fallback in `internal/fingerprint` | **Resolved (`4c0d226`, `1c6ff77`)**: All 5 `Fingerprint*` aliases (`Version`/`Endpoint`/`Supported`/`Installed`/`Ensure` canonicalized) and `browser-path` fallback deleted and forbidden in `arch_contract_test.go` |
 | 10 | **Intra-package Coupling (`cdp`)** | Shadowed package aliases & high cross-file coupling in `internal/cdp` | **Partially Cleaned**: `client.go` import aliases cleaned; deeper per-status split in `internal/cdp` deferred while `main` Jimeng WIP is active |
 | 11 | **Site Extractor Routing (`crawl.go`)** | 132-case `switch` monolith + 1,906 LOC `rendered.go` | **Resolved**: Declarative `siteRoutes` table (`site_routes.go`) + cohesive `rendered_{session,capture,assistant,transport}.go` |
 | 12 | **Recovery Test Parity (`CORE_FLOW.md`)** | SQLite fault-injection session recovery tests noted as pending migration | **Deferred**: Documented in `GOVERNANCE_PROGRESS.md` §6 for dedicated fault-injection harness wave |

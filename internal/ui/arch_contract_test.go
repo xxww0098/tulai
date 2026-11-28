@@ -43,31 +43,39 @@ func TestArchContractProviderSettingsDispatchAndBrowsersEmit(t *testing.T) {
 	}
 
 	for _, spec := range provider.All() {
-		drain()
-		svc.SetProviderSetting(ctx, string(spec.ID), "concurrencyAuto", "false")
-		if topics := drain(); !slices.Contains(topics, "browsers") {
-			t.Fatalf("%s concurrencyAuto did not emit browsers topic: %v", spec.ID, topics)
+		for _, tc := range []struct {
+			field string
+			value string
+		}{
+			{"concurrencyAuto", "false"},
+			{"concurrencyMax", "6"},
+			{"dailyCap", "55"},
+		} {
+			drain()
+			svc.SetProviderSetting(ctx, string(spec.ID), tc.field, tc.value)
+			topics := drain()
+			for _, want := range []string{"settings", "workbench", "browsers"} {
+				if !slices.Contains(topics, want) {
+					t.Fatalf("%s %s did not emit %q topic: %v", spec.ID, tc.field, want, topics)
+				}
+			}
 		}
 		if a.concurrencyAutoFor(spec.Name) {
 			t.Fatalf("%s failed to set concurrencyAuto=false", spec.Name)
 		}
-
-		drain()
-		svc.SetProviderSetting(ctx, string(spec.ID), "concurrencyMax", "6")
-		if topics := drain(); !slices.Contains(topics, "browsers") {
-			t.Fatalf("%s concurrencyMax did not emit browsers topic: %v", spec.ID, topics)
-		}
 		if got := a.concurrencyMaxFor(spec.Name); got != 6 {
 			t.Fatalf("%s concurrencyMax = %d, want 6", spec.Name, got)
-		}
-
-		drain()
-		svc.SetProviderSetting(ctx, string(spec.ID), "dailyCap", "55")
-		if topics := drain(); !slices.Contains(topics, "browsers") {
-			t.Fatalf("%s dailyCap did not emit browsers topic: %v", spec.ID, topics)
 		}
 		if got := a.shownDailyCapFor(spec.Name); got != 55 {
 			t.Fatalf("%s shownDailyCap = %d, want 55", spec.Name, got)
 		}
+	}
+
+	// Unknown provider IDs and unknown field names must safely no-op without emitting topics.
+	drain()
+	svc.SetProviderSetting(ctx, "unknown_provider", "dailyCap", "10")
+	svc.SetProviderSetting(ctx, string(provider.Doubao), "unknownField", "10")
+	if topics := drain(); len(topics) != 0 {
+		t.Fatalf("invalid SetProviderSetting calls unexpectedly emitted topics: %v", topics)
 	}
 }

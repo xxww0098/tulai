@@ -1,31 +1,32 @@
 # Tulai Architecture Governance Progress
 
 > Living governance ledger tracking quantitative health metrics, refactor waves, completed batches, bugs found/fixed, and deferred items.
-> Baseline: `f001c4f` (`v0.1.44`) | Updated through: `99748de` + Wave 5B doc sync on branch `refactor/arch-governance`.
+> Baseline: `f001c4f` (`v0.1.44`) | Updated through: **Wave 6** (`10ce5cf` + Batch 6D) on branch `refactor/arch-governance`.
 
-## 1. Quantitative Metrics: Before (`f001c4f`) → After (`99748de`)
+## 1. Quantitative Metrics: Before (`f001c4f`) → After Wave 6 (`10ce5cf`)
 
-Measured directly in `/Users/xxww/Code/REPO/tulai-arch-gov` (`f001c4f`) and `/Users/xxww/Code/REPO/tulai-arch-gov-goui` (`99748de`):
+Measured directly in `/Users/xxww/Code/REPO/tulai-arch-gov`:
 
-| Metric | Baseline (`f001c4f`) | After Wave 5A (`99748de`) | Delta / Outcome | Notes |
+| Metric | Baseline (`f001c4f`) | After Wave 6 (`10ce5cf`) | Delta / Outcome | Notes |
 |---|---:|---:|---|---|
-| Total tracked code (non-test / total) | 397 files, 159,717 LOC / 712 files, 257,251 LOC | 429 files, 160,781 LOC / 760 files, 259,633 LOC | `+32 / +48 files` | `.go`, `.ts`, `.tsx`, `.js`, `.mjs`, `.css` (excl. `node_modules/`, `dist/`) |
-| `cmd/` non-test / test LOC | 593 / 971 (6 / 5 files) | 593 / 1,342 (6 / 6 files) | `+371 test LOC` | Added `cmd/tulai/arch_contract_test.go` |
-| `internal/` non-test / test LOC | 118,973 / 85,698 (308 / 298 files) | 118,793 / 86,292 (319 / 311 files) | `-180 / +594 LOC` | Added `internal/provider`, `internal/netproxy`, modular splits & contract tests |
+| Total tracked code (non-test / total) | 397 files, 159,717 LOC / 712 files, 257,251 LOC | 429 files, 160,443 LOC / 760 files, 259,127 LOC | `-338` non-test LOC since Wave 5A (`160,781` → `160,443`) | `.go`, `.ts`, `.tsx`, `.js`, `.mjs`, `.css` (excl. `node_modules/`, `dist/`) |
+| `cmd/` non-test / test LOC | 593 / 971 (6 / 5 files) | 593 / 1,347 (6 / 6 files) | `+376 test LOC` | `cmd/tulai/arch_contract_test.go` + DTO contracts |
+| `internal/` non-test / test LOC | 118,973 / 85,698 (308 / 298 files) | 118,488 / 86,152 (319 / 311 files) | `-485 non-test LOC` | Forward-only `provider`/`store`/`ui`/`fingerprint` cleanup |
 | `extension/` non-test / test LOC | 3,891 / 2,342 (7 / 5 files) | 3,891 / 2,342 (7 / 5 files) | `0` (stable) | Embedded page/download scripts |
-| `frontend/src/` non-test / test LOC | 36,260 / 8,523 (76 / 7 files) | 37,504 / 8,876 (97 / 9 files) | `+21 / +2 files` | Added `providers.ts`, `lib-arch.test.tsx`, `architecture.test.ts`, modular components |
-| Non-test files > 1,000 LOC | **34** (33 hand-authored + `mygo.ts`) | **25** (24 hand-authored + `mygo.ts`) | **-9 (-26.5%)** | Eliminated monoliths (`BrowserPage`, `SettingsPage`, `PromptsPage`, `platforms.go`, `rendered.go`, `qwen_status.go`, etc.) |
-| Frontend pages > 1,000 LOC | **5** (`BrowserPage` 2,419 max) | **2** (`WorkbenchPage` 1,291, `ImageEditPage` 1,038) | **-3** | `BrowserPage` 528, `PromptsPage` 400, `SettingsPage` 281 |
+| `frontend/src/` non-test / test LOC | 36,260 / 8,523 (76 / 7 files) | 37,471 / 8,843 (97 / 9 files) | `+21 / +2 files` | Canonical `providers.ts` (`-28` LOC), `setProviderSetting` consumers |
+| Non-test files > 1,000 LOC | **34** (33 hand-authored + `mygo.ts`) | **25** (24 hand-authored + `mygo.ts`) | **-9 (-26.5%)** | `store.go` dropped `1,178` → `1,026`; `controller.go` `1,844` → `1,793` |
+| Frontend pages > 1,000 LOC | **5** (`BrowserPage` 2,419 max) | **2** (`WorkbenchPage` 1,286, `ImageEditPage` 1,038) | **-3** | `BrowserPage` 528, `PromptsPage` 400, `SettingsPage` 281 |
 | `frontend/src/App.tsx` LOC | **906** | **187** | **-79.4%** | Extracted `SidebarRail.tsx` & `UpdateNoticeBanner.tsx` |
 | Duplicate frontend IPC wrappers | **9** local wrappers (+ stray `mygo-runtime` in `assets.ts`) | **0** | **-100%** (enforced) | 100% routed via `frontend/src/lib/ipc.ts` |
 | `ui.App` struct fields | **336** fields | **127** fields | **-209 (-62.2%)** | 6 embedded domain sub-states + provider config map |
 | Production `*Bridge` test shims | **24** functions in `bridge_*.go` | **0** | **-100%** (enforced) | Moved to `bridge_test_helpers_test.go` |
-| `internal/fingerprint` legacy aliases | **5** (`Version`, `Supported`, `Installed`, `Ensure`, `Endpoint`) | **2** (`Version`, `Endpoint`) | **3 removed** | Removed 3 `Fingerprint*` wrappers (`FingerprintSupported`, `InstalledFingerprint`, `EnsureFingerprint`); canonical `Supported`/`Installed`/`Ensure` enforced |
+| `internal/fingerprint` legacy aliases | **5** (`Version`, `Supported`, `Installed`, `Ensure`, `Endpoint`) | **0** | **-100%** (enforced) | All 5 aliases + `browser-path` fallback deleted |
+| Flat per-provider IPC DTO fields | **28** (`15` Settings + `8` Browser + `5` Workbench) | **0** | **-100%** (enforced) | Unified `Providers` / `EnabledProviders` maps + `SetProviderSetting` |
 | Go package-level import cycles | **0** | **0** | **0** (enforced) | Guarded by `TestPackageDependencyBoundaries` |
 | `internal/download/crawl.go` switch cases | **132** cases in `Discover()` (`rendered.go` 1,906 LOC) | **0** (`siteRoutes` table + 4 `rendered_*.go` files) | **Table-driven** | `site_routes.go` (194 LOC) + `rendered_{session,capture,assistant,transport}.go` |
 | Hardcoded hexes (non-test `frontend/src/`) | **348** total (**270** outside `tokens.css`+`global.css`) | **166** total (**0** in `App.tsx`/`pages/`/`components/`) | **-100% in UI views** | `tokens.css`: 158; `lib/dotmatrix/{engine,shaders}.ts`: 8 canvas shader colors |
 | Non-test `os.Getenv` call sites | **24** | **24** (centralized `netproxy.EnvKeys` + AST allowlist) | **Audited & gated** | Every call site allowlisted by `TestProductionHygieneGuards` |
-| Automated architecture guard suites | **0** | **3** test suites (`cmd/tulai`, `internal/ui`, `frontend`) | **Enforceable CI** | Fails build immediately on drift |
+| Automated architecture guard suites | **0** | **3** test suites (`cmd/tulai`, `internal/ui`, `frontend`) | **Enforceable CI** | Reflection, AST & static analysis fail build immediately on drift |
 
 ---
 
@@ -47,7 +48,11 @@ Measured directly in `/Users/xxww/Code/REPO/tulai-arch-gov` (`f001c4f`) and `/Us
 | **Wave 4A** | PromptsPage, SettingsPage & BrowserPage Decomposition | `DONE` (`e8c4a67`) | Decomposed 3 largest pages into `components/prompts/`, `components/settings/`, `components/browser/` |
 | **Wave 4B** | AccountLanes, ResultGrid, ImageEditStage, App & Escape Audit | `DONE` (`e6cb196`) | Decomposed into `AccountLaneRow`, `AccountPoolHeader`, `ResultTileCard`, `ImageEditCropOverlay`, `ImageEditCanvasToolbar`, `SidebarRail`, `UpdateNoticeBanner`; fixed missing `useEscapeHandler` in `FingerprintDialog` & `WizardView` |
 | **Wave 5A** | Enforceable Go & Frontend Architecture Guards | `DONE` (`6ccaa35`, `99748de`) | Added `cmd/tulai/arch_contract_test.go`, `internal/ui/arch_contract_test.go`, `frontend/src/__tests__/architecture.test.ts`; routed `assets.ts` platform check via `lib/ipc.ts` |
-| **Wave 5B** | Final Docs Sync, ADR-0002 & Governance Report | `IN PROGRESS` | Sync `AGENTS.md`, `PRODUCT.md`, `ARCHITECTURE_MAP.md`, `GOVERNANCE_PROGRESS.md`; add `ADR-0002-ssot-and-enforceable-guards.md` |
+| **Wave 5B** | Docs Sync & ADR-0002 | `DONE` (`5dafc7b`, `67fd00f`, `ebbdf0c`) | Synced `AGENTS.md`, `PRODUCT.md`, `ARCHITECTURE_MAP.md`, `GOVERNANCE_PROGRESS.md`; added `ADR-0002-ssot-and-enforceable-guards.md` |
+| **Wave 6A** | Canonical `internal/fingerprint` API | `DONE` (`1c6ff77`) | Deleted `FingerprintVersion`, `FingerprintEndpoint`, and legacy `browser-path` marker fallback across 10 files |
+| **Wave 6B** | Canonical Provider Storage Keys & Forward Schema | `DONE` (`4489bca`) | Converted `provider.Spec` key fields to ID-derived methods; folded `internal/store` columns into canonical schema; deleted legacy migrations, name rewrites, Qianwen `daily_cap` inheritance, and Doubao/Qianwen setting fallbacks (`-534/+160` LOC across 20 files) |
+| **Wave 6C** | Provider-Keyed DTOs & `SetProviderSetting` | `DONE` (`10ce5cf`) | Replaced 28 flat per-provider DTO fields with `Providers`/`EnabledProviders` maps + `SettingsService.SetProviderSetting`, `ParseSettingKind`, and unified `WorkbenchInput.Wanted`; regenerated `mygo.ts` and migrated React callers (`-728/+601` LOC across 28 files) |
+| **Wave 6D** | Forward-Only Guards, Docs Sync & ADR-0003 | `DONE` | Added reflection/AST DTO & key guards; synced `AGENTS.md`, `ARCHITECTURE_MAP.md`, `GOVERNANCE_PROGRESS.md`; added `ADR-0003-forward-only-schema-and-dto-unification.md` |
 
 ---
 
@@ -83,6 +88,12 @@ Measured directly in `/Users/xxww/Code/REPO/tulai-arch-gov` (`f001c4f`) and `/Us
 | `e6cb196` | Wave 4B (`fe-arch`) | `refactor(fe): decompose AccountLanes, ResultGrid, ImageEditStage, App and harden Escape stack` |
 | `02382c4` | Merge | `Merge branch 'refactor/arch-gov-fe' into refactor/arch-governance` |
 | `99748de` | Wave 5A-FE (`fe-arch`) | `test(fe): add frontend architecture regression guard suite` |
+| `5dafc7b` | Wave 5B (`arch-gov`) | `docs(arch): sync AGENTS/PRODUCT/architecture docs and add ADR-0002` |
+| `67fd00f` | Wave 5B fix (`arch-gov`) | `docs(arch): clarify exact internal/fingerprint alias status (3 removed, 2 remaining)` |
+| `ebbdf0c` | Wave 5B (`arch-gov`) | `docs(agents): document enforceable architecture rules and updated module layout` |
+| `1c6ff77` | Wave 6A (`arch-gov`) | `refactor(fingerprint): remove remaining legacy aliases and browser-path fallback` |
+| `4489bca` | Wave 6B (`arch-gov`) | `refactor(store,provider): unify provider storage keys and remove legacy DB migrations` |
+| `10ce5cf` | Wave 6C (`arch-gov`) | `refactor(ipc,fe): unify provider-keyed DTOs and Settings.SetProviderSetting across Go and React` |
 
 ---
 
@@ -100,23 +111,23 @@ Measured directly in `/Users/xxww/Code/REPO/tulai-arch-gov` (`f001c4f`) and `/Us
 
 ---
 
-## 5. Verification Baseline on `99748de` (`/Users/xxww/Code/REPO/tulai-arch-gov-goui`)
+## 5. Verification Baseline on Wave 6 (Batch 6D, `/Users/xxww/Code/REPO/tulai-arch-gov`)
 
-All post-Wave-5A checks passed with 0 failures and 0 skips:
-1. `go vet ./... && go build ./cmd/... && go test -short -race ./...`: **PASS** (all 20 packages with tests passed: `cmd/tulai`, `extension`, `browser`, `captcha`, `cdp`, `dedup`, `download`, `fingerprint`, `imageedit`, `images`, `logging`, `netproxy`, `prompts`, `provider`, `rename`, `store`, `strategy`, `tasks`, `ui`, `update`; `tulai-fingerprint-bundle`, `tulai-fingerprint-smoke`, `appdata`, `fingerprinttest` compiled with `[no test files]`).
-2. `go tool mygo generate && git diff --exit-code frontend/src/mygo.ts`: **PASS** (`frontend/src/mygo.ts` up to date, 0 diff).
-3. `bun run --cwd frontend typecheck && bun run --cwd frontend test && bun run --cwd frontend build`: **PASS** (`tsc --noEmit` clean; Vitest **9 test files / 145 tests passed**; Vite production build clean in 158ms).
+All post-Wave-6 checks passed with 0 failures:
+1. `go vet ./... && go build ./cmd/... && GOOS=windows GOARCH=amd64 go build ./cmd/... && go test -count=1 -short -race ./...`: **PASS** (all 20 packages with tests passed: `cmd/tulai`, `extension`, `browser`, `captcha`, `cdp`, `dedup`, `download`, `fingerprint`, `imageedit`, `images`, `logging`, `netproxy`, `prompts`, `provider`, `rename`, `store`, `strategy`, `tasks`, `ui`, `update`; `tulai-fingerprint-bundle`, `tulai-fingerprint-smoke`, `appdata`, `fingerprinttest` compiled cleanly with `[no test files]`).
+2. `CGO_ENABLED=0 go tool mygo generate && git diff --exit-code frontend/src/mygo.ts`: **PASS** (`frontend/src/mygo.ts` up to date, 0 diff).
+3. `bun run --cwd frontend typecheck && bun run --cwd frontend test && bun run --cwd frontend build`: **PASS** (`tsc --noEmit` clean; Vitest **9 test files / 145 tests passed**; Vite production build clean in 169ms).
 4. `node --test internal/fingerprint/driver/*.test.mjs`: **PASS** (**19 / 19 tests passed**, 0 skipped).
 5. `for f in $(find extension -name '*_test.js' | LC_ALL=C sort); do node "$f"; done`: **PASS** (`page_test.js`, `source_map_test.js`, `download_test.js`, `refuse_test.js` all passed).
 6. `bash scripts/check-release-ci.test.sh && python3 -m unittest discover -s scripts -p '*_test.py'`: **PASS** (release gate checks passed; **9 Python unittest cases passed**).
 
 ---
 
-## 6. 待确认 / Deferred
+## 6. 待确认 / Deferred (Post-Wave-6)
 
-- **SQLite Setting Key Naming (`daily_cap` vs `daily_cap_*`):** Confirm whether legacy `internal/store` SQLite keys should stay frozen indefinitely for seamless user-DB backward compatibility (recommended) or receive an explicit schema/key migration.
-- **DTO / Store Uniformity for Per-Provider Fields (`concurrencyAuto` vs `concurrencyAutoDoubao`):** Confirm whether a future breaking-allowed version of `mygo.ts` & `frontend/src/store/types.ts` should replace flat `concurrencyAutoDoubao`..`dailyCapJimeng` fields with a map keyed by `provider.ID`, or keep the flat camelCase DTO contract for wire stability.
-- **Large Low-Coupling Packages (`internal/download` & `internal/update`):** `internal/download` (50,109 non-test LOC across 151 files, incl. `qzone.go` 1,341 LOC) and `internal/update` (`race.go` 1,328 LOC, `install.go` 1,247 LOC) were intentionally left beyond `crawl.go` `siteRoutes` & `rendered_*.go` due to low cross-module coupling and high per-site regression risk.
+- *(Resolved in Wave 6B `4489bca`)* SQLite setting key naming (`daily_cap_<id>` / `concurrency_<id>` / `concurrency_max_<id>` / `SessionPageKey`) standardized forward-only without legacy migrations.
+- *(Resolved in Wave 6C `10ce5cf`)* Per-provider wire DTOs (`SettingsStateDTO.Providers`, `BrowserStateDTO.Providers`, `WorkbenchStateDTO.EnabledProviders`) and `Settings.SetProviderSetting` unified across Go, `mygo.ts`, and React.
+- **Large Low-Coupling Packages (`internal/download` & `internal/update`):** `internal/download` (50,109 non-test LOC across 151 files, incl. `qzone.go` 1,341 LOC) and `internal/update` (`race.go` 1,328 LOC, `install.go` 1,247 LOC) remain deferred beyond `crawl.go` `siteRoutes` & `rendered_*.go` due to low cross-module coupling and high per-site regression risk.
 - **`main` Branch Jimeng WIP Files:** `internal/strategy/jimeng.go`, `internal/cdp/jimeng_status.go`, `internal/strategy/js/composer.js`, `internal/strategy/js/hook.js`, and `internal/store/output_caps.go` retain active upstream WIP on `main`; deeper `internal/cdp` per-provider splitting and `jimeng` refactors remain deferred until `main` WIP merges.
 - **SQLite Fault-Injection Recovery Tests (`CORE_FLOW.md` §回归依据):** Re-introducing automated SQLite fault-injection session recovery tests (removed during v0.1.34 UI migration) remains deferred to a dedicated persistence fault-injection harness task.
 - **`backdrop-blur` Design Audit (`DESIGN.md` / `PRODUCT.md`):** 12 `backdrop-blur` classes across 5 UI files (`Dialog.tsx`, `DropZoneOverlay.tsx`, `ImageEditStage.tsx`, `ImageEditBatchQueue.tsx`, `DotMatrixImageBox.tsx`) remain deferred for design confirmation (subtle modal/HUD legibility vs flat tonal surfaces).

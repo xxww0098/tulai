@@ -8,6 +8,7 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -18,6 +19,7 @@ import (
 	"github.com/xxww0098/tulai/internal/provider"
 	"github.com/xxww0098/tulai/internal/store"
 	"github.com/xxww0098/tulai/internal/strategy"
+	"github.com/xxww0098/tulai/internal/ui"
 )
 
 const modulePrefix = "github.com/xxww0098/tulai/"
@@ -211,6 +213,10 @@ func TestProviderSSOTCompletenessAndFrontendParity(t *testing.T) {
 		if got, ok := entry["dailyCap"].(float64); !ok || int(got) != 77 {
 			t.Fatalf("SettingsStateDTO.providers[%q].dailyCap = %v, want 77", spec.ID, entry["dailyCap"])
 		}
+		bs := svcs.Browser.GetBrowserState(ctx)
+		if bCfg, ok := bs.Providers[string(spec.ID)]; !ok || bCfg.ConcurrencyAuto || bCfg.ConcurrencyMax != 4 || bCfg.DailyCap != 77 {
+			t.Fatalf("BrowserStateDTO.Providers[%q] = (%+v, %v), want (false, 4, 77)", spec.ID, bCfg, ok)
+		}
 	}
 
 	// 2. Parse frontend/src/lib/providers.ts PROVIDERS and assert 1:1 ordered parity with provider.All().
@@ -254,6 +260,8 @@ func TestProductionHygieneGuards(t *testing.T) {
 
 	legacyTokens := []string{"camoufox", "wails", "fyne"}
 	forbiddenFingerprintSyms := map[string]bool{
+		"FingerprintVersion":   true,
+		"FingerprintEndpoint":  true,
 		"InstalledFingerprint": true,
 		"EnsureFingerprint":    true,
 		"FingerprintSupported": true,
@@ -369,5 +377,62 @@ func TestProductionHygieneGuards(t *testing.T) {
 	// Confirm shared netproxy.EnvKeys matches the standard proxy env precedence list.
 	if !slices.Equal(netproxy.EnvKeys, []string{"HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy", "HTTP_PROXY", "http_proxy"}) {
 		t.Fatalf("unexpected netproxy.EnvKeys: %v", netproxy.EnvKeys)
+	}
+}
+
+func TestForwardOnlyProviderDTOAndKeyContracts(t *testing.T) {
+	forbiddenFragments := []string{"Doubao", "Qianwen", "QwenIntl", "Gemini", "Jimeng"}
+	checkNoFlatProviderFields := func(dto any, name string) {
+		t.Helper()
+		typ := reflect.TypeOf(dto)
+		for i := range typ.NumField() {
+			field := typ.Field(i)
+			for _, frag := range forbiddenFragments {
+				if strings.Contains(field.Name, frag) {
+					t.Errorf("%s.%s must not expose flat per-provider field (contains %q); use map keyed by provider.ID", name, field.Name, frag)
+				}
+			}
+		}
+	}
+
+	checkNoFlatProviderFields(ui.SettingsStateDTO{}, "ui.SettingsStateDTO")
+	checkNoFlatProviderFields(ui.BrowserStateDTO{}, "ui.BrowserStateDTO")
+	checkNoFlatProviderFields(ui.WorkbenchStateDTO{}, "ui.WorkbenchStateDTO")
+
+	wantProviderMap := reflect.TypeOf(map[string]ui.ProviderSettingDTO(nil))
+	if f, ok := reflect.TypeOf(ui.SettingsStateDTO{}).FieldByName("Providers"); !ok || f.Type != wantProviderMap {
+		t.Fatalf("ui.SettingsStateDTO.Providers = (%v, %v), want %v", f.Type, ok, wantProviderMap)
+	}
+	if f, ok := reflect.TypeOf(ui.BrowserStateDTO{}).FieldByName("Providers"); !ok || f.Type != wantProviderMap {
+		t.Fatalf("ui.BrowserStateDTO.Providers = (%v, %v), want %v", f.Type, ok, wantProviderMap)
+	}
+	wantEnabledMap := reflect.TypeOf(map[string]bool(nil))
+	if f, ok := reflect.TypeOf(ui.WorkbenchStateDTO{}).FieldByName("EnabledProviders"); !ok || f.Type != wantEnabledMap {
+		t.Fatalf("ui.WorkbenchStateDTO.EnabledProviders = (%v, %v), want %v", f.Type, ok, wantEnabledMap)
+	}
+
+	for _, s := range provider.All() {
+		id := string(s.ID)
+		if s.DailyCapSettingKey() != "daily_cap_"+id {
+			t.Errorf("%s DailyCapSettingKey = %q, want daily_cap_%s", id, s.DailyCapSettingKey(), id)
+		}
+		if s.ConcurrencySettingKey() != "concurrency_"+id {
+			t.Errorf("%s ConcurrencySettingKey = %q, want concurrency_%s", id, s.ConcurrencySettingKey(), id)
+		}
+		if s.ConcurrencyMaxSettingKey() != "concurrency_max_"+id {
+			t.Errorf("%s ConcurrencyMaxSettingKey = %q, want concurrency_max_%s", id, s.ConcurrencyMaxSettingKey(), id)
+		}
+		if s.OutputCapsSettingKey() != "output_caps_"+id {
+			t.Errorf("%s OutputCapsSettingKey = %q, want output_caps_%s", id, s.OutputCapsSettingKey(), id)
+		}
+		if s.OutputPrefPrefix() != id+"_output_" {
+			t.Errorf("%s OutputPrefPrefix = %q, want %s_output_", id, s.OutputPrefPrefix(), id)
+		}
+		if s.WorkspaceKeySuffix() != id {
+			t.Errorf("%s WorkspaceKeySuffix = %q, want %s", id, s.WorkspaceKeySuffix(), id)
+		}
+		if s.SessionPagePrefix() != id+":" {
+			t.Errorf("%s SessionPagePrefix = %q, want %s:", id, s.SessionPagePrefix(), id)
+		}
 	}
 }

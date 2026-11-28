@@ -133,6 +133,8 @@ describe("frontend architecture guardrails", () => {
       "settingsAutoKey",
       "settingsMaxKey",
       "settingsDailyCapKey",
+      "browserAutoKey",
+      "browserMaxKey",
       "wbFlagKey",
     ]) {
       expect(providersSrc).not.toContain(forbidden);
