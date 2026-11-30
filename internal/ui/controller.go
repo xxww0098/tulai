@@ -84,6 +84,7 @@ type sourceImage struct {
 }
 
 type rewashSnapshot struct {
+	stamps       map[taskStampKey]int64
 	page         int
 	sources      []sourceImage
 	queue        []tasks.Task

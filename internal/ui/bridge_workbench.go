@@ -950,6 +950,7 @@ func (s *WorkbenchService) RequeueDoneTasks(ctx context.Context, taskIndices []i
 			countsSnap[k] = v
 		}
 		a.rewashUndo = &rewashSnapshot{
+			stamps:       a.stamps[workspaceSlot{platform: a.selectedPlatform(), page: a.statePage}],
 			page:         a.statePage,
 			sources:      sourcesSnap,
 			queue:        cloneTasksForSnapshot(a.queue),
@@ -1043,6 +1044,7 @@ func (s *WorkbenchService) UndoRequeueTasks(ctx context.Context) {
 		a.sources = make([]sourceImage, len(snap.sources))
 		copy(a.sources, snap.sources)
 		a.queue = cloneTasksForSnapshot(snap.queue)
+		a.setWorkspaceStamps(workspaceSlot{platform: a.selectedPlatform(), page: a.statePage}, snap.stamps)
 		a.progress = snap.progress
 		a.progText = snap.progText
 		a.rewashCounts = make(map[string]int, len(snap.rewashCounts))

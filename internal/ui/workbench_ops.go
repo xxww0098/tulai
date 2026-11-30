@@ -1053,6 +1053,8 @@ func (a *App) runQueue(platforms, promptList, paths []string, retry []tasks.Task
 	page := a.statePage
 	previousView := a.engine.View()
 	previous := a.stateOf(page)
+	slot := workspaceSlot{platform: a.selectedPlatform(), page: page}
+	previousStamps := a.stamps[slot]
 	var retryBase []tasks.Task
 	if retry != nil && (page == pageFission || slices.ContainsFunc(previous.queue, tasks.Task.RequiresIndividualReview)) {
 		retryBase = slices.Clone(previous.queue)
@@ -1162,6 +1164,7 @@ func (a *App) runQueue(platforms, promptList, paths []string, retry []tasks.Task
 					a.queue = finished
 				} else {
 					a.queue, a.progress = previous.queue, previous.progress
+					a.setWorkspaceStamps(slot, previousStamps)
 				}
 				if page == pageWash {
 					a.applyWashQueue(a.queue)

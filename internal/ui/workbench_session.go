@@ -198,14 +198,15 @@ func (a *App) persistWorkspaceFor(platform string, page int) bool {
 		Updated:  time.Now().Unix(),
 	}
 	slot := workspaceSlot{platform: platform, page: page}
-	items := a.tasksForSession(slot, a.workspaceQueue(platform, page))
+	queue := a.workspaceQueue(platform, page)
+	items := a.tasksForSession(slot, queue)
 	id, err := a.store.SaveActive(sess, items)
 	if err != nil {
 		logging.Log.Warning("保存工作区失败: %v", err)
 		return false
 	}
 	a.setSessionIDFor(platform, page, id)
-	a.rememberStamps(slot, items)
+	a.rememberStamps(slot, items, queue)
 	return true
 }
 
@@ -258,7 +259,7 @@ func (a *App) restoreWorkspaceFor(platform string, page int) {
 	if !ok {
 		return
 	}
-	a.rememberStamps(slot, items)
+	a.rememberStamps(slot, items, nil)
 	a.applySessionFor(platform, page, sess, items)
 }
 
@@ -346,7 +347,7 @@ func (a *App) tasksForSession(slot workspaceSlot, items []tasks.Task) []store.Se
 			Undispatched: t.Undispatched,
 			QualityNote:  t.QualityNote,
 		}
-		if at, ok := a.stamps[slot][stampKey(i, record)]; ok {
+		if at, ok := a.stamps[slot][stampKey(recordIndex(t.Index, i), record)]; ok {
 			record.At = at
 		}
 		out = append(out, record)
@@ -401,26 +402,41 @@ func queueFromSession(items []store.SessionTask) []tasks.Task {
 }
 
 type taskStampKey struct {
-	position                                  int
+	index                                     int
 	platform, prompt, status, source, outputs string
 }
 
-func stampKey(position int, r store.SessionTask) taskStampKey {
-	return taskStampKey{position: position, platform: r.Platform, prompt: r.Prompt, status: r.Status, source: r.Source, outputs: r.Outputs}
+func recordIndex(index, position int) int {
+	if index > 0 {
+		return index
+	}
+	return position + 1
 }
 
-func (a *App) rememberStamps(slot workspaceSlot, items []store.SessionTask) {
-	if len(items) == 0 {
+func stampKey(index int, r store.SessionTask) taskStampKey {
+	return taskStampKey{index: index, platform: r.Platform, prompt: r.Prompt, status: r.Status, source: r.Source, outputs: r.Outputs}
+}
+
+func (a *App) setWorkspaceStamps(slot workspaceSlot, saved map[taskStampKey]int64) {
+	if len(saved) == 0 {
 		delete(a.stamps, slot)
 		return
 	}
 	if a.stamps == nil {
 		a.stamps = make(map[workspaceSlot]map[taskStampKey]int64)
 	}
+	a.stamps[slot] = saved
+}
+
+func (a *App) rememberStamps(slot workspaceSlot, items []store.SessionTask, queue []tasks.Task) {
 	saved := make(map[taskStampKey]int64, len(items))
 	for i, record := range items {
-		// Legacy snapshots can contain equal ordinals. SQLite already orders ties by row ID.
-		saved[stampKey(i, record)] = record.At
+		// Restored rows get indexes in SQLite order. Live indexes survive deletion of an earlier row.
+		index := i + 1
+		if queue != nil {
+			index = recordIndex(queue[i].Index, i)
+		}
+		saved[stampKey(index, record)] = record.At
 	}
-	a.stamps[slot] = saved
+	a.setWorkspaceStamps(slot, saved)
 }

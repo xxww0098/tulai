@@ -477,3 +477,43 @@ func TestWorkspaceResavePreservesStoredTimesAndOrder(t *testing.T) {
 		t.Fatalf("editing one result changed the wrong timestamps: %+v %v", items, err)
 	}
 }
+
+func TestRemovingUndoingAndRollingBackPreserveTaskTimes(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(filepath.Join(dir, "config.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	page := store.SessionPageKey(provider.Doubao, store.PageWash)
+	_, err = st.SaveActive(store.Session{Page: page}, []store.SessionTask{
+		{Platform: "无账号", Prompt: "一", Status: string(tasks.StatusSuccess), Outputs: "A.png", At: 101},
+		{Platform: "无账号", Prompt: "二", Status: string(tasks.StatusSuccess), Outputs: "B.png", At: 102},
+		{Platform: "无账号", Prompt: "三", Status: string(tasks.StatusFailed), Error: "网络中断", At: 103},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := NewApp(st, nil, tasks.NewEngine(st, nil, nil, ""), dir)
+	a.outputPath = dir
+	a.setSinglePlatform(provider.NameDoubao)
+	core, wb, ctx := &CoreService{app: a}, &WorkbenchService{app: a}, context.Background()
+	core.SetTab(ctx, pageWash)
+	if err := wb.DeleteWorkbenchResult(ctx, 1, "A.png", false); err != nil {
+		t.Fatal(err)
+	}
+	checkTimes := func() {
+		t.Helper()
+		_, items, ok, err := st.ActiveSession(page)
+		if err != nil || !ok || len(items) != 2 || items[0].At != 102 || items[1].At != 103 {
+			t.Fatalf("unmodified or restored rows lost their times: %+v, err=%v", items, err)
+		}
+	}
+	checkTimes()
+	wb.RequeueDoneTasks(ctx, []int{2})
+	wb.UndoRequeueTasks(ctx)
+	checkTimes()
+	wb.RetryAllFailed(ctx)
+	finishRecoveryRun(t, a)
+	checkTimes()
+}
