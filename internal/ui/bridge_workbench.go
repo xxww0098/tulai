@@ -52,6 +52,7 @@ type ResultTileDTO struct {
 	Reason      string `json:"reason"`
 	QualityNote string `json:"qualityNote,omitempty"`
 	ActionText  string `json:"actionText"`
+	ActionKey   string `json:"actionKey"`
 	CanReplace  bool   `json:"canReplace"`
 	CanRewash   bool   `json:"canRewash"`
 	RewashCount int    `json:"rewashCount"`
@@ -134,20 +135,20 @@ type PromptOptionDTO struct {
 
 // WorkbenchStateDTO represents the complete workbench page snapshot.
 type WorkbenchStateDTO struct {
-	Mode             string            `json:"mode"` // free / wash / fission
-	Page             int               `json:"page"`
-	BatchMode        int               `json:"batchMode"` // 0 text / 1 image
-	Platform         string            `json:"platform"`
-	Platforms        []string          `json:"platforms"`
-	EnabledProviders map[string]bool   `json:"enabledProviders"`
-	Prompts          string            `json:"prompts"`
-	PromptChoice     string            `json:"promptChoice"`
-	PromptOptions    []string          `json:"promptOptions"`
-	PromptTemplates  []PromptOptionDTO `json:"promptTemplates"`
-	PromptSuffix     string           `json:"promptSuffix"`
-	UseSuffix        bool             `json:"useSuffix"`
-	WashStyle        string           `json:"washStyle"`
-	WashStyleOptions []string         `json:"washStyleOptions"`
+	Mode                  string            `json:"mode"` // free / wash / fission
+	Page                  int               `json:"page"`
+	BatchMode             int               `json:"batchMode"` // 0 text / 1 image
+	Platform              string            `json:"platform"`
+	Platforms             []string          `json:"platforms"`
+	EnabledProviders      map[string]bool   `json:"enabledProviders"`
+	Prompts               string            `json:"prompts"`
+	PromptChoice          string            `json:"promptChoice"`
+	PromptOptions         []string          `json:"promptOptions"`
+	PromptTemplates       []PromptOptionDTO `json:"promptTemplates"`
+	PromptSuffix          string            `json:"promptSuffix"`
+	UseSuffix             bool              `json:"useSuffix"`
+	WashStyle             string            `json:"washStyle"`
+	WashStyleOptions      []string          `json:"washStyleOptions"`
 	OutputPreset          string            `json:"outputPreset"`
 	OutputPresets         []string          `json:"outputPresets"`
 	OutputMode            string            `json:"outputMode"`
@@ -162,54 +163,54 @@ type WorkbenchStateDTO struct {
 	OutputCapsSyncing     bool              `json:"outputCapsSyncing"`
 	OutputAutoLabel       string            `json:"outputAutoLabel"`
 	OutputSupportsAuto    bool              `json:"outputSupportsAuto"`
-	Sources          []SourceItemDTO  `json:"sources"`
-	SourcesTotal     int              `json:"sourcesTotal"`
-	WashedCount      int              `json:"washedCount"`
-	SelectedSource   int              `json:"selectedSource"`
-	SkipImages       bool             `json:"skipImages"`
-	Running          bool             `json:"running"`
-	RunPage          int              `json:"runPage"`
-	Progress         float64          `json:"progress"`
-	ProgText         string           `json:"progText"`
-	CanStart         bool             `json:"canStart"`
-	StartLabel       string           `json:"startLabel"`
-	PlanMissing      []string         `json:"planMissing"`
-	OutputNote       string           `json:"outputNote"`
-	ActiveRows       []ResultRowDTO   `json:"activeRows"`
-	IssueRows        []ResultRowDTO   `json:"issueRows"`
-	PendingTiles     []ResultTileDTO  `json:"pendingTiles"`
-	DoneTiles        []ResultTileDTO  `json:"doneTiles"`
-	PendingCount     int              `json:"pendingCount"`
-	DoneCount        int              `json:"doneCount"`
-	DoneTasks        int              `json:"doneTasks"`
-	WorkspaceReadError string         `json:"workspaceReadError"`
-	CanRetryFailed   bool              `json:"canRetryFailed"`
-	FailedCount      int              `json:"failedCount"`
-	NeedsCount       int              `json:"needsCount"`
-	ActiveCount      int              `json:"activeCount"`
-	TotalCount       int              `json:"totalCount"`
-	ResultsDoneOpen  bool             `json:"resultsDoneOpen"`
-	StageTab         int              `json:"stageTab"`
-	Lanes            []AccountLaneDTO `json:"lanes"`
-	LaneCollapsed    bool             `json:"laneCollapsed"`
-	ConcurrencyAuto  bool             `json:"concurrencyAuto"`
-	ConcurrencyMax   int              `json:"concurrencyMax"`
-	PreviewOn        bool             `json:"previewOn"`
-	PreviewPath      string           `json:"previewPath"`
-	PreviewURL       string           `json:"previewUrl"`
-	GalleryOn        bool             `json:"galleryOn"`
-	GallerySelected  int              `json:"gallerySelected"`
-	GalleryAll       bool             `json:"galleryAll"`
-	GalleryItems     []SourceItemDTO  `json:"galleryItems"`
-	StructuredOpen   bool             `json:"structuredOpen"`
-	StructuredCount  int              `json:"structuredCount"`
-	CanUndoRewash    bool             `json:"canUndoRewash"`
-	RewashUndoCount  int              `json:"rewashUndoCount"`
-	RepeatCount      int              `json:"repeatCount"`
-	ImagePromptMode  string           `json:"imagePromptMode"`
-	PlannedTasks     int              `json:"plannedTasks"`
-	PromptUnitCount  int              `json:"promptUnitCount"`
-	TemplateLocked   bool             `json:"templateLocked"`
+	Sources               []SourceItemDTO   `json:"sources"`
+	SourcesTotal          int               `json:"sourcesTotal"`
+	WashedCount           int               `json:"washedCount"`
+	SelectedSource        int               `json:"selectedSource"`
+	SkipImages            bool              `json:"skipImages"`
+	Running               bool              `json:"running"`
+	RunPage               int               `json:"runPage"`
+	Progress              float64           `json:"progress"`
+	ProgText              string            `json:"progText"`
+	CanStart              bool              `json:"canStart"`
+	StartLabel            string            `json:"startLabel"`
+	PlanMissing           []string          `json:"planMissing"`
+	OutputNote            string            `json:"outputNote"`
+	ActiveRows            []ResultRowDTO    `json:"activeRows"`
+	IssueRows             []ResultRowDTO    `json:"issueRows"`
+	PendingTiles          []ResultTileDTO   `json:"pendingTiles"`
+	DoneTiles             []ResultTileDTO   `json:"doneTiles"`
+	PendingCount          int               `json:"pendingCount"`
+	DoneCount             int               `json:"doneCount"`
+	DoneTasks             int               `json:"doneTasks"`
+	WorkspaceReadError    string            `json:"workspaceReadError"`
+	BatchRetryKey         string            `json:"batchRetryKey"`
+	FailedCount           int               `json:"failedCount"`
+	NeedsCount            int               `json:"needsCount"`
+	ActiveCount           int               `json:"activeCount"`
+	TotalCount            int               `json:"totalCount"`
+	ResultsDoneOpen       bool              `json:"resultsDoneOpen"`
+	StageTab              int               `json:"stageTab"`
+	Lanes                 []AccountLaneDTO  `json:"lanes"`
+	LaneCollapsed         bool              `json:"laneCollapsed"`
+	ConcurrencyAuto       bool              `json:"concurrencyAuto"`
+	ConcurrencyMax        int               `json:"concurrencyMax"`
+	PreviewOn             bool              `json:"previewOn"`
+	PreviewPath           string            `json:"previewPath"`
+	PreviewURL            string            `json:"previewUrl"`
+	GalleryOn             bool              `json:"galleryOn"`
+	GallerySelected       int               `json:"gallerySelected"`
+	GalleryAll            bool              `json:"galleryAll"`
+	GalleryItems          []SourceItemDTO   `json:"galleryItems"`
+	StructuredOpen        bool              `json:"structuredOpen"`
+	StructuredCount       int               `json:"structuredCount"`
+	CanUndoRewash         bool              `json:"canUndoRewash"`
+	RewashUndoCount       int               `json:"rewashUndoCount"`
+	RepeatCount           int               `json:"repeatCount"`
+	ImagePromptMode       string            `json:"imagePromptMode"`
+	PlannedTasks          int               `json:"plannedTasks"`
+	PromptUnitCount       int               `json:"promptUnitCount"`
+	TemplateLocked        bool              `json:"templateLocked"`
 }
 
 // PromptPartItemDTO represents one structured prompt dimension entry.
@@ -664,19 +665,57 @@ func (s *WorkbenchService) StopTasks(ctx context.Context) {
 	})
 }
 
-// RetryTask applies the recorded action to one result after an explicit user choice.
+// ApplyResultAction accepts the action key from the displayed tile or group retry button.
+func (s *WorkbenchService) ApplyResultAction(ctx context.Context, taskIndex int, key string) {
+	if key != "" && taskIndex >= 0 {
+		s.applyResultAction(ctx, taskIndex, key)
+	}
+}
+
+// RetryTask applies the single-result action to the current workspace for existing IPC clients.
 func (s *WorkbenchService) RetryTask(ctx context.Context, taskIndex int) {
+	if taskIndex > 0 {
+		s.applyResultAction(ctx, taskIndex, "")
+	}
+}
+
+// RetryAllFailed retries eligible records in the current workspace for existing IPC clients.
+func (s *WorkbenchService) RetryAllFailed(ctx context.Context) {
+	s.applyResultAction(ctx, 0, "")
+}
+
+func (s *WorkbenchService) applyResultAction(ctx context.Context, taskIndex int, key string) {
 	a := s.app
 	if a == nil {
 		return
 	}
 	dir, err := callValue(a, ctx, func() string {
-		if a.running {
+		a.syncPage()
+		if a.running || (key != "" && !isWorkPage(a.tab)) {
+			return ""
+		}
+		scope := a.resultActionScope()
+		if taskIndex == 0 {
+			if key != "" && key != batchRetryKey(scope, a.queue) {
+				a.emit("workbench")
+				return ""
+			}
+			var eligible []tasks.Task
+			for _, t := range a.queue {
+				if t.CanRetryInBatch() {
+					eligible = append(eligible, t)
+				}
+			}
+			a.retryTasks(eligible)
 			return ""
 		}
 		for _, t := range a.queue {
 			if t.Index != taskIndex {
 				continue
+			}
+			if key != "" && key != taskActionKey(scope, t) {
+				a.emit("workbench")
+				return ""
 			}
 			if t.FailureHint().Class == tasks.FailUnmatched {
 				dir, _ := tasks.UnmatchedResultDirectory(t.Error)
@@ -691,39 +730,19 @@ func (s *WorkbenchService) RetryTask(ctx context.Context, taskIndex int) {
 		return ""
 	})
 	if err != nil || dir == "" {
-			return
-		}
+		return
+	}
 	info, err := os.Stat(dir)
 	if err == nil {
 		if info.IsDir() {
 			err = a.openPath(dir)
 		} else {
 			err = fmt.Errorf("%s 不是目录", dir)
-			}
 		}
+	}
 	if err != nil {
 		_ = a.call(ctx, func() { a.pushToast("error", "无法打开待核对目录："+err.Error()) })
 	}
-}
-
-// RetryAllFailed submits only records eligible for a group retry.
-func (s *WorkbenchService) RetryAllFailed(ctx context.Context) {
-	if s.app == nil {
-		return
-	}
-	_ = s.app.call(ctx, func() {
-		a := s.app
-		if a.running {
-			return
-		}
-		var failed []tasks.Task
-		for _, t := range a.queue {
-			if t.CanRetryInBatch() {
-				failed = append(failed, t)
-			}
-		}
-		a.retryTasks(failed)
-	})
 }
 
 // OpenOutputFolder ensures the resolved output folder exists and opens it in the OS file manager.

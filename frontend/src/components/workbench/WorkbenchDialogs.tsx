@@ -708,7 +708,7 @@ export function WorkbenchDialogs({ wb: propWb }: { wb?: WorkbenchStateDTO } = {}
                 size="small"
                 icon="refresh-cw"
                 variant="outline"
-                onClick={() => fireIpc(() => Workbench.retryTask(currentTile.taskIndex))}
+                onClick={() => fireIpc(() => Workbench.applyResultAction(currentTile.taskIndex, currentTile.actionKey))}
               />
             ) : null}
             {wb.previewPath ? (

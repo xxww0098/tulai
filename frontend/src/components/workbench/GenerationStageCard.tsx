@@ -23,6 +23,7 @@ export function areResultTilesEqual(a: ResultTileDTO, b: ResultTileDTO): boolean
       a.reason === b.reason &&
       a.qualityNote === b.qualityNote &&
       a.actionText === b.actionText &&
+      a.actionKey === b.actionKey &&
       a.canReplace === b.canReplace &&
       a.canRewash === b.canRewash &&
       a.rewashCount === b.rewashCount)

@@ -2,9 +2,10 @@ package ui
 
 import (
 	"fmt"
+	"hash/maphash"
 	"path/filepath"
 	"runtime"
-	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -147,6 +148,46 @@ func (a *App) buildAccountLaneDTOs(accounts []store.Browser, now time.Time, medi
 	return lanes
 }
 
+// Result actions are valid for the displayed workspace and task contents during this process.
+var resultActionSeed = maphash.MakeSeed()
+
+func (a *App) resultActionScope() string {
+	platform, page := a.selectedPlatform(), a.statePage
+	return fmt.Sprintf("%s/%d", workspacePageKeyFor(platform, page), a.sessionIDFor(platform, page))
+}
+
+func taskActionKey(scope string, t tasks.Task) string {
+	target := struct {
+		Scope, Platform, Prompt, Error, Inputs, Outputs string
+		Index                                           int
+		Account                                         int64
+		Status                                          tasks.Status
+		Interrupted                                     bool
+	}{
+		Scope: scope, Platform: t.Platform, Prompt: t.Prompt, Error: t.Error,
+		Inputs: strings.Join(t.Images, "\x00"), Outputs: strings.Join(t.Results, "\x00"),
+		Index: t.Index, Account: t.BrowserID, Status: t.Status, Interrupted: t.InterruptedFrom != nil,
+	}
+	return strconv.FormatUint(maphash.Comparable(resultActionSeed, target), 36)
+}
+
+func batchRetryKey(scope string, items []tasks.Task) string {
+	var h maphash.Hash
+	h.SetSeed(resultActionSeed)
+	found := false
+	for _, t := range items {
+		if t.CanRetryInBatch() {
+			h.WriteString(taskActionKey(scope, t))
+			h.WriteByte(0)
+			found = true
+		}
+	}
+	if !found {
+		return ""
+	}
+	return strconv.FormatUint(h.Sum64(), 36)
+}
+
 func (a *App) buildWorkbenchState() WorkbenchStateDTO {
 	if a == nil {
 		return emptyWorkbenchState()
@@ -188,8 +229,13 @@ func (a *App) buildWorkbenchState() WorkbenchStateDTO {
 		return u
 	}
 
+	scope := a.resultActionScope()
 	mapTile := func(t resultTile) ResultTileDTO {
 		reason, act := tileFailure(t.task)
+		var actionKey string
+		if act != "" && !a.running {
+			actionKey = taskActionKey(scope, t.task)
+		}
 		src := taskSource(t.task)
 		acctName := strings.TrimSpace(t.task.AccountName)
 		if acctName == "" && t.task.BrowserID > 0 {
@@ -226,6 +272,7 @@ func (a *App) buildWorkbenchState() WorkbenchStateDTO {
 			Reason:      reason,
 			QualityNote: t.task.QualityNote,
 			ActionText:  act,
+			ActionKey:   actionKey,
 			CanReplace:  !a.running && src != "" && t.task.Status != tasks.StatusRunning,
 			CanRewash:   a.statePage == pageWash && !a.running && t.task.Status == tasks.StatusSuccess && (src != "" || t.path != ""),
 			RewashCount: rewashCount,
@@ -322,6 +369,10 @@ func (a *App) buildWorkbenchState() WorkbenchStateDTO {
 
 	plan := a.workbenchPlan(accounts)
 	readError := a.workspaceReadError(selectedPlatform, a.statePage)
+	var retryKey string
+	if readError == "" && !a.running {
+		retryKey = batchRetryKey(scope, items)
+	}
 	canStart := readError == "" && !a.renameUpdateActive() && len(a.browserPending) == 0 && plan.Action == StartGenerate
 	_, plannedTasks := a.plannedTaskCount()
 	promptUnitCount := len(a.taskPromptList())
@@ -429,7 +480,7 @@ func (a *App) buildWorkbenchState() WorkbenchStateDTO {
 		DoneCount:             len(mappedDone),
 		DoneTasks:             doneTasks,
 		WorkspaceReadError:    readError,
-		CanRetryFailed:        readError == "" && !a.running && slices.ContainsFunc(items, tasks.Task.CanRetryInBatch),
+		BatchRetryKey:         retryKey,
 		FailedCount:           tally.Failed,
 		NeedsCount:            tally.Needs,
 		ActiveCount:           tally.Running,

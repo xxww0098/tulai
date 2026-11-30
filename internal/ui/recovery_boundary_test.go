@@ -220,7 +220,7 @@ func TestReviewAndRetryActionsPreserveOtherRecords(t *testing.T) {
 		{Index: 2, Platform: "无账号", Prompt: "相同提示词", Status: tasks.StatusFailed, Error: "2 张未匹配结果保存在 " + dir + "\n保存待核对结果: 其他错误"},
 	}
 	a.queue = original
-	if service.GetWorkbenchState(context.Background()).CanRetryFailed {
+	if service.GetWorkbenchState(context.Background()).BatchRetryKey != "" {
 		t.Fatal("仅有需人工核对项时仍可批量重试")
 	}
 	service.RetryAllFailed(context.Background())
@@ -241,7 +241,7 @@ func TestReviewAndRetryActionsPreserveOtherRecords(t *testing.T) {
 
 	a.queue = append(a.queue, tasks.Task{Index: 3, Platform: "无账号", Prompt: "相同提示词", Status: tasks.StatusFailed, Error: "超时"})
 	before := append([]tasks.Task(nil), a.queue...)
-	if !service.GetWorkbenchState(context.Background()).CanRetryFailed {
+	if service.GetWorkbenchState(context.Background()).BatchRetryKey == "" {
 		t.Fatal("混合队列中普通失败项应可批量重试")
 	}
 	service.RetryAllFailed(context.Background())
@@ -296,7 +296,7 @@ func TestUnreadableWorkspaceSurvivesUnrelatedSaveAndShutdown(t *testing.T) {
 	a.tab = pageHome
 	a.syncPage()
 	service := &WorkbenchService{app: a}
-	if state := service.GetWorkbenchState(context.Background()); state.WorkspaceReadError == "" || state.CanStart || state.CanRetryFailed {
+	if state := service.GetWorkbenchState(context.Background()); state.WorkspaceReadError == "" || state.CanStart || state.BatchRetryKey != "" {
 		t.Fatalf("损坏工作区仍可操作: %+v", state)
 	}
 	service.SetWorkbenchField(context.Background(), "repeatCount", "12")
@@ -377,4 +377,60 @@ func TestWashRetryMarksOnlyScheduledSourcesAfterSave(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestResultActionUsesDisplayedWorkspaceAndRecords(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(filepath.Join(dir, "config.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	a := &App{tab: pageWash, statePage: pageWash, store: st, outputPath: dir, engine: tasks.NewEngine(st, nil, nil, "")}
+	host := &recordingDownloadHost{}
+	a.BindHost(host)
+	ctx := context.Background()
+	wb := &WorkbenchService{app: a}
+	core := &CoreService{app: a}
+	a.queue = []tasks.Task{
+		{Index: 1, Platform: "无账号", Prompt: "旧", Status: tasks.StatusFailed, Error: "未匹配结果保存在 " + dir},
+		{Index: 2, Platform: "无账号", Prompt: "重试", Status: tasks.StatusFailed, Error: "网络中断"},
+	}
+	view := wb.GetWorkbenchState(ctx)
+	var openKey string
+	for _, row := range view.IssueRows {
+		for _, tile := range row.Tiles {
+			if tile.TaskIndex == 1 {
+				openKey = tile.ActionKey
+			}
+		}
+	}
+	if openKey == "" || view.BatchRetryKey == "" {
+		t.Fatal("missing action keys")
+	}
+	wb.ApplyResultAction(ctx, 1, openKey)
+	if !reflect.DeepEqual(host.opened, []string{dir}) {
+		t.Fatalf("valid review failed: %v", host.opened)
+	}
+	core.SetTab(ctx, pageHome)
+	a.queue = []tasks.Task{{Index: 1, Platform: "无账号", Prompt: "新", Status: tasks.StatusFailed}}
+	wb.ApplyResultAction(ctx, 1, openKey)
+	wb.ApplyResultAction(ctx, 0, view.BatchRetryKey)
+	if a.running || len(host.opened) != 1 {
+		t.Fatal("stale action operated on another workspace")
+	}
+	core.SetTab(ctx, pageWash)
+	a.queue[0].Error = "普通失败"
+	a.queue[1].Prompt = "替换后的任务"
+	wb.ApplyResultAction(ctx, 1, openKey)
+	wb.ApplyResultAction(ctx, 0, view.BatchRetryKey)
+	wb.ApplyResultAction(ctx, 0, "")
+	if a.running || len(host.opened) != 1 {
+		t.Fatal("stale or missing key operated on a changed queue")
+	}
+	wb.ApplyResultAction(ctx, 0, wb.GetWorkbenchState(ctx).BatchRetryKey)
+	if !a.running {
+		t.Fatal("valid group retry did not start")
+	}
+	finishRecoveryRun(t, a)
 }

@@ -333,13 +333,13 @@ export function ResultGrid({ wb: propWb, starting = false }: { wb?: WorkbenchSta
                 onClick={() => void undoWorkbenchRequeue()}
               />
             ) : null}
-            {issueTiles.length === 0 && wb.canRetryFailed ? (
+            {issueTiles.length === 0 && wb.batchRetryKey ? (
               <Button
                 text="重试失败"
                 size="small"
                 icon="refresh-cw"
                 variant="outline"
-                onClick={() => fireIpc(() => Workbench.retryAllFailed())}
+                onClick={() => fireIpc(() => Workbench.applyResultAction(0, wb.batchRetryKey))}
               />
             ) : null}
             {hasPipelineWork && !wb.running && !starting ? (
@@ -691,13 +691,13 @@ export function ResultGrid({ wb: propWb, starting = false }: { wb?: WorkbenchSta
                         {`需处理 (${issueTiles.length})`}
                       </span>
                     </div>
-                    {wb.canRetryFailed ? (
+                    {wb.batchRetryKey ? (
                       <Button
                         text="重试失败"
                         size="small"
                         icon="refresh-cw"
                         variant="outline"
-                        onClick={() => fireIpc(() => Workbench.retryAllFailed())}
+                        onClick={() => fireIpc(() => Workbench.applyResultAction(0, wb.batchRetryKey))}
                       />
                     ) : null}
                   </div>

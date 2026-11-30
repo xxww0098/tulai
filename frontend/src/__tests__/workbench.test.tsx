@@ -132,6 +132,7 @@ function makeTile(overrides: Partial<ResultTileDTO> = {}): ResultTileDTO {
     rewritten: false,
     reason: "",
     actionText: "",
+    actionKey: "",
     canReplace: true,
     canRewash: true,
     rewashCount: 0,
@@ -199,7 +200,7 @@ function makeWorkbench(overrides: Partial<WorkbenchStateDTO> = {}): WorkbenchSta
     doneCount: 0,
     doneTasks: 0,
     workspaceReadError: "",
-    canRetryFailed: false,
+    batchRetryKey: "",
     failedCount: 0,
     needsCount: 0,
     activeCount: 0,
@@ -1269,18 +1270,17 @@ describe("GenerationStageCard (DotMatrix) & ResultGrid pipeline, density, Shift+
   });
 
   it("keeps individual review actions available when batch retry is ineligible", () => {
-    const retry = vi.spyOn(Workbench, "retryTask").mockResolvedValue(undefined);
-    const retryAll = vi.spyOn(Workbench, "retryAllFailed").mockResolvedValue(undefined);
-    const tile = makeTile({ taskIndex: 6, status: "需核对", actionText: "核对后重新生成" });
+    const retry = vi.spyOn(Workbench, "applyResultAction").mockResolvedValue(undefined);
+    const tile = makeTile({ taskIndex: 6, status: "需核对", actionText: "核对后重新生成", actionKey: "review-key" });
     const issueRows = [{ key: "review", header: false, issue: true, title: "需核对", summary: "", tiles: [tile] }];
     renderWorkbench(makeWorkbench({ issueRows, needsCount: 1, totalCount: 1 }));
     expect(screen.queryByRole("button", { name: "重试失败" })).not.toBeInTheDocument();
     fireEvent.click(screen.getAllByRole("button", { name: "核对后重新生成" })[0]);
-    expect(retry).toHaveBeenCalledWith(6);
+    expect(retry).toHaveBeenCalledWith(6, "review-key");
 
-    act(() => { useAppStore.setState({ workbench: makeWorkbench({ issueRows, canRetryFailed: true }) }); });
+    act(() => { useAppStore.setState({ workbench: makeWorkbench({ issueRows, batchRetryKey: "bulk-key" }) }); });
     fireEvent.click(screen.getByRole("button", { name: "重试失败" }));
-    expect(retryAll).toHaveBeenCalledOnce();
+    expect(retry).toHaveBeenCalledWith(0, "bulk-key");
   });
 
   it("renders procedural dot-matrix generation stage, moving-sheen status progression, issue frozen dots, and pending queue without animation pause toggle", () => {
@@ -1305,6 +1305,7 @@ describe("GenerationStageCard (DotMatrix) & ResultGrid pipeline, density, Shift+
       fileUrl: "",
       reason: "上游模型超时",
       actionText: "重试",
+      actionKey: "retry-key",
       title: "失败图.png",
     });
 
@@ -1353,7 +1354,7 @@ describe("GenerationStageCard (DotMatrix) & ResultGrid pipeline, density, Shift+
   });
 
   it("shows animated active tiles and completed outputs in wash results while hiding queued images/animations and removing the pause-animation toggle", () => {
-    vi.spyOn(Workbench, "retryTask").mockResolvedValue(undefined);
+    vi.spyOn(Workbench, "applyResultAction").mockResolvedValue(undefined);
     const activeTile = makeTile({
       taskIndex: 1,
       status: "进行中",
@@ -1374,6 +1375,7 @@ describe("GenerationStageCard (DotMatrix) & ResultGrid pipeline, density, Shift+
       fileUrl: "",
       reason: "上游模型超时",
       actionText: "重试",
+      actionKey: "retry-key",
       title: "失败图.png",
     });
 
@@ -1408,7 +1410,7 @@ describe("GenerationStageCard (DotMatrix) & ResultGrid pipeline, density, Shift+
     expect(issueBox).toHaveAttribute("data-phase", "error");
     expect(issueBox).toHaveTextContent("上游模型超时");
     fireEvent.click(within(issueBox).getByRole("button", { name: "重试" }));
-    expect(Workbench.retryTask).toHaveBeenCalledWith(9);
+    expect(Workbench.applyResultAction).toHaveBeenCalledWith(9, "retry-key");
 
     // Active tile finishes -> moves to doneTiles while still hiding queued item #2
     const doneTile = makeTile({

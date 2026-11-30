@@ -659,6 +659,7 @@ export interface ResultTileDTO {
   reason: string;
   qualityNote?: string;
   actionText: string;
+  actionKey: string;
   canReplace: boolean;
   canRewash: boolean;
   rewashCount: number;
@@ -873,7 +874,7 @@ export interface WorkbenchStateDTO {
   doneCount: number;
   doneTasks: number;
   workspaceReadError: string;
-  canRetryFailed: boolean;
+  batchRetryKey: string;
   failedCount: number;
   needsCount: number;
   activeCount: number;
@@ -964,6 +965,8 @@ export const Core = {
 export const Workbench = {
   /** AddWorkbenchSources ingests dropped or supplied file/folder paths into the active workbench queue. */
   addWorkbenchSources: bind<[string[]], void>("Workbench.AddWorkbenchSources", (paths: string[]) => [paths]),
+  /** ApplyResultAction accepts the action key from the displayed tile or group retry button. */
+  applyResultAction: bind<[number, string], void>("Workbench.ApplyResultAction", (taskIndex: number, key: string) => [taskIndex, key]),
   /** ApplyWorkbenchPrompt applies a saved prompt template by label. */
   applyWorkbenchPrompt: bind<[string], void>("Workbench.ApplyWorkbenchPrompt", (label: string) => [label]),
   /** ClearWashedWorkbenchSources removes already-washed images from the source queue. */
@@ -1000,9 +1003,9 @@ export const Workbench = {
   replaceResultImage: bind<[number], void>("Workbench.ReplaceResultImage", (taskIndex: number) => [taskIndex]),
   /** RequeueDoneTasks sends completed tasks back to pending for a second wash pass, pushing an undo snapshot. */
   requeueDoneTasks: bind<[number[]], void>("Workbench.RequeueDoneTasks", (taskIndices: number[]) => [taskIndices]),
-  /** RetryAllFailed submits only records eligible for a group retry. */
+  /** RetryAllFailed retries eligible records in the current workspace for existing IPC clients. */
   retryAllFailed: bind<[], void>("Workbench.RetryAllFailed", () => []),
-  /** RetryTask applies the recorded action to one result after an explicit user choice. */
+  /** RetryTask applies the single-result action to the current workspace for existing IPC clients. */
   retryTask: bind<[number], void>("Workbench.RetryTask", (taskIndex: number) => [taskIndex]),
   /** SelectWorkbenchSource highlights a source image by index. */
   selectWorkbenchSource: bind<[number], void>("Workbench.SelectWorkbenchSource", (idx: number) => [idx]),

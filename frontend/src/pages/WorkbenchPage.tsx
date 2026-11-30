@@ -103,7 +103,7 @@ function buildFallbackWorkbench(shell: ShellStateDTO): WorkbenchStateDTO {
     doneCount: 0,
     doneTasks: 0,
     workspaceReadError: "",
-    canRetryFailed: false,
+    batchRetryKey: "",
     failedCount: 0,
     needsCount: 0,
     activeCount: 0,

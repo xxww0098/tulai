@@ -174,7 +174,7 @@ function buildTileMenuItems(tile: ResultTileDTO, ctx: TileMenuContext): MenuActi
       label: tile.actionText,
       icon: "refresh-cw",
       onSelect: () => {
-        fireIpc(() => Workbench.retryTask(tile.taskIndex));
+        fireIpc(() => Workbench.applyResultAction(tile.taskIndex, tile.actionKey));
       },
     });
   }
@@ -324,7 +324,7 @@ export const ResultTileCard = memo(
                   errorText={tile.reason || tile.status || "生成失败"}
                   onRetry={
                     tile.actionText
-                      ? () => fireIpc(() => Workbench.retryTask(tile.taskIndex))
+                      ? () => fireIpc(() => Workbench.applyResultAction(tile.taskIndex, tile.actionKey))
                       : undefined
                   }
                   retryLabel={tile.actionText || "重试"}
@@ -395,7 +395,7 @@ export const ResultTileCard = memo(
                       text={tile.actionText}
                       size="xs"
                       variant="outline"
-                      onClick={() => fireIpc(() => Workbench.retryTask(tile.taskIndex))}
+                      onClick={() => fireIpc(() => Workbench.applyResultAction(tile.taskIndex, tile.actionKey))}
                     />
                   ) : null}
                   {kind === "active" && tile.accountId > 0 ? (
