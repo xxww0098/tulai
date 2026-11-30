@@ -638,7 +638,7 @@ func TestJimengImageGenE2E(t *testing.T) {
 	srv, sawBatchGetURL := newJimengMockServer(t, wm1, wm2, clean1, clean2)
 	defer srv.Close()
 
-	sess, err := client.NewIsolatedSession(srv.URL+"/ai-tool/generate/?type=image", nil)
+	sess, err := newFixtureIsolatedSession(client, srv.URL+"/ai-tool/generate/?type=image")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -718,7 +718,7 @@ func TestJimengDOMFallbackE2E(t *testing.T) {
 	srv, _ := newJimengMockServer(t, domBytes, domBytes, domBytes, domBytes)
 	defer srv.Close()
 
-	sess, err := client.NewIsolatedSession(srv.URL+"/ai-tool/generate/?type=image&mode=dom_only", nil)
+	sess, err := newFixtureIsolatedSession(client, srv.URL+"/ai-tool/generate/?type=image&mode=dom_only")
 	if err != nil {
 		t.Fatal(err)
 	}

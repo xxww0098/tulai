@@ -373,7 +373,7 @@ document.addEventListener('keydown', (e) => {
 
 func openFixture(t *testing.T, client *cdp.Client, url, hook, composer string) *cdp.Session {
 	t.Helper()
-	sess, err := client.NewIsolatedSession(url, nil)
+	sess, err := newFixtureIsolatedSession(client, url)
 	if err != nil {
 		t.Fatal(err)
 	}

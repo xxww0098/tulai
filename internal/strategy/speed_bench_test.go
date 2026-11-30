@@ -157,7 +157,7 @@ func TestUploadAndPromptSpeedE2E(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	sess, err := client.NewIsolatedSession(srv.URL, nil)
+	sess, err := newFixtureIsolatedSession(client, srv.URL)
 	if err != nil {
 		t.Fatal(err)
 	}

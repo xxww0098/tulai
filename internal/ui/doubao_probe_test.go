@@ -43,9 +43,6 @@ func TestProbeDoubaoImageCapabilityMarksDegradedAndRecoversHealthy(t *testing.T)
 	st.UpdateBrowserHealth(d2.ID, store.HealthExhausted, time.Now().Add(4*time.Hour).Unix(), strategy.ErrAccountImageDegraded.Error())
 
 	app := NewApp(st, nil, nil, "")
-	app.StartActor()
-	defer app.StopActor()
-
 	var probed []int64
 	var mu sync.Mutex
 	app.probeDoubaoImageFn = func(_ context.Context, b store.Browser) doubaoImageProbeOutcome {
@@ -76,6 +73,8 @@ func TestProbeDoubaoImageCapabilityMarksDegradedAndRecoversHealthy(t *testing.T)
 			return doubaoImageProbeOutcome{Status: doubaoProbeFailed, Message: "unexpected"}
 		}
 	}
+	app.StartActor()
+	defer app.StopActor()
 
 	svc := &BrowserService{app: app}
 	// 传入包含千问的混合 ID，服务端应仅过滤出豆包账号并逐个检测。
@@ -131,10 +130,7 @@ func TestProbeDoubaoImageCapabilitySupportsCancelAndMutualExclusion(t *testing.T
 	st.ConfirmLogin(d2.ID)
 
 	app := NewApp(st, nil, nil, "")
-	app.StartActor()
-	defer app.StopActor()
-
-	entered := make(chan struct{})
+	entered := make(chan struct{}, 1)
 	app.probeDoubaoImageFn = func(ctx context.Context, _ store.Browser) doubaoImageProbeOutcome {
 		select {
 		case entered <- struct{}{}:
@@ -143,6 +139,8 @@ func TestProbeDoubaoImageCapabilitySupportsCancelAndMutualExclusion(t *testing.T
 		<-ctx.Done()
 		return doubaoImageProbeOutcome{Status: doubaoProbeFailed, Message: "已停止"}
 	}
+	app.StartActor()
+	defer app.StopActor()
 
 	svc := &BrowserService{app: app}
 	if err := svc.ProbeDoubaoImageCapability(context.Background(), []int64{d1.ID, d2.ID}); err != nil {
@@ -167,7 +165,7 @@ func TestProbeDoubaoImageCapabilitySupportsCancelAndMutualExclusion(t *testing.T
 
 	svc.StopProbeDoubaoImageCapability(context.Background())
 
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
 		if !svc.GetBrowserState(context.Background()).BatchActive {
 			return

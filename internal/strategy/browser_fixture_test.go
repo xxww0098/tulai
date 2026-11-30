@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/xxww0098/tulai/internal/cdp"
 	"github.com/xxww0098/tulai/internal/fingerprint"
@@ -66,4 +68,20 @@ func newFixtureClient(t *testing.T) *cdp.Client {
 	}
 	t.Cleanup(client.Close)
 	return client
+}
+
+func newFixtureIsolatedSession(client *cdp.Client, rawURL string) (*cdp.Session, error) {
+	var lastErr error
+	for attempt := range 3 {
+		sess, err := client.NewIsolatedSession(rawURL, nil)
+		if err == nil {
+			return sess, nil
+		}
+		lastErr = err
+		if !strings.Contains(err.Error(), "net::ERR_NO_BUFFER_SPACE") || attempt == 2 {
+			break
+		}
+		time.Sleep(time.Duration(attempt+1) * 200 * time.Millisecond)
+	}
+	return nil, lastErr
 }

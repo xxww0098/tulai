@@ -151,7 +151,7 @@ func TestChatFlowE2E(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	sess, err := client.NewIsolatedSession(srv.URL, nil)
+	sess, err := newFixtureIsolatedSession(client, srv.URL)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -228,7 +228,7 @@ entry.onclick=function(){window.__entryClicks++};upload.onclick=function(){windo
 </script>`
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, html) }))
 	defer srv.Close()
-	sess, err := client.NewIsolatedSession(srv.URL, nil)
+	sess, err := newFixtureIsolatedSession(client, srv.URL)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -256,7 +256,7 @@ upload.onclick=function(){window.__uploadClicks++;var input=document.createEleme
 </script>`
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, html) }))
 	defer srv.Close()
-	sess, err := client.NewIsolatedSession(srv.URL, nil)
+	sess, err := newFixtureIsolatedSession(client, srv.URL)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -281,7 +281,7 @@ func TestUploadDoesNotClickHistoryE2E(t *testing.T) {
 	html = strings.Replace(html, "history.onclick", "document.getElementById('history').onclick", 1)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, html) }))
 	defer srv.Close()
-	sess, err := client.NewIsolatedSession(srv.URL, nil)
+	sess, err := newFixtureIsolatedSession(client, srv.URL)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -307,7 +307,7 @@ func TestUploadTargetsCurrentComposerE2E(t *testing.T) {
 		fmt.Fprint(w, strings.Replace(strings.Replace(chatMockHTML, `data-chat-input-body="1"`, `data-chat-input-body=""`, 1), `<button id="send">发送</button>`, `<button id="send" aria-label="语音">麦克风</button>`, 1))
 	}))
 	defer srv.Close()
-	sess, err := client.NewIsolatedSession(srv.URL, nil)
+	sess, err := newFixtureIsolatedSession(client, srv.URL)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -336,7 +336,7 @@ func TestUploadSiblingPreviewScopeE2E(t *testing.T) {
 	html = strings.Replace(html, "<div id=\"preview\"></div>\n</div>", "</div></div>", 1)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, html) }))
 	defer srv.Close()
-	sess, err := client.NewIsolatedSession(srv.URL, nil)
+	sess, err := newFixtureIsolatedSession(client, srv.URL)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -381,7 +381,7 @@ func TestUploadRequiresNewComposerAttachmentE2E(t *testing.T) {
 		fmt.Fprint(w, strings.Replace(chatMockHTML, "document.body.appendChild(input);", "input.addEventListener('change',function(){document.getElementById('preview').replaceChildren()});document.body.appendChild(input);", 1))
 	}))
 	defer srv.Close()
-	sess, err := client.NewIsolatedSession(srv.URL, nil)
+	sess, err := newFixtureIsolatedSession(client, srv.URL)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -432,7 +432,7 @@ func TestFetchResultBytesCORSE2E(t *testing.T) {
 		fmt.Fprint(w, "<!doctype html><body>fixture</body>")
 	}))
 	defer page.Close()
-	sess, err := client.NewIsolatedSession(page.URL, nil)
+	sess, err := newFixtureIsolatedSession(client, page.URL)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -469,7 +469,7 @@ func TestSignedStreamResultURLE2E(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	sess, err := client.NewIsolatedSession(srv.URL, nil)
+	sess, err := newFixtureIsolatedSession(client, srv.URL)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -548,7 +548,7 @@ func TestWaitForGenerationStreamE2E(t *testing.T) {
 	defer srv.Close()
 	for _, transport := range []string{"fetch", "xhr"} {
 		t.Run(transport, func(t *testing.T) {
-			sess, err := client.NewIsolatedSession(srv.URL, nil)
+			sess, err := newFixtureIsolatedSession(client, srv.URL)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -631,7 +631,7 @@ func TestGenerationPendingLifecycleE2E(t *testing.T) {
 		{"xhr error", `var xhr=new XMLHttpRequest();xhr.open('GET','http://127.0.0.1:1/chat/rejected');xhr.send()`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			sess, err := client.NewIsolatedSession(srv.URL, nil)
+			sess, err := newFixtureIsolatedSession(client, srv.URL)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -653,7 +653,7 @@ func TestGenerationPendingLifecycleE2E(t *testing.T) {
 	}
 	for _, transport := range []string{"fetch", "xhr", "image fetch", "image xhr"} {
 		t.Run("old "+transport+" response", func(t *testing.T) {
-			sess, err := client.NewIsolatedSession(srv.URL, nil)
+			sess, err := newFixtureIsolatedSession(client, srv.URL)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -687,7 +687,7 @@ func TestGenerationPendingLifecycleE2E(t *testing.T) {
 		})
 	}
 	t.Run("generation reset", func(t *testing.T) {
-		sess, err := client.NewIsolatedSession(srv.URL, nil)
+		sess, err := newFixtureIsolatedSession(client, srv.URL)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -719,7 +719,7 @@ func TestGenerationPendingLifecycleE2E(t *testing.T) {
 		}
 	})
 	t.Run("old request and stable small DOM", func(t *testing.T) {
-		sess, err := client.NewIsolatedSession(srv.URL, nil)
+		sess, err := newFixtureIsolatedSession(client, srv.URL)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -746,7 +746,7 @@ func TestGenerationPendingLifecycleE2E(t *testing.T) {
 		}
 	})
 	t.Run("total timeout", func(t *testing.T) {
-		sess, err := client.NewIsolatedSession(srv.URL, nil)
+		sess, err := newFixtureIsolatedSession(client, srv.URL)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -774,7 +774,7 @@ func TestWaitForResultStopsWithSessionE2E(t *testing.T) {
 		t.Skip("short 模式跳过")
 	}
 	client := newFixtureClient(t)
-	sess, err := client.NewIsolatedSession("about:blank", nil)
+	sess, err := newFixtureIsolatedSession(client, "about:blank")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -867,7 +867,7 @@ func TestSendPromptE2E(t *testing.T) {
 			document.getElementById('composer').addEventListener('keydown',function(e){if(e.key==='Enter')window.__enterCount++});`, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			sess, err := client.NewIsolatedSession(srv.URL, nil)
+			sess, err := newFixtureIsolatedSession(client, srv.URL)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -971,7 +971,7 @@ func TestUploadPreviewE2E(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	sess, err := client.NewIsolatedSession(srv.URL, nil)
+	sess, err := newFixtureIsolatedSession(client, srv.URL)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1103,7 +1103,7 @@ func TestCaptchaGridE2E(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	sess, err := client.NewIsolatedSession(srv.URL, nil)
+	sess, err := newFixtureIsolatedSession(client, srv.URL)
 	if err != nil {
 		t.Fatal(err)
 	}
