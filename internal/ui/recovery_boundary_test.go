@@ -338,7 +338,7 @@ func TestInterruptedQualityTextRemainsIndividualAcrossSaves(t *testing.T) {
 			if task.Status != tasks.StatusNeedsReview || task.Error != rows[0].Error || task.CanRetryInBatch() || task.FailureHint().Button != "核对后重新生成" {
 				t.Fatalf("restored %q as confirmed quality review: %+v", status, task)
 			}
-			rows = (&App{}).tasksForSession(pageFission, queue)
+			rows = (&App{}).tasksForSession(workspaceSlot{platform: provider.NameDoubao, page: pageFission}, queue)
 		}
 	}
 }
@@ -433,4 +433,39 @@ func TestResultActionUsesDisplayedWorkspaceAndRecords(t *testing.T) {
 		t.Fatal("valid group retry did not start")
 	}
 	finishRecoveryRun(t, a)
+}
+
+func TestWorkspaceResavePreservesStoredTimesAndOrder(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "config.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ids := []provider.ID{provider.Doubao, provider.Gemini}
+	for i, id := range ids {
+		_, err := st.SaveActive(store.Session{Page: store.SessionPageKey(id, store.PageGen)}, []store.SessionTask{
+			{Ord: 1, Platform: string(id), Prompt: "一", Status: string(tasks.StatusSuccess), At: int64(10 + i)},
+			{Ord: 1, Platform: string(id), Prompt: "二", Status: string(tasks.StatusSuccess), At: int64(20 + i)},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	a := NewApp(st, nil, nil, t.TempDir())
+	a.saveSettings()
+	for i, id := range ids {
+		_, items, ok, err := st.ActiveSession(store.SessionPageKey(id, store.PageGen))
+		if err != nil || !ok || len(items) != 2 || items[0].Ord != 1 || items[1].Ord != 2 ||
+			items[0].Prompt != "一" || items[1].Prompt != "二" || items[0].At != int64(10+i) || items[1].At != int64(20+i) {
+			t.Fatalf("provider %s lost order or original timestamps: %+v %v", id, items, err)
+		}
+	}
+	a.onWorkspace(provider.NameGemini, pageHome, func() { a.queue[1].Results = []string{"新输出.png"} })
+	if !a.persistWorkspaceFor(provider.NameGemini, pageHome) {
+		t.Fatal("write failed")
+	}
+	_, items, _, err := st.ActiveSession(store.SessionPageKey(provider.Gemini, store.PageGen))
+	if err != nil || items[0].At != 11 || items[1].At <= 21 {
+		t.Fatalf("editing one result changed the wrong timestamps: %+v %v", items, err)
+	}
 }

@@ -291,7 +291,7 @@ type App struct {
 	laneCollapsed   bool
 	rewashUndo      *rewashSnapshot
 	rewashCounts    map[string]int
-	stamps          map[string]int64
+	stamps          map[workspaceSlot]map[taskStampKey]int64
 
 	tab             int
 	settingsTab     int

@@ -197,13 +197,15 @@ func (a *App) persistWorkspaceFor(platform string, page int) bool {
 		ProgText: st.progText,
 		Updated:  time.Now().Unix(),
 	}
-	items := a.tasksForSession(page, a.workspaceQueue(platform, page))
+	slot := workspaceSlot{platform: platform, page: page}
+	items := a.tasksForSession(slot, a.workspaceQueue(platform, page))
 	id, err := a.store.SaveActive(sess, items)
 	if err != nil {
 		logging.Log.Warning("保存工作区失败: %v", err)
 		return false
 	}
 	a.setSessionIDFor(platform, page, id)
+	a.rememberStamps(slot, items)
 	return true
 }
 
@@ -256,6 +258,7 @@ func (a *App) restoreWorkspaceFor(platform string, page int) {
 	if !ok {
 		return
 	}
+	a.rememberStamps(slot, items)
 	a.applySessionFor(platform, page, sess, items)
 }
 
@@ -317,20 +320,19 @@ func (a *App) workspaceQueue(platform string, page int) []tasks.Task {
 	return a.stateOfFor(platform, page).queue
 }
 
-func (a *App) tasksForSession(page int, items []tasks.Task) []store.SessionTask {
+func (a *App) tasksForSession(slot workspaceSlot, items []tasks.Task) []store.SessionTask {
+	now := time.Now().Unix()
 	out := make([]store.SessionTask, 0, len(items))
-	for ord, t := range items {
+	for i, t := range items {
 		outputs := joinPaths(t.Results)
 		source := taskSource(t)
 		stored := t.Status
 		if t.Status == tasks.StatusNeedsReview && t.InterruptedFrom != nil {
 			stored = *t.InterruptedFrom
 		}
-		key := stampKey(page, ord, string(stored), source, outputs)
-		finishedAt := a.stampAt(key)
 		acct := a.sessionAccountName(t)
-		out = append(out, store.SessionTask{
-			Ord:          ord,
+		record := store.SessionTask{
+			Ord:          i + 1,
 			Platform:     t.Platform,
 			AccountID:    t.BrowserID,
 			AccountName:  acct,
@@ -340,12 +342,15 @@ func (a *App) tasksForSession(page int, items []tasks.Task) []store.SessionTask 
 			Outputs:      outputs,
 			Error:        t.Error,
 			ElapsedMS:    t.Elapsed.Milliseconds(),
-			At:           finishedAt,
+			At:           now,
 			Undispatched: t.Undispatched,
 			QualityNote:  t.QualityNote,
-		})
+		}
+		if at, ok := a.stamps[slot][stampKey(i, record)]; ok {
+			record.At = at
+		}
+		out = append(out, record)
 	}
-	a.rememberStamps(page, out)
 	return out
 }
 
@@ -395,25 +400,27 @@ func queueFromSession(items []store.SessionTask) []tasks.Task {
 	return out
 }
 
-func stampKey(page, ord int, status, source, outputs string) string {
-	return fmt.Sprintf("%d:%d:%s:%s:%s", page, ord, status, source, outputs)
+type taskStampKey struct {
+	position                                  int
+	platform, prompt, status, source, outputs string
 }
 
-func (a *App) stampAt(key string) int64 {
-	if a.stamps != nil {
-		if ts, ok := a.stamps[key]; ok {
-			return ts
-		}
+func stampKey(position int, r store.SessionTask) taskStampKey {
+	return taskStampKey{position: position, platform: r.Platform, prompt: r.Prompt, status: r.Status, source: r.Source, outputs: r.Outputs}
+}
+
+func (a *App) rememberStamps(slot workspaceSlot, items []store.SessionTask) {
+	if len(items) == 0 {
+		delete(a.stamps, slot)
+		return
 	}
-	return time.Now().Unix()
-}
-
-func (a *App) rememberStamps(page int, items []store.SessionTask) {
 	if a.stamps == nil {
-		a.stamps = map[string]int64{}
+		a.stamps = make(map[workspaceSlot]map[taskStampKey]int64)
 	}
-	for _, it := range items {
-		key := stampKey(page, it.Ord, it.Status, it.Source, it.Outputs)
-		a.stamps[key] = it.At
+	saved := make(map[taskStampKey]int64, len(items))
+	for i, record := range items {
+		// Legacy snapshots can contain equal ordinals. SQLite already orders ties by row ID.
+		saved[stampKey(i, record)] = record.At
 	}
+	a.stamps[slot] = saved
 }

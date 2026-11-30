@@ -149,7 +149,7 @@ Base `83b6f99` (`v0.1.45`). Baseline `go test -count=1 -short -race ./...`, fron
 | Wash retry source state | The preparation screen marked every outstanding source as washing, including the items batch retry had skipped. | Closed by successful/failed initial-write tests and linear queue-to-source updates |
 | Stale result action | An old wash card could act on a generation task with the same ordinal after navigation. | Closed by stale single/group action, same-page replacement and valid-click tests |
 | Unreadable active session | A failed startup read previously allowed the next save to displace the active session. The affected page now preserves the session and its settings while healthy pages keep saving. | Closed by a corrupt-row, repair, shutdown and reopen test |
-| Saved task timestamps and order | Reopening and saving discards historical timestamps. The first two emitted ordinals collide. | Verify snapshot ownership and legacy row order |
+| Saved task timestamps and order | Reopening and saving discards historical timestamps. The first two emitted ordinals collide. | Closed by two-provider resave, duplicate historical ordinals, and output-change checks |
 | Modal/stage surface styling | The existing design review needs a product choice about overlay legibility. | Awaiting design decision |
 | Broad downloader/updater reorganization | Site-specific extraction and per-OS installation have independent failure modes. File length alone identifies no shared rule. | Reopen on a concrete cross-site/platform change |
 
