@@ -233,14 +233,77 @@
     }
   }
 
-  async function openUploadEntry(el, directFileButton) {
+  function rectShown(el) {
+    if (!el || el.isConnected === false) return false;
+    var r = el.getBoundingClientRect ? el.getBoundingClientRect() : { width: 0, height: 0 };
+    if (r.width <= 5 || r.height <= 5) return false;
+    var st = getComputedStyle(el);
+    return st.display !== 'none' && st.visibility !== 'hidden' && parseFloat(st.opacity || '1') > 0.05 && !el.disabled && (!el.getAttribute || el.getAttribute('aria-disabled') !== 'true');
+  }
+
+  function isProtectedModal(modal) {
+    if (!modal) return false;
+    if (modal.querySelector && modal.querySelector('input[type="tel"],input[type="password"]')) return true;
+    var txt = normText(modal);
+    if (/验证码|安全验证|人机验证|拖动滑块|完成拼图|captcha|扫码登录|手机号登录|验证码登录|账号登录|立即登录|请先登录|sign in|log in/i.test(txt)) return true;
+    if (/creating content from images|prohibited use policy|rights to any images|使用图片和文件|生成内容.*权利|禁止使用政策|图片和文件创作/i.test(txt)) return true;
+    return false;
+  }
+
+  function findModalCloseButton(modal) {
+    if (!modal || !modal.querySelectorAll) return null;
+    var cands = modal.querySelectorAll('.lv-modal-close-icon,button[aria-label="关闭"],[role="button"][aria-label="关闭"],button[aria-label="Close" i],[role="button"][aria-label="Close" i],[class*="close-icon"],[class*="closeBtn"],[class*="close-btn"]');
+    for (var i = 0; i < cands.length; i++) {
+      if (rectShown(cands[i])) return cands[i];
+    }
+    var svgs = modal.querySelectorAll('svg[aria-label="关闭"],svg[aria-label="Close" i]');
+    for (var j = 0; j < svgs.length; j++) {
+      var target = (svgs[j].closest && svgs[j].closest('button,[role="button"],.lv-modal-close-icon,span,div')) || svgs[j];
+      if (target && target !== modal && rectShown(target)) return target;
+    }
+    return null;
+  }
+
+  async function dismissCoveringModal(cover, targetEl, log) {
+    if (!cover || !cover.closest) return false;
+    var modalHit = cover.closest('.lv-modal-wrapper,.lv-modal-mask,.lv-modal,[role="dialog"]');
+    if (!modalHit) return false;
+    var modal = cover.closest('.lv-modal-wrapper,.lv-modal,[role="dialog"]');
+    if (!modal && modalHit.parentElement) {
+      modal = modalHit.parentElement.querySelector('.lv-modal-wrapper,.lv-modal,[role="dialog"]') || modalHit.parentElement;
+    }
+    if (!modal) modal = modalHit;
+    if (isProtectedModal(modal)) {
+      if (log) log.push('cover-protected=true');
+      return false;
+    }
+    var closeBtn = findModalCloseButton(modal);
+    if (closeBtn) {
+      if (log) log.push('cover-close=' + closeBtn.tagName + '.' + cls(closeBtn).slice(0, 40));
+      if (!await clickEl(closeBtn)) syntheticPress(closeBtn);
+      for (var w1 = Date.now() + 450; Date.now() < w1;) {
+        if (!coveringElement(targetEl)) return true;
+        await sleep(25);
+      }
+    }
+    if (log) log.push('cover-escape=true');
+    try { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true, cancelable: true })); } catch (e) {}
+    for (var w2 = Date.now() + 350; Date.now() < w2;) {
+      if (!coveringElement(targetEl)) return true;
+      await sleep(25);
+    }
+    return !coveringElement(targetEl);
+  }
+
+  async function openUploadEntry(el, directFileButton, log) {
     if (!el) return false;
     await waitClosingMenus(380);
     if (await clickEl(el)) return true;
     if (el.isConnected === false) return false;
     var cover = coveringElement(el);
-    // 若被上一个未收起的 Radix 菜单或千问国际推荐浮层挡住，先尝试收起浮层再重走可信点击。
+    // 若被上一个未收起的 Radix 菜单、千问国际推荐浮层或即梦营销模态框挡住，先尝试收起浮层再重走可信点击。
     if (cover) {
+      if (log) log.push('cover=' + cover.tagName + '#' + (cover.id || '').slice(0, 30) + '.' + cls(cover).slice(0, 60));
       var recOverlay = cover.closest && cover.closest('.chat-prompt-recommend-detail-container');
       if (recOverlay) {
         var recClose = recOverlay.querySelector && recOverlay.querySelector('button,[role="button"],[class*="close"]');
@@ -252,6 +315,8 @@
         try { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); } catch (e) {}
         await sleep(120);
         await waitClosingMenus(300);
+      } else if (cover.closest && cover.closest('.lv-modal-wrapper,.lv-modal-mask,.lv-modal,[role="dialog"]')) {
+        await dismissCoveringModal(cover, el, log);
       }
       if (await clickEl(el)) return true;
     }
@@ -433,101 +498,127 @@
     if (!entry) throw new Error('未找到当前输入区上传入口');
     var previewScope = attachmentScope(comp, entry), initialImages = new Map();
     Array.from(document.images).forEach(function (img) { initialImages.set(img, img.currentSrc || img.src); });
-    var doubaoBaseline = new Set(document.querySelectorAll('img,[data-testid="attachment-image-card"],uploader-file-preview,[data-content-generator-references="true"] [class*="reference-item-"]'));
+    var doubaoBaseline = new Set(document.querySelectorAll('img,[data-testid="attachment-image-card"],uploader-file-preview'));
+    Array.from(document.querySelectorAll('[data-content-generator-references="true"] [class*="reference-item-"]')).forEach(function (item) {
+      var imgs = item.querySelectorAll ? item.querySelectorAll('img') : [];
+      for (var ii = 0; ii < imgs.length; ii++) {
+        var s = imgs[ii].currentSrc || imgs[ii].src || (imgs[ii].getAttribute && imgs[ii].getAttribute('src')) || '';
+        if (s && !isSvgPlaceholderSrc(s)) {
+          doubaoBaseline.add(item);
+          break;
+        }
+      }
+    });
     window.__tulaiUploadState = { scope: previewScope, entry: entry, images: initialImages, doubaoBaseline: doubaoBaseline, files: new Map(Array.from(document.querySelectorAll('input[type=file]')).map(function(input){return [input,input.files]})) };
     log.push('scope=' + (previewScope ? previewScope.tagName + '#' + (previewScope.id || '').slice(0, 40) + '.' + cls(previewScope).slice(0, 60) + '; role=' + (previewScope.getAttribute('role') || '').slice(0, 40) : 'none'));
     log.push('entry=' + entry.tagName + '; testid=' + (entry.getAttribute('data-testid') || '').slice(0, 60) + '; id=' + (entry.id || '').slice(0, 50) + '; aria=' + (entry.getAttribute('aria-label') || '').slice(0, 60) + '; direct=' + directFileButton);
     var oldPanels = new Set(Array.from(document.querySelectorAll('[role=menu],[role=listbox],[role=dialog],[data-radix-popper-content-wrapper],[popover],.qwen-chat-v2-dropdown-menu-popup,.mat-mdc-menu-panel')).filter(visible));
-    if (!await openUploadEntry(entry, directFileButton)) throw new Error('点击上传入口失败');
-    if (directFileButton || window.__tulaiChooserOpened) {
+    // Chromium 在启用 CDP Page.setInterceptFileChooserDialog 时会以 AbortError 拒接 window.showOpenFilePicker
+    // 且不触发 filechooser 事件；临时屏蔽后网页（如即梦）会自动回退到 <input type="file"> 原生选择器，结束后立即恢复。
+    var origShowOpenFilePicker = typeof window.showOpenFilePicker === 'function' ? window.showOpenFilePicker : null;
+    var hidShowOpenFilePicker = false;
+    if (origShowOpenFilePicker) {
+      try {
+        window.showOpenFilePicker = undefined;
+        hidShowOpenFilePicker = true;
+      } catch (e) {}
+    }
+    try {
+      if (!await openUploadEntry(entry, directFileButton, log)) throw new Error('点击上传入口失败');
+      if (directFileButton || window.__tulaiChooserOpened) {
+        return JSON.stringify({ opened: true });
+      }
+      // 直接打开 chooser 时没有菜单；有菜单时只处理本次新出现的面板。
+      var panel = null;
+      for (var deadline = Date.now() + 1800; Date.now() < deadline;) {
+        if (window.__tulaiChooserOpened) return JSON.stringify({ opened: true });
+        panel = findUploadPanel(comp, oldPanels);
+        if (panel && !oldPanels.has(panel)) break;
+        panel = null;
+        await sleep(20);
+      }
+      var menuClicked = false;
+      if (panel && !window.__tulaiChooserOpened) {
+        if (panel.tagName === 'GEM-MENU' || (panel.getAttribute && (panel.getAttribute('data-state') === 'open' || panel.hasAttribute('data-radix-popper-content-wrapper') || (panel.closest && panel.closest('[data-radix-popper-content-wrapper]'))))) {
+          for (var readyUntil = Date.now() + 260; Date.now() < readyUntil;) {
+            if (window.__tulaiChooserOpened) return JSON.stringify({ opened: true });
+            var op = parseFloat(getComputedStyle(panel).opacity || '1');
+            var pr = panel.getBoundingClientRect ? panel.getBoundingClientRect() : { width: 100, height: 100 };
+            if ((isNaN(op) || op > 0.5) && pr.height > 40) break;
+            await sleep(15);
+          }
+        }
+        var gemMenuUpload = Array.from(panel.querySelectorAll('gem-menu-item[role="menuitem"],gem-menu-item')).find(function (el) {
+          if (!visible(el) || isDisabledItem(el)) return false;
+          if (el.querySelector && el.querySelector('mat-icon[fonticon="attach_file"],mat-icon[data-mat-icon-name="attach_file"]')) return true;
+          return /^(?:上传文件|上传图片|Upload files?|Upload images?)$/i.test(normText(el));
+        });
+        if (gemMenuUpload && !window.__tulaiChooserOpened) {
+          log.push('menu-item=gemini-menu-upload');
+          if (!await clickEl(gemMenuUpload)) throw new Error('点击上传菜单失败');
+          menuClicked = true;
+        }
+        var gemUploadItem = !menuClicked && panel.querySelector && panel.querySelector('button[data-test-id="local-images-files-uploader-button"]');
+        if (gemUploadItem && visible(gemUploadItem) && !isDisabledItem(gemUploadItem) && !window.__tulaiChooserOpened) {
+          var gr = gemUploadItem.getBoundingClientRect ? gemUploadItem.getBoundingClientRect() : { width: 0, height: 0 };
+          var hiddenWrap = gemUploadItem.closest && gemUploadItem.closest('.hidden-uploader');
+          if (!hiddenWrap && gr.width > 24 && gr.height > 16) {
+            log.push('menu-item=gemini-local-upload');
+            if (!await clickEl(gemUploadItem)) throw new Error('点击上传菜单失败');
+            menuClicked = true;
+          }
+        }
+        if (!menuClicked) {
+          var items = panel.querySelectorAll('[role=menuitem],[role=option],.qwen-chat-v2-dropdown-menu-item,button,a');
+          for (var j = 0; j < items.length; j++) {
+            var item = items[j], label = textOf(item), text = combined(item);
+            if (!visible(item) || isDisabledItem(item)) continue;
+            if (isMode(label || text) || !/本地图片|上传图片|本地上传|上传文件|上传附件|选择图片|选择文件|upload attachment|upload image|upload files?|add files?|attach file/i.test(text)) continue;
+            if (window.__tulaiChooserOpened) return JSON.stringify({ opened: true });
+            log.push('menu-item=' + item.tagName + '#' + (item.id || '').slice(0, 50));
+            if (!await clickEl(item)) throw new Error('点击上传菜单失败');
+            menuClicked = true;
+            break;
+          }
+        }
+      }
+      // Gemini 首次上传会先弹出「Creating content from images and files / 同意」确认框，点同意后若仍未弹 chooser 则再点一次上传项。
+      if (menuClicked && !window.__tulaiChooserOpened) {
+        var agreed = await maybeAcceptUploadConsent(log);
+        if (agreed && !window.__tulaiChooserOpened) {
+          await sleep(150);
+          if (!window.__tulaiChooserOpened) {
+            var retryPanel = findUploadPanel(comp, oldPanels);
+            if (!retryPanel && visible(entry)) {
+              await openUploadEntry(entry, directFileButton, log);
+              for (var rd = Date.now() + 800; Date.now() < rd && !window.__tulaiChooserOpened;) {
+                retryPanel = findUploadPanel(comp, oldPanels);
+                if (retryPanel && !oldPanels.has(retryPanel)) break;
+                retryPanel = null;
+                await sleep(20);
+              }
+            }
+            if (retryPanel && !window.__tulaiChooserOpened) {
+              var retryGem = Array.from(retryPanel.querySelectorAll('gem-menu-item[role="menuitem"],gem-menu-item,button[data-test-id="local-images-files-uploader-button"]')).find(function (el) {
+                if (!visible(el) || isDisabledItem(el)) return false;
+                if (el.closest && el.closest('.hidden-uploader')) return false;
+                if (el.querySelector && el.querySelector('mat-icon[fonticon="attach_file"],mat-icon[data-mat-icon-name="attach_file"]')) return true;
+                return /^(?:上传文件|上传图片|Upload files?|Upload images?)$/i.test(normText(el));
+              });
+              if (retryGem) {
+                log.push('menu-item=gemini-menu-upload-after-consent');
+                await clickEl(retryGem);
+              }
+            }
+          }
+        }
+      }
       return JSON.stringify({ opened: true });
-    }
-    // 直接打开 chooser 时没有菜单；有菜单时只处理本次新出现的面板。
-    var panel = null;
-    for (var deadline = Date.now() + 1800; Date.now() < deadline;) {
-      if (window.__tulaiChooserOpened) return JSON.stringify({ opened: true });
-      panel = findUploadPanel(comp, oldPanels);
-      if (panel && !oldPanels.has(panel)) break;
-      panel = null;
-      await sleep(20);
-    }
-    var menuClicked = false;
-    if (panel && !window.__tulaiChooserOpened) {
-      if (panel.tagName === 'GEM-MENU' || (panel.getAttribute && (panel.getAttribute('data-state') === 'open' || panel.hasAttribute('data-radix-popper-content-wrapper') || (panel.closest && panel.closest('[data-radix-popper-content-wrapper]'))))) {
-        for (var readyUntil = Date.now() + 260; Date.now() < readyUntil;) {
-          if (window.__tulaiChooserOpened) return JSON.stringify({ opened: true });
-          var op = parseFloat(getComputedStyle(panel).opacity || '1');
-          var pr = panel.getBoundingClientRect ? panel.getBoundingClientRect() : { width: 100, height: 100 };
-          if ((isNaN(op) || op > 0.5) && pr.height > 40) break;
-          await sleep(15);
-        }
-      }
-      var gemMenuUpload = Array.from(panel.querySelectorAll('gem-menu-item[role="menuitem"],gem-menu-item')).find(function (el) {
-        if (!visible(el) || isDisabledItem(el)) return false;
-        if (el.querySelector && el.querySelector('mat-icon[fonticon="attach_file"],mat-icon[data-mat-icon-name="attach_file"]')) return true;
-        return /^(?:上传文件|上传图片|Upload files?|Upload images?)$/i.test(normText(el));
-      });
-      if (gemMenuUpload && !window.__tulaiChooserOpened) {
-        log.push('menu-item=gemini-menu-upload');
-        if (!await clickEl(gemMenuUpload)) throw new Error('点击上传菜单失败');
-        menuClicked = true;
-      }
-      var gemUploadItem = !menuClicked && panel.querySelector && panel.querySelector('button[data-test-id="local-images-files-uploader-button"]');
-      if (gemUploadItem && visible(gemUploadItem) && !isDisabledItem(gemUploadItem) && !window.__tulaiChooserOpened) {
-        var gr = gemUploadItem.getBoundingClientRect ? gemUploadItem.getBoundingClientRect() : { width: 0, height: 0 };
-        var hiddenWrap = gemUploadItem.closest && gemUploadItem.closest('.hidden-uploader');
-        if (!hiddenWrap && gr.width > 24 && gr.height > 16) {
-          log.push('menu-item=gemini-local-upload');
-          if (!await clickEl(gemUploadItem)) throw new Error('点击上传菜单失败');
-          menuClicked = true;
-        }
-      }
-      if (!menuClicked) {
-        var items = panel.querySelectorAll('[role=menuitem],[role=option],.qwen-chat-v2-dropdown-menu-item,button,a');
-        for (var j = 0; j < items.length; j++) {
-          var item = items[j], label = textOf(item), text = combined(item);
-          if (!visible(item) || isDisabledItem(item)) continue;
-          if (isMode(label || text) || !/本地图片|上传图片|本地上传|上传文件|上传附件|选择图片|选择文件|upload attachment|upload image|upload files?|add files?|attach file/i.test(text)) continue;
-          if (window.__tulaiChooserOpened) return JSON.stringify({ opened: true });
-          log.push('menu-item=' + item.tagName + '#' + (item.id || '').slice(0, 50));
-          if (!await clickEl(item)) throw new Error('点击上传菜单失败');
-          menuClicked = true;
-          break;
-        }
+    } finally {
+      if (hidShowOpenFilePicker) {
+        try { window.showOpenFilePicker = origShowOpenFilePicker; } catch (e) {}
       }
     }
-    // Gemini 首次上传会先弹出「Creating content from images and files / 同意」确认框，点同意后若仍未弹 chooser 则再点一次上传项。
-    if (menuClicked && !window.__tulaiChooserOpened) {
-      var agreed = await maybeAcceptUploadConsent(log);
-      if (agreed && !window.__tulaiChooserOpened) {
-        await sleep(150);
-        if (!window.__tulaiChooserOpened) {
-          var retryPanel = findUploadPanel(comp, oldPanels);
-          if (!retryPanel && visible(entry)) {
-            await openUploadEntry(entry, directFileButton);
-            for (var rd = Date.now() + 800; Date.now() < rd && !window.__tulaiChooserOpened;) {
-              retryPanel = findUploadPanel(comp, oldPanels);
-              if (retryPanel && !oldPanels.has(retryPanel)) break;
-              retryPanel = null;
-              await sleep(20);
-            }
-          }
-          if (retryPanel && !window.__tulaiChooserOpened) {
-            var retryGem = Array.from(retryPanel.querySelectorAll('gem-menu-item[role="menuitem"],gem-menu-item,button[data-test-id="local-images-files-uploader-button"]')).find(function (el) {
-              if (!visible(el) || isDisabledItem(el)) return false;
-              if (el.closest && el.closest('.hidden-uploader')) return false;
-              if (el.querySelector && el.querySelector('mat-icon[fonticon="attach_file"],mat-icon[data-mat-icon-name="attach_file"]')) return true;
-              return /^(?:上传文件|上传图片|Upload files?|Upload images?)$/i.test(normText(el));
-            });
-            if (retryGem) {
-              log.push('menu-item=gemini-menu-upload-after-consent');
-              await clickEl(retryGem);
-            }
-          }
-        }
-      }
-    }
-    return JSON.stringify({ opened: true });
   };
 
   function isSvgPlaceholderSrc(src) {
@@ -546,14 +637,15 @@
       var newCards = Array.from(scope.querySelectorAll('[data-testid="attachment-image-card"],uploader-file-preview')).filter(function (card) {
         return visible(card) && (!state.doubaoBaseline || !state.doubaoBaseline.has(card)) && !(card.querySelector && card.querySelector('mat-progress-spinner,mat-progress-bar,.loading'));
       }).length;
-      // 即梦多图参考卡会堆叠展示，优先统计新增且已解码的 reference-item。
+      // 即梦多图参考卡会堆叠展示，且首个上传空槽节点可能被 React 原地复用；以新增或变更的已解码图片为准。
       var jimengItems = Array.from(scope.querySelectorAll('[data-content-generator-references="true"] [class*="reference-item-"]')).filter(function (item) {
-        if (state.doubaoBaseline && state.doubaoBaseline.has(item)) return false;
         if (item.querySelector && item.querySelector('[aria-busy="true"],[role="progressbar"],[class*="loading"]')) return false;
         var im = item.querySelector && item.querySelector('img');
         if (!im) return false;
         var s = im.currentSrc || im.src;
-        return !!s && !isSvgPlaceholderSrc(s) && im.complete && im.naturalWidth > 0;
+        if (!s || isSvgPlaceholderSrc(s) || !im.complete || im.naturalWidth <= 0) return false;
+        if (state.images && state.images.has(im) && state.images.get(im) === s) return false;
+        return true;
       }).length;
       if (jimengItems > newCards) newCards = jimengItems;
       count = Array.from(scope.querySelectorAll('img')).filter(function (img) {
@@ -741,7 +833,8 @@
     var jimengBtns = document.querySelectorAll('button[data-testid="dreamina.generator.submit"]');
     for (var ji = jimengBtns.length - 1; ji >= 0; ji--) {
       var jb = jimengBtns[ji];
-      if (visible(jb) && !hiddenComposer(jb) && !isStopButton(jb)) return jb;
+      var jst = typeof getComputedStyle === 'function' ? getComputedStyle(jb) : null;
+      if (visible(jb) && !hiddenComposer(jb) && !isStopButton(jb) && (!jst || parseFloat(jst.opacity || '1') > 0.05)) return jb;
     }
     var exact = document.querySelector('button[data-testid="chat_input_send_button"]');
     if (exact && !hiddenComposer(exact) && !isStopButton(exact)) return exact;
@@ -771,6 +864,12 @@
       button.scrollIntoView({ block: 'center', inline: 'center' });
       var rect = button.getBoundingClientRect();
       var hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+      if (hit && !button.contains(hit) && hit.closest && hit.closest('.lv-modal-wrapper,.lv-modal-mask,.lv-modal')) {
+        if (await dismissCoveringModal(hit, button)) {
+          rect = button.getBoundingClientRect();
+          hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+        }
+      }
       // Choose one trusted action before sending; never retry an uncertain click with Enter.
       if ((!hit || !button.contains(hit)) && window.tulaiPressEnter) {
         comp.focus();
@@ -791,6 +890,9 @@
       if (window.tulaiSendAccepted(beforeHref, promptText, beforeMatches)) {
         var note = window.__tulaiQwenNote ? __tulaiQwenNote() : {};
         return JSON.stringify({ sent: true, chat: (note && note.url) || '', wrap: (note && note.wrap) || '' });
+      }
+      if (/(^|\.)jimeng\.jianying\.com$/i.test(String(window.__tulaiPageHost || location.hostname || '')) && window.__tulaiJimengTurn && window.__tulaiJimengTurn.failed) {
+        return JSON.stringify({ attempted: false, error: window.__tulaiJimengTurn.failMsg || '即梦请求失败' });
       }
       await sleep(30);
     }

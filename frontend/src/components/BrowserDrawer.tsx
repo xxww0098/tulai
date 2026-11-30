@@ -313,15 +313,25 @@ export function BrowserDrawer() {
 
       {/* Status / Verification / Error Strip */}
       {st.loading || st.err ? (
-        <div className="mx-3.5 my-2 shrink-0 rounded-[10px] bg-sunken px-3 py-1.5">
+        <div className="mx-3.5 my-2 flex max-h-36 shrink-0 items-start justify-between gap-2 overflow-y-auto rounded-[10px] bg-sunken px-3 py-2">
           <span
             className={cn(
-              "select-text text-xs",
+              "min-w-0 flex-1 select-text break-words whitespace-pre-wrap text-xs",
               st.err ? "text-status-danger" : "text-muted",
             )}
           >
             {st.err || "正在加载账号页面…"}
           </span>
+          {st.err && !st.loading && st.accountId > 0 ? (
+            <Button
+              text="重试"
+              size="small"
+              variant="outline"
+              data-testid="browser-drawer-retry"
+              className="shrink-0"
+              onClick={() => fireIpc(() => Browser.openBrowserDrawer(st.accountId))}
+            />
+          ) : null}
         </div>
       ) : st.awaitingVerify ? (
         <div

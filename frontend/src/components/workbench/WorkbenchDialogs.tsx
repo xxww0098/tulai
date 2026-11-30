@@ -80,8 +80,12 @@ export function WorkbenchDialogs({ wb: propWb }: { wb?: WorkbenchStateDTO } = {}
   const [compareMode, setCompareMode] = useState(false);
   const [splitPct, setSplitPct] = useState(50);
   const [draggingPan, setDraggingPan] = useState(false);
+  const [outputDims, setOutputDims] = useState<{ url: string; w: number; h: number } | null>(null);
+  const [sourceDims, setSourceDims] = useState<{ url: string; w: number; h: number } | null>(null);
 
   const stageRef = useRef<HTMLDivElement | null>(null);
+  const outputImgRef = useRef<HTMLImageElement | null>(null);
+  const sourceImgRef = useRef<HTMLImageElement | null>(null);
 
   const previewTiles = useMemo(() => {
     if (!wb) return [] as ResultTileDTO[];
@@ -113,6 +117,36 @@ export function WorkbenchDialogs({ wb: propWb }: { wb?: WorkbenchStateDTO } = {}
   const fullOutputUrl = toFullUrl(wb?.previewUrl || currentTile?.fileUrl);
   const fullSourceUrl = toFullUrl(currentTile?.srcUrl);
   const canCompare = Boolean(fullSourceUrl && fullOutputUrl && fullSourceUrl !== fullOutputUrl);
+  const currentDims = outputDims && outputDims.url === fullOutputUrl ? outputDims : null;
+  const currentSourceDims = sourceDims && sourceDims.url === fullSourceUrl ? sourceDims : null;
+
+  const handleOutputLoad = useCallback(
+    (el: HTMLImageElement) => {
+      if (!fullOutputUrl || el.naturalWidth <= 0 || el.naturalHeight <= 0) return;
+      const w = el.naturalWidth;
+      const h = el.naturalHeight;
+      setOutputDims((prev) =>
+        prev && prev.url === fullOutputUrl && prev.w === w && prev.h === h
+          ? prev
+          : { url: fullOutputUrl, w, h },
+      );
+    },
+    [fullOutputUrl],
+  );
+
+  const handleSourceLoad = useCallback(
+    (el: HTMLImageElement) => {
+      if (!fullSourceUrl || el.naturalWidth <= 0 || el.naturalHeight <= 0) return;
+      const w = el.naturalWidth;
+      const h = el.naturalHeight;
+      setSourceDims((prev) =>
+        prev && prev.url === fullSourceUrl && prev.w === w && prev.h === h
+          ? prev
+          : { url: fullSourceUrl, w, h },
+      );
+    },
+    [fullSourceUrl],
+  );
 
   const closeStructured = useCallback(() => {
     fireIpc(() => Workbench.setWorkbenchField("structuredOpen", "false"));
@@ -149,6 +183,19 @@ export function WorkbenchDialogs({ wb: propWb }: { wb?: WorkbenchStateDTO } = {}
     setCompareMode(false);
     setSplitPct(50);
   }, [previewPath, wb?.previewOn]);
+
+  // Sync natural dimensions for cached images or when compare mode switches
+  useEffect(() => {
+    if (!wb?.previewOn) {
+      setOutputDims(null);
+      setSourceDims(null);
+      return;
+    }
+    const outEl = outputImgRef.current;
+    if (outEl && outEl.complete) handleOutputLoad(outEl);
+    const srcEl = sourceImgRef.current;
+    if (srcEl && srcEl.complete) handleSourceLoad(srcEl);
+  }, [wb?.previewOn, compareMode, handleOutputLoad, handleSourceLoad]);
 
   const clampZoom = useCallback((next: number) => {
     const clamped = Math.max(1, Math.min(4, Math.round(next * 100) / 100));
@@ -403,7 +450,15 @@ export function WorkbenchDialogs({ wb: propWb }: { wb?: WorkbenchStateDTO } = {}
           ) : undefined
         }
         headerRight={
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-1.5">
+            {currentDims ? (
+              <Badge
+                data-testid="lightbox-dims"
+                variant="neutral"
+                className="select-text text-ink"
+                text={`${currentDims.w}×${currentDims.h}`}
+              />
+            ) : null}
             {canCompare ? (
               <Button
                 data-testid="lightbox-compare-toggle"
@@ -492,27 +547,39 @@ export function WorkbenchDialogs({ wb: propWb }: { wb?: WorkbenchStateDTO } = {}
               <>
                 {/* Right layer: Output (成图) */}
                 <img
+                  ref={outputImgRef}
                   src={fullOutputUrl}
                   alt={currentTile?.title || "成图预览"}
                   draggable={false}
+                  onLoad={(e) => handleOutputLoad(e.currentTarget)}
                   className="pointer-events-none h-full w-full object-contain"
                   data-testid="lightbox-preview-image"
                 />
                 {/* Left layer: Original source (原图) clipped at splitPct */}
                 <img
+                  ref={sourceImgRef}
                   src={fullSourceUrl}
                   alt="原图对比"
                   draggable={false}
+                  onLoad={(e) => handleSourceLoad(e.currentTarget)}
                   style={{ clipPath: `inset(0 ${100 - splitPct}% 0 0)` }}
                   className="pointer-events-none absolute inset-0 h-full w-full object-contain"
                   data-testid="lightbox-compare-source"
                 />
                 {/* Floating comparison tags */}
-                <span className="pointer-events-none absolute top-3 left-3 rounded-full bg-slate-900/75 px-2.5 py-0.5 text-[11px] font-medium text-white">
-                  原图
+                <span
+                  data-testid="lightbox-compare-source-tag"
+                  className="tnum pointer-events-none absolute top-3 left-3 rounded-full bg-slate-900/75 px-2.5 py-0.5 text-[11px] font-medium text-white"
+                >
+                  {currentSourceDims
+                    ? `原图 · ${currentSourceDims.w}×${currentSourceDims.h}`
+                    : "原图"}
                 </span>
-                <span className="pointer-events-none absolute top-3 right-3 rounded-full bg-emerald-700/85 px-2.5 py-0.5 text-[11px] font-medium text-white">
-                  成图
+                <span
+                  data-testid="lightbox-compare-output-tag"
+                  className="tnum pointer-events-none absolute top-3 right-3 rounded-full bg-emerald-700/85 px-2.5 py-0.5 text-[11px] font-medium text-white"
+                >
+                  {currentDims ? `成图 · ${currentDims.w}×${currentDims.h}` : "成图"}
                 </span>
                 {/* Vertical split curtain + grab handle */}
                 <div
@@ -526,12 +593,14 @@ export function WorkbenchDialogs({ wb: propWb }: { wb?: WorkbenchStateDTO } = {}
               </>
             ) : (
               <img
+                ref={outputImgRef}
                 key={fullOutputUrl}
                 src={fullOutputUrl}
                 alt={currentTile?.title || "图片预览"}
                 decoding="async"
                 draggable={false}
                 data-testid="lightbox-preview-image"
+                onLoad={(e) => handleOutputLoad(e.currentTarget)}
                 onClick={(e) => {
                   if (zoom <= 1) {
                     e.stopPropagation();

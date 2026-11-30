@@ -365,6 +365,123 @@ async function runTargetCostSwitchCase() {
   return await vm.runInNewContext(targetCostSrc, ctx);
 }
 
+async function runTargetCostFromAgentModeCase() {
+  const state = {
+    mode: 'Agent 模式',
+    model: '',
+    ratio: '',
+    actual: '',
+    priceDisplay: '',
+    modePopupOpen: false,
+    modelPopupOpen: false,
+  };
+  const modeBox = makeEl({
+    attrs: { role: 'combobox', 'aria-label': '创作类型' },
+    text: state.mode,
+    onClick: () => { state.modePopupOpen = true; },
+  });
+  const modelBox = makeEl({
+    attrs: { role: 'combobox', 'aria-label': '模型' },
+    text: '',
+    onClick: () => { state.modelPopupOpen = true; },
+  });
+  const ratioBtn = makeEl({ tag: 'BUTTON', text: '' });
+  const actualEl = makeEl({ cls: 'actual-credits-Ou1oP4', text: '' });
+  const priceDisplayEl = makeEl({ cls: 'credit-price-display-c3e7hY', text: '' });
+
+  const genSub = {
+    'role="combobox"': [modeBox],
+    'button': [],
+    'actual-credits-': [],
+    'credit-price-display-': [],
+  };
+  const gen = makeEl({ sub: genSub });
+
+  const optAgent = makeEl({ attrs: { role: 'option' }, text: 'Agent 模式' });
+  const optImage = makeEl({
+    attrs: { role: 'option' },
+    text: '图片生成',
+    onClick: () => {
+      state.mode = '图片生成';
+      modeBox.innerText = modeBox.textContent = '图片生成';
+      state.modePopupOpen = false;
+      setTimeout(() => {
+        state.model = 'Seedream 5.5';
+        state.ratio = '智能比例 1.5K';
+        state.actual = '4/张';
+        modelBox.innerText = modelBox.textContent = state.model;
+        ratioBtn.innerText = ratioBtn.textContent = state.ratio;
+        actualEl.innerText = actualEl.textContent = state.actual;
+        priceDisplayEl.innerText = priceDisplayEl.textContent = '4/张';
+        genSub['role="combobox"'].push(modelBox);
+        genSub['button'].push(ratioBtn);
+        genSub['actual-credits-'].push(actualEl);
+        genSub['credit-price-display-'].push(priceDisplayEl);
+      }, 60);
+    },
+  });
+  const modePopup = makeEl({
+    cls: 'lv-select-popup',
+    attrs: { role: 'listbox' },
+    sub: { 'role="option"': [optAgent, optImage] },
+  });
+
+  const opt55 = makeEl({
+    attrs: { role: 'option' },
+    text: 'Seedream 5.5',
+    sub: { 'option-label-': [makeEl({ text: 'Seedream 5.5' })] },
+  });
+  const opt47 = makeEl({
+    attrs: { role: 'option' },
+    text: 'Seedream 4.7 画质全面优化',
+    sub: { 'option-label-': [makeEl({ text: 'Seedream 4.7' })] },
+    onClick: () => {
+      state.model = 'Seedream 4.7';
+      state.ratio = '智能比例 2K';
+      modelBox.innerText = modelBox.textContent = state.model;
+      ratioBtn.innerText = ratioBtn.textContent = state.ratio;
+      state.modelPopupOpen = false;
+      setTimeout(() => {
+        state.actual = '1/张';
+        actualEl.innerText = actualEl.textContent = state.actual;
+        priceDisplayEl.innerText = priceDisplayEl.textContent = '1/张';
+      }, 100);
+    },
+  });
+  const modelPopup = makeEl({
+    cls: 'lv-select-popup',
+    attrs: { role: 'listbox' },
+    sub: { 'role="option"': [opt55, opt47] },
+  });
+
+  const ctx = {
+    location: { hostname: 'jimeng.jianying.com' },
+    Date,
+    setTimeout,
+    clearTimeout,
+    KeyboardEvent: function (t, o) { return Object.assign({ type: t }, o || {}); },
+    getComputedStyle: (el) => el._style || { visibility: 'visible', display: 'block', opacity: '1', pointerEvents: 'auto' },
+    document: {
+      dispatchEvent: (ev) => {
+        if (ev && ev.key === 'Escape') {
+          state.modePopupOpen = false;
+          state.modelPopupOpen = false;
+        }
+      },
+      querySelector: (sel) => (sel.includes('dreamina.generator') ? gen : null),
+      querySelectorAll: (sel) => {
+        const out = [];
+        if (sel.includes('lv-select-popup')) {
+          if (state.modePopupOpen) out.push(modePopup);
+          if (state.modelPopupOpen) out.push(modelPopup);
+        }
+        return out;
+      },
+    },
+  };
+  return await vm.runInNewContext(targetCostSrc, ctx);
+}
+
 (async () => {
   const baseAPI = {
     '/commerce/v1/benefits/user_credit': {
@@ -462,6 +579,7 @@ async function runTargetCostSwitchCase() {
       },
     }),
     targetCostSwitch: await runTargetCostSwitchCase(),
+    targetCostFromAgentMode: await runTargetCostFromAgentModeCase(),
   };
   process.stdout.write(JSON.stringify(out));
 })().catch((e) => { console.error(e); process.exit(1); });
@@ -514,5 +632,9 @@ async function runTargetCostSwitchCase() {
 	sw := got["targetCostSwitch"]
 	if !sw.OK || sw.CreditCost != 1 || sw.Model != "Seedream 4.7" || sw.Resolution != "2K" {
 		t.Fatalf("targetCostSwitch should switch from 5.5 (4/张) to 4.7 (1/张) without reading stale price: %+v", sw)
+	}
+	ag := got["targetCostFromAgentMode"]
+	if !ag.OK || ag.CreditCost != 1 || ag.Model != "Seedream 4.7" || ag.Resolution != "2K" {
+		t.Fatalf("targetCostFromAgentMode should switch from Agent 模式 -> 图片生成 -> Seedream 4.7 -> 1/张: %+v", ag)
 	}
 }

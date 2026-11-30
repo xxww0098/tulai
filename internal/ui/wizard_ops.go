@@ -369,17 +369,24 @@ func (a *App) wizardLoop(gen int, stop <-chan struct{}) {
 						geminiSt = st
 					}
 					gCancel()
-				} else if account.Platform == "即梦" && (a.wizardProbe == nil || a.jimengStatusProbe != nil) {
-					jCtx, jCancel := context.WithTimeout(context.Background(), 8*time.Second)
-					if st, jErr := a.probeJimengStatus(jCtx, ws); jErr == nil && st.OK {
-						jimengSt = st
-						if scraped == "" && a.needsAutoAccountName(account.ID, account) {
-							if candidate := cdp.SanitizeAccountUsername(st.Username); candidate != "" {
-								scraped = candidate
+				} else if account.Platform == "即梦" {
+					if a.wizardProbe == nil || a.jimengStatusProbe != nil {
+						jCtx, jCancel := context.WithTimeout(context.Background(), 8*time.Second)
+						if st, jErr := a.probeJimengStatus(jCtx, ws); jErr == nil && st.OK {
+							jimengSt = st
+							if scraped == "" && a.needsAutoAccountName(account.ID, account) {
+								if candidate := cdp.SanitizeAccountUsername(st.Username); candidate != "" {
+									scraped = candidate
+								}
 							}
 						}
+						jCancel()
 					}
-					jCancel()
+					displayName := account.Name
+					if scraped != "" {
+						displayName = scraped
+					}
+					a.ensureJimengWatermarkOnLogin(displayName, ws)
 				}
 			}
 			action := wizardPollWait

@@ -124,6 +124,10 @@ function setupBridgeSandbox(t, { configurePage } = {}) {
             save();
             return makeContext('isolated', isoOpts);
           },
+          close: async () => {
+            trace.browserCloses = (trace.browserCloses || 0) + 1;
+            save();
+          },
         });
         save();
         return rootCtx;
@@ -1191,4 +1195,24 @@ test('chooseUpload completes as soon as filechooser fires and guards single-file
   const singleRes = responses.find(r => r.id === 3);
   assert.ok(singleRes && /不支持多选/.test(singleRes.error || ''), `single-file chooser must reject multi-file batch cleanly: ${JSON.stringify(singleRes)}`);
   assert.deepEqual(trace.contexts[0].setFilesCalls, [['/tmp/a.png', '/tmp/b.png'], []]);
+});
+
+test('context close event waits for browser.close before exiting bridge', async t => {
+  function configurePage(page) {
+    const origGoto = page.goto;
+    page.goto = async url => {
+      await origGoto(url);
+      if (url === 'https://external-close.test/') {
+        setTimeout(() => { page.context().emit('close'); }, 20);
+      }
+    };
+  }
+  const { root, runRpc } = setupBridgeSandbox(t, { configurePage });
+  const { responses, trace } = await runRpc([
+    { id: 1, method: 'start', params: { profile: path.join(root, 'p-ext-close'), executable: 'fake-fc', headless: true } },
+    { id: 2, target: '1', method: 'Page.navigate', params: { url: 'https://external-close.test/', wait: 'commit' } },
+  ]);
+  assert.ok(responses.some(r => r.id === 1 && !r.error));
+  assert.ok(responses.some(r => r.id === 2 && !r.error));
+  assert.equal(trace.browserCloses, 1, 'external context close must await browser.close before exiting');
 });

@@ -63,6 +63,8 @@ type reply struct {
 
 type Process struct {
 	child     *fpprocess.Process
+	job       *processJob
+	profile   string
 	in        io.WriteCloser
 	ctx       context.Context
 	cancel    context.CancelFunc
@@ -74,6 +76,12 @@ type Process struct {
 	next      atomic.Int64
 	closeOnce sync.Once
 	Page      string
+}
+
+func (p *Process) releaseJob() {
+	if p != nil && p.job != nil {
+		p.job.Close()
+	}
 }
 
 func applyProfileIdentity(ctx context.Context, profile string, roots []string, options *Options) error {
@@ -131,6 +139,43 @@ func Start(ctx context.Context, dataDir string, options Options, stderr io.Write
 	options.Profile = profile
 	options.CollisionRoots = roots
 	options.Executable = runtime.Executable
+
+	removeStaleProfileLocks(profile)
+	p, err := startOnce(ctx, runtime, options, stderr)
+	if err == nil {
+		return p, nil
+	}
+	if ctx.Err() == nil && IsProfileInUseError(err) {
+		if hasActiveProfile(profile) {
+			return nil, &ProfileInUseError{
+				Summary: "该账号浏览器已处于运行状态，请勿重复打开同一账号资料",
+				Detail:  err.Error(),
+			}
+		}
+		res := profileReclaimFn(ctx, runtime.Executable, profile)
+		if res.OtherAppRunning {
+			return nil, &ProfileInUseError{
+				OtherAppRunning: true,
+				Summary:         "该账号资料正被另一个运行中的图来进程占用，请先关闭重复打开的图来窗口后重试",
+				Detail:          err.Error(),
+			}
+		}
+		retryProc, retryErr := startOnce(ctx, runtime, options, stderr)
+		if retryErr == nil {
+			return retryProc, nil
+		}
+		if IsProfileInUseError(retryErr) {
+			return nil, &ProfileInUseError{
+				Summary: "该账号浏览器资料仍被残留进程占用，请关闭残留的图来浏览器进程或重启应用后重试",
+				Detail:  retryErr.Error(),
+			}
+		}
+		return nil, fmt.Errorf("启动 Fingerprint: %w", retryErr)
+	}
+	return nil, fmt.Errorf("启动 Fingerprint: %w", err)
+}
+
+func startOnce(ctx context.Context, runtime Runtime, options Options, stderr io.Writer) (*Process, error) {
 	args := []string{filepath.Join(runtime.Dir, "bridge.mjs")}
 	cmd := exec.Command(runtime.Node, args...)
 	cmd.Dir = runtime.Dir
@@ -153,12 +198,26 @@ func Start(ctx context.Context, dataDir string, options Options, stderr io.Write
 		out.Close()
 		return nil, err
 	}
+	job := attachProcessJob(child.PID())
 	life, cancel := context.WithCancel(context.Background())
-	p := &Process{child: child, in: in, ctx: life, cancel: cancel, done: make(chan struct{}), pending: map[int64]chan reply{}, listeners: map[int64]func(Event){}}
+	p := &Process{
+		child:     child,
+		job:       job,
+		profile:   options.Profile,
+		in:        in,
+		ctx:       life,
+		cancel:    cancel,
+		done:      make(chan struct{}),
+		pending:   map[int64]chan reply{},
+		listeners: map[int64]func(Event){},
+	}
+	registerActiveProfile(options.Profile, p)
 	go func() {
 		p.read(out)
 		_ = out.Close()
 		child.Wait()
+		p.releaseJob()
+		unregisterActiveProfile(p.profile, p)
 		cancel()
 		close(p.done)
 	}()
@@ -167,7 +226,7 @@ func Start(ctx context.Context, dataDir string, options Options, stderr io.Write
 	}
 	if err := p.Call(ctx, "", "start", options, &result); err != nil {
 		p.Close()
-		return nil, fmt.Errorf("启动 Fingerprint: %w", err)
+		return nil, err
 	}
 	p.Page = result.TargetID
 	return p, nil

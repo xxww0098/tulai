@@ -1293,12 +1293,12 @@ describe("GenerationStageCard (DotMatrix) & ResultGrid pipeline, density, Shift+
     const stage = screen.getByTestId("dotmatrix-stage-1");
     expect(stage.querySelector("canvas")).toBeInTheDocument();
 
-    // Status line starts at "正在生成初稿…" then progresses to "正在细化细节…" after 1.3s
-    expect(stage).toHaveTextContent("正在生成初稿…");
+    // Status text overlay is not rendered on active dot-matrix stage cards
+    expect(stage).not.toHaveTextContent("正在生成初稿…");
     act(() => {
       vi.advanceTimersByTime(1350);
     });
-    expect(stage).toHaveTextContent("正在细化细节…");
+    expect(stage).not.toHaveTextContent("正在细化细节…");
 
     // Manual pause/resume animation toggle button has been removed
     expect(screen.queryByTestId("wb-bot-anim-toggle")).not.toBeInTheDocument();
@@ -1684,9 +1684,14 @@ describe("WorkbenchDialogs & Upgraded Lightbox", () => {
     expect(screen.getByTestId("gallery-clear-washed-btn")).toBeInTheDocument();
     expect(screen.getByTestId("gallery-thumb-0")).toBeInTheDocument();
 
-    // Lightbox uses full-res URL (strips w=360)
+    // Lightbox uses full-res URL (strips w=360) and shows current image dimensions on load
     const previewImg = screen.getByTestId("lightbox-preview-image") as HTMLImageElement;
     expect(previewImg.src).not.toContain("w=");
+    expect(screen.queryByTestId("lightbox-dims")).not.toBeInTheDocument();
+    Object.defineProperty(previewImg, "naturalWidth", { configurable: true, value: 1600 });
+    Object.defineProperty(previewImg, "naturalHeight", { configurable: true, value: 1600 });
+    fireEvent.load(previewImg);
+    expect(screen.getByTestId("lightbox-dims")).toHaveTextContent("1600×1600");
 
     // Keyboard ArrowRight navigates to next tile
     fireEvent.keyDown(window, { key: "ArrowRight" });
@@ -1698,11 +1703,18 @@ describe("WorkbenchDialogs & Upgraded Lightbox", () => {
     fireEvent.click(zoomBtn);
     expect(zoomBtn).toHaveTextContent("200%");
 
-    // Before/after compare toggle mounts original source overlay
+    // Before/after compare toggle mounts original source overlay and shows dimensions on compare tags
     const compareBtn = screen.getByTestId("lightbox-compare-toggle");
     fireEvent.click(compareBtn);
-    expect(screen.getByTestId("lightbox-compare-source")).toBeInTheDocument();
+    const compareSourceImg = screen.getByTestId("lightbox-compare-source") as HTMLImageElement;
+    expect(compareSourceImg).toBeInTheDocument();
     expect(screen.getByTestId("lightbox-preview-image")).toBeInTheDocument();
+    expect(screen.getByTestId("lightbox-dims")).toHaveTextContent("1600×1600");
+    expect(screen.getByTestId("lightbox-compare-output-tag")).toHaveTextContent("成图 · 1600×1600");
+    Object.defineProperty(compareSourceImg, "naturalWidth", { configurable: true, value: 800 });
+    Object.defineProperty(compareSourceImg, "naturalHeight", { configurable: true, value: 800 });
+    fireEvent.load(compareSourceImg);
+    expect(screen.getByTestId("lightbox-compare-source-tag")).toHaveTextContent("原图 · 800×800");
 
     // Lightbox replace action
     fireEvent.click(screen.getByTestId("lightbox-replace-btn"));
@@ -1788,7 +1800,7 @@ describe("WorkbenchDialogs & Upgraded Lightbox", () => {
     const canvas = stageUploading.querySelector("canvas");
     expect(canvas).toBeInTheDocument();
     const slot = screen.getByTestId("result-slot-1");
-    expect(stageUploading).toHaveTextContent("正在上传原图…");
+    expect(stageUploading).not.toHaveTextContent("正在上传原图…");
 
     const generatingTile = { ...uploadingTile, phase: "generating" };
     act(() => {
@@ -1814,7 +1826,7 @@ describe("WorkbenchDialogs & Upgraded Lightbox", () => {
     expect(stageGenerating.querySelector("canvas")).toBe(canvas);
     expect(stageGenerating.querySelector("[data-pattern]")).not.toBeNull();
 
-    // Downloading keeps dot-matrix running until saved
+    // Downloading keeps dot-matrix running until saved without status overlay text
     const downloadingTile = { ...uploadingTile, phase: "downloading", fileUrl: "partial.png" };
     act(() => {
       useAppStore.setState({
@@ -1835,7 +1847,7 @@ describe("WorkbenchDialogs & Upgraded Lightbox", () => {
         <WorkbenchPage />
       </TooltipProvider>,
     );
-    expect(screen.getByTestId("dotmatrix-stage-1")).toHaveTextContent("已出图，正在保存");
+    expect(screen.getByTestId("dotmatrix-stage-1")).not.toHaveTextContent("已出图，正在保存");
     expect(slot.querySelector("img")).toBeNull();
     expect(screen.getByTestId("dotmatrix-stage-1").querySelector("[data-pattern]")).not.toBeNull();
 

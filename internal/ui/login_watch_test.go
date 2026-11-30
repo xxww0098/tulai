@@ -2,12 +2,14 @@ package ui
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"slices"
 	"testing"
 	"time"
 
 	"github.com/xxww0098/tulai/internal/browser"
+	"github.com/xxww0098/tulai/internal/cdp"
 	"github.com/xxww0098/tulai/internal/store"
 )
 
@@ -602,4 +604,111 @@ func TestSyncAccountUsernamesBatchOverwriteDedupAndStop(t *testing.T) {
 		time.Sleep(15 * time.Millisecond)
 	}
 	t.Fatal("syncing batch did not finish in time")
+}
+
+func TestWatchLoginEnsuresJimengWatermarkBeforeClosing(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		res  cdp.JimengWatermarkResult
+		err  error
+	}{
+		{name: "enabled", res: cdp.JimengWatermarkResult{OK: true, Updated: true}},
+		{name: "api_error_nonblocking", err: errors.New("boom")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st, err := store.Open(filepath.Join(t.TempDir(), "config.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer st.Close()
+			row, err := st.AddManagedBrowser("即梦", "即梦1", filepath.Join(t.TempDir(), "profile"), browser.KindFingerprint)
+			if err != nil {
+				t.Fatal(err)
+			}
+			st.SetRunning(row.ID, true)
+
+			eventsOrder := make(chan string, 2)
+			a := &App{
+				store:          st,
+				manager:        browser.NewManager(),
+				browserBackend: browser.KindFingerprint,
+				loginPoll:      10 * time.Millisecond,
+				wizardProbe:    func(context.Context, string) (string, error) { return "in", nil },
+				jimengWatermarkEnsure: func(context.Context, string) (cdp.JimengWatermarkResult, error) {
+					eventsOrder <- "watermark"
+					return tc.res, tc.err
+				},
+				afterClose: func() { eventsOrder <- "closed" },
+			}
+			a.markFreshLogin(row.ID)
+			a.watchLogin(row, loginEndpoint(row))
+
+			var got []string
+			deadline := time.After(2 * time.Second)
+			for len(got) < 2 {
+				select {
+				case ev := <-eventsOrder:
+					got = append(got, ev)
+				case <-deadline:
+					t.Fatalf("timed out waiting for events, got=%v", got)
+				}
+			}
+			if !slices.Equal(got, []string{"watermark", "closed"}) {
+				t.Fatalf("event order = %v, want [watermark closed]", got)
+			}
+			a.flushUIUpdates()
+			rows := st.Browsers()
+			if len(rows) != 1 || !rows[0].IsLoggedIn || rows[0].IsRunning {
+				t.Fatalf("account after Jimeng login = %+v", rows)
+			}
+		})
+	}
+}
+
+func TestWizardLoopEnsuresJimengWatermarkOnLogin(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		res  cdp.JimengWatermarkResult
+		err  error
+	}{
+		{name: "enabled", res: cdp.JimengWatermarkResult{OK: true, Updated: true}},
+		{name: "api_error_nonblocking", err: errors.New("boom")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st, err := store.Open(filepath.Join(t.TempDir(), "config.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer st.Close()
+
+			var eventsOrder []string
+			a := &App{
+				store:          st,
+				manager:        browser.NewManager(),
+				browserBackend: browser.KindFingerprint,
+				wizardQueue:    newWizardQueue([]string{"即梦"}),
+				wizardLaunch:   func(b store.Browser) (string, error) { return loginEndpoint(b), nil },
+				wizardOpen:     func(string, string) error { return nil },
+				wizardProbe:    func(context.Context, string) (string, error) { return "in", nil },
+				jimengStatusProbe: func(context.Context, string) (cdp.JimengStatus, error) {
+					return cdp.JimengStatus{OK: true, HasCredits: true, CreditsRemain: 60, Username: "即梦画师"}, nil
+				},
+				jimengWatermarkEnsure: func(context.Context, string) (cdp.JimengWatermarkResult, error) {
+					eventsOrder = append(eventsOrder, "watermark")
+					return tc.res, tc.err
+				},
+				afterClose: func() { eventsOrder = append(eventsOrder, "closed") },
+			}
+			a.wizardLoop(a.wizardGen, nil)
+			a.flushUIUpdates()
+
+			if !slices.Equal(eventsOrder, []string{"watermark", "closed"}) {
+				t.Fatalf("wizard event order = %v, want [watermark closed]", eventsOrder)
+			}
+			rows := st.Browsers()
+			if len(rows) != 1 || !rows[0].IsLoggedIn || rows[0].Name != "即梦画师" {
+				t.Fatalf("wizard Jimeng account = %+v", rows)
+			}
+		})
+	}
 }

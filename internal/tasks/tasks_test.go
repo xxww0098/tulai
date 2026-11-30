@@ -1021,33 +1021,29 @@ func TestSaveResultsUsesImageFormat(t *testing.T) {
 	}
 }
 
-func TestSaveResultsWatermarkKeepsOriginalByDefaultAndOnNoMatch(t *testing.T) {
+func TestSaveResultsWatermarkKeepsOriginalOnNoMatch(t *testing.T) {
 	data := resultPNG(t, 43)
-	for _, enabled := range []bool{false, true} {
-		t.Run(fmt.Sprintf("enabled=%t", enabled), func(t *testing.T) {
+	for _, platform := range []string{"豆包", "即梦", "千问", "千问国际"} {
+		t.Run(platform, func(t *testing.T) {
 			e := NewEngine(nil, nil, nil, "")
-			e.opts = Options{OutputPath: t.TempDir(), RemoveWatermark: enabled}
+			e.opts = Options{OutputPath: t.TempDir()}
 			start := len(logging.Log.Entries())
-			saved, err := e.saveResults(context.Background(), &Task{Platform: "千问", Prompt: "雪景", Images: []string{"source.png"}}, resultBytesStrategy{}, nil, []strategy.Result{{Data: data}})
+			saved, err := e.saveResults(context.Background(), &Task{Platform: platform, Prompt: "雪景", Images: []string{"source.png"}}, resultBytesStrategy{}, nil, []strategy.Result{{Data: data}})
 			day := e.opts.ResultDir(time.Now())
 			if err != nil || len(saved) != 1 || saved[0] != filepath.Join(day, "雪景_01.png") {
-				t.Fatalf("默认或不匹配须返回原图: paths=%v, err=%v", saved, err)
+				t.Fatalf("%s 未匹配须保留单张原图: paths=%v, err=%v", platform, saved, err)
 			}
 			if original, err := os.ReadFile(saved[0]); err != nil || !bytes.Equal(original, data) {
-				t.Fatalf("原图字节必须完整保留: %v", err)
+				t.Fatalf("%s 原图字节必须完整保留: %v", platform, err)
 			}
 			files, err := os.ReadDir(day)
 			if err != nil || len(files) != 1 {
-				t.Fatalf("未处理不得新增修复文件: %v, %v", files, err)
+				t.Fatalf("%s 未匹配不得新增修复文件: %v, %v", platform, files, err)
 			}
-			warned := false
 			for _, entry := range logging.Log.Entries()[start:] {
 				if entry.Level == logging.Warning && strings.Contains(entry.Text, "未匹配") {
-					warned = true
+					t.Fatalf("%s 无水印图片不应输出警告日志: %s", platform, entry.Text)
 				}
-			}
-			if warned != enabled {
-				t.Fatalf("启用且不匹配应有明确警告: enabled=%t, warned=%t", enabled, warned)
 			}
 		})
 	}
@@ -1057,10 +1053,10 @@ func watermarkResultPNG(t *testing.T, platform string) []byte {
 	t.Helper()
 	file, ref, offX, offY, topLeft := "doubao.png", 1536, 31, 27, false
 	width, height := 768, 768
-	if platform == "千问" {
+	if platform == "千问" || platform == "千问国际" {
 		file, ref, offX, offY = "qwen.png", 2048, 62, 63
 	} else if platform == "即梦" {
-		file, ref, offX, offY, topLeft = "qwen-label.png", 2048, 50, 42, true
+		file, ref, offX, offY, topLeft = "jimeng-label.png", 2048, 46, 45, true
 		width, height = 768, 1024 // 3:4 非方图，与即梦默认生图比例一致
 	}
 	asset := filepath.Join("..", "images", "watermarks", file)
@@ -1073,9 +1069,6 @@ func watermarkResultPNG(t *testing.T, platform string) []byte {
 		t.Fatal(err)
 	}
 	refEdge := min(width, height)
-	if platform == "即梦" {
-		refEdge = max(width, height)
-	}
 	scale := float64(refEdge) / float64(ref)
 	tplW := int(math.Round(float64(template.Bounds().Dx()) * scale))
 	template, err = images.Thumb(asset, tplW)
@@ -1106,55 +1099,28 @@ func watermarkResultPNG(t *testing.T, platform string) []byte {
 	return encoded
 }
 
-func TestSaveResultsWatermarkMatchedCreatesCopyWithSingleResult(t *testing.T) {
-	for _, platform := range []string{"豆包", "即梦", "千问"} {
-		data := watermarkResultPNG(t, platform)
-		for _, enabled := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%s/enabled=%t", platform, enabled), func(t *testing.T) {
-				e := NewEngine(nil, nil, nil, "")
-				e.opts = Options{OutputPath: t.TempDir(), RemoveWatermark: enabled, WaitResultSeconds: 60}
-				task := &Task{Platform: platform, Prompt: "雪景", Images: []string{"source.png"}}
-				strat := &resultSequenceStrategy{rounds: [][]strategy.Result{{{Data: data}}}}
-				if err := e.waitAndSave(context.Background(), task, strat, nil); err != nil || len(task.Results) != 1 {
-					t.Fatalf("一张生成图只应有一个结果路径: %v, %v", task.Results, err)
-				}
-				day := e.opts.ResultDir(time.Now())
-				original := filepath.Join(day, "雪景_01.png")
-				if platform == "豆包" || platform == "即梦" {
-					file, err := os.ReadFile(original)
-					if err != nil || !bytes.Equal(file, repairedPNG(t, data, platform)) || task.Results[0] != original {
-						t.Fatalf("%s应直接保存去水印结果: %v", platform, err)
-					}
-					files, err := os.ReadDir(day)
-					if err != nil || len(files) != 1 {
-						t.Fatalf("%s只应保存一张: %v, %v", platform, files, err)
-					}
-					return
-				}
-				if saved, err := os.ReadFile(original); err != nil || !bytes.Equal(saved, data) {
-					t.Fatalf("原图始终保留下载字节: %v", err)
-				}
-				wantName, wantFiles := "雪景_01.png", 1
-				if enabled {
-					wantName, wantFiles = "雪景_01_去水印.png", 2
-					repaired, err := os.ReadFile(task.Results[0])
-					if err != nil || bytes.Equal(repaired, data) {
-						t.Fatalf("命中应另存处理版: %v", err)
-					}
-					img, format, err := image.Decode(bytes.NewReader(repaired))
-					if err != nil || format != "png" || img.Bounds().Dx() != 768 || img.Bounds().Dy() != 768 {
-						t.Fatalf("处理版应为同尺寸完整 PNG: format=%s, err=%v", format, err)
-					}
-				}
-				if filepath.Base(task.Results[0]) != wantName {
-					t.Fatalf("结果路径 = %s, want %s", task.Results[0], wantName)
-				}
-				files, err := os.ReadDir(day)
-				if err != nil || len(files) != wantFiles {
-					t.Fatalf("落盘文件数应为 %d: %v, %v", wantFiles, files, err)
-				}
-			})
-		}
+func TestSaveResultsWatermarkInlineDefaultForAllPlatforms(t *testing.T) {
+	for _, platform := range []string{"豆包", "即梦", "千问", "千问国际"} {
+		t.Run(platform, func(t *testing.T) {
+			data := watermarkResultPNG(t, platform)
+			e := NewEngine(nil, nil, nil, "")
+			e.opts = Options{OutputPath: t.TempDir(), WaitResultSeconds: 60}
+			task := &Task{Platform: platform, Prompt: "雪景", Images: []string{"source.png"}}
+			strat := &resultSequenceStrategy{rounds: [][]strategy.Result{{{Data: data}}}}
+			if err := e.waitAndSave(context.Background(), task, strat, nil); err != nil || len(task.Results) != 1 {
+				t.Fatalf("%s 一张生成图只应有一个结果路径: %v, %v", platform, task.Results, err)
+			}
+			day := e.opts.ResultDir(time.Now())
+			target := filepath.Join(day, "雪景_01.png")
+			file, err := os.ReadFile(target)
+			if err != nil || !bytes.Equal(file, repairedPNG(t, data, platform)) || task.Results[0] != target {
+				t.Fatalf("%s 默认下载流程应直接在线去水印并保存单份 PNG: err=%v path=%s", platform, err, task.Results[0])
+			}
+			files, err := os.ReadDir(day)
+			if err != nil || len(files) != 1 {
+				t.Fatalf("%s 只应保存一张去水印成品（无 _去水印 副本）: %v, %v", platform, files, err)
+			}
+		})
 	}
 }
 
@@ -1217,61 +1183,29 @@ func TestSaveResultsJimengRepairsRawURLFallbackAndPreservesCleanWithoutWarning(t
 	})
 }
 
-func TestSaveResultsWatermarkWriteFailureKeepsOriginalWithoutRetry(t *testing.T) {
-	e := NewEngine(nil, nil, nil, "")
-	e.opts = Options{OutputPath: t.TempDir(), RemoveWatermark: true, WaitResultSeconds: 60, RetryCount: 2, Wash: true}
-	data := watermarkResultPNG(t, "千问")
-	strat := &resultSequenceStrategy{rounds: [][]strategy.Result{{{Data: data}}}}
-	// 原图名 254 字符，处理版 258 字符；同时超过 UTF-8 字节和 UTF-16 字符上限。
-	task := Task{Platform: "千问", Images: []string{strings.Repeat("s", 247) + ".png"}}
-	start := len(logging.Log.Entries())
-	task = e.execute(context.Background(), task, func(ctx context.Context, task *Task) error {
-		return e.waitAndSave(ctx, task, strat, nil)
-	})
-	if task.Status != StatusSuccess || task.Attempts != 1 || len(task.Results) != 1 || strat.calls != 1 {
-		t.Fatalf("可选修复失败不得重发或丢失原图: task=%+v, calls=%d", task, strat.calls)
-	}
-	if saved, err := os.ReadFile(task.Results[0]); err != nil || !bytes.Equal(saved, data) {
-		t.Fatalf("修复写失败必须保留原图: %v", err)
-	}
-	warned := false
-	for _, entry := range logging.Log.Entries()[start:] {
-		if entry.Level == logging.Warning && strings.Contains(entry.Text, "去水印版本保存失败") {
-			warned = true
-		}
-	}
-	if !warned {
-		t.Fatal("修复版本写失败须明确警告")
-	}
-	files, err := os.ReadDir(e.opts.ResultDir(time.Now()))
-	if err != nil || len(files) != 1 {
-		t.Fatalf("修复失败只应留完整原图: %v, %v", files, err)
-	}
-}
-
-func TestSaveResultsWatermarkCancellationRetainsOriginal(t *testing.T) {
+func TestSaveResultsWatermarkCancellationLeavesNoPartialFile(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	logging.Log.SetSink(func(entry logging.Entry) {
-		if strings.Contains(entry.Text, "正在计算去水印") {
+		if strings.Contains(entry.Text, "已去除") {
 			cancel()
 		}
 	})
 	defer logging.Log.SetSink(nil)
 	e := NewEngine(nil, nil, nil, "")
-	e.opts = Options{OutputPath: t.TempDir(), RemoveWatermark: true, WaitResultSeconds: 60}
-	data := resultPNG(t, 71)
+	e.opts = Options{OutputPath: t.TempDir(), WaitResultSeconds: 60}
+	data := watermarkResultPNG(t, "千问")
 	strat := &resultSequenceStrategy{rounds: [][]strategy.Result{{{Data: data}}}}
 	task := &Task{Platform: "千问", Images: []string{"source.png"}}
-	if err := e.waitAndSave(ctx, task, strat, nil); !errors.Is(err, context.Canceled) || len(task.Results) != 1 {
-		t.Fatalf("处理中取消必须返回取消且保留原图路径: results=%v, err=%v", task.Results, err)
-	}
-	if original, err := os.ReadFile(task.Results[0]); err != nil || !bytes.Equal(original, data) {
-		t.Fatalf("取消不得删除已完成原图: %v", err)
+	if err := e.waitAndSave(ctx, task, strat, nil); !errors.Is(err, context.Canceled) || len(task.Results) != 0 {
+		t.Fatalf("在线去水印后取消保存必须返回取消且不登记结果: results=%v, err=%v", task.Results, err)
 	}
 	files, err := os.ReadDir(e.opts.ResultDir(time.Now()))
-	if err != nil || len(files) != 1 || !task.savedHashes[images.SHA256(data)] {
-		t.Fatalf("取消只保留原图和已完成去重状态: files=%v, hashes=%v, err=%v", files, task.savedHashes, err)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("读取结果目录失败: %v", err)
+	}
+	if len(files) != 0 {
+		t.Fatalf("取消不得遗留未完成文件: files=%v", files)
 	}
 }
 
@@ -1302,7 +1236,7 @@ func TestSaveResultsWatermarkSkipsAnimatedFormats(t *testing.T) {
 	}{{"gif", animation.Bytes()}, {"png", animatedPNG}} {
 		t.Run(tc.format, func(t *testing.T) {
 			e := NewEngine(nil, nil, nil, "")
-			e.opts = Options{OutputPath: t.TempDir(), RemoveWatermark: true}
+			e.opts = Options{OutputPath: t.TempDir()}
 			start := len(logging.Log.Entries())
 			saved, err := e.saveResults(context.Background(), &Task{Platform: "千问", Images: []string{"source.png"}}, resultBytesStrategy{}, nil, []strategy.Result{{Data: tc.data}})
 			if err != nil || len(saved) != 1 {

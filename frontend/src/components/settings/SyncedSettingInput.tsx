@@ -26,7 +26,6 @@ export const DEFAULT_SETTINGS_STATE: SettingsStateDTO = {
   downloadConc: 4,
   downloadRetries: 1,
   downloadRateKb: 0,
-  removeWatermark: false,
   autoDeleteHistory: false,
   providers: buildDefaultProviderSettings({
     doubao: { concurrencyAuto: false, dailyCap: 0 },

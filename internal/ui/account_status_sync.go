@@ -48,6 +48,42 @@ func (a *App) probeJimengStatus(ctx context.Context, endpoint string) (cdp.Jimen
 	return probeWithOverride(a, ctx, endpoint, func() func(context.Context, string) (cdp.JimengStatus, error) { return a.jimengStatusProbe }, cdp.ProbeJimengStatus)
 }
 
+func (a *App) ensureJimengWatermark(ctx context.Context, endpoint string) (cdp.JimengWatermarkResult, error) {
+	return probeWithOverride(a, ctx, endpoint, func() func(context.Context, string) (cdp.JimengWatermarkResult, error) {
+		return a.jimengWatermarkEnsure
+	}, cdp.EnsureJimengWatermarkSetting)
+}
+
+func (a *App) ensureJimengWatermarkOnLogin(accountName, endpoint string) {
+	if a == nil || endpoint == "" {
+		return
+	}
+	a.mu.Lock()
+	skipRealProbe := a.wizardProbe != nil && a.jimengWatermarkEnsure == nil
+	a.mu.Unlock()
+	if skipRealProbe {
+		return
+	}
+	displayName := strings.TrimSpace(accountName)
+	if displayName == "" {
+		displayName = "即梦"
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	res, err := a.ensureJimengWatermark(ctx, endpoint)
+	cancel()
+	if err != nil {
+		logging.Log.Debugf("自动开启即梦账号「%s」官方去水印设置失败（将使用本地去水印兜底）: %v", displayName, err)
+		return
+	}
+	if res.Updated {
+		logging.Log.Info("已自动为即梦账号「%s」开启官方去除「AI生成」水印设置", displayName)
+		return
+	}
+	if !res.OK && !res.Skipped && res.Error != "" {
+		logging.Log.Debugf("自动开启即梦账号「%s」官方去水印设置未生效（%s，将使用本地去水印兜底）", displayName, res.Error)
+	}
+}
+
 func (a *App) probeJimengTargetModelCost(ctx context.Context, endpoint string) (int, error) {
 	a.mu.Lock()
 	hasCustomProbe := a.jimengStatusProbe != nil

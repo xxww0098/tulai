@@ -220,7 +220,6 @@ type App struct {
 	outputCaps        map[string]store.ProviderOutputCaps
 	outputCapsSyncing map[string]bool
 	washStyle         string
-	removeWatermark   bool
 	autoDeleteHistory bool
 	downloadConc      float64
 	downloadRetries   float64
@@ -562,7 +561,10 @@ func (a *App) shutdown(loginStop context.CancelFunc, loginWG *sync.WaitGroup) {
 		a.dlBrowser.Close()
 	}
 	if a.engine != nil {
-		a.engine.Stop()
+		a.engine.StopAndWait()
+	}
+	if a.manager != nil {
+		a.manager.StopAll()
 	}
 	if a.updateStop != nil {
 		select {
@@ -932,7 +934,6 @@ func (a *App) loadSettings() {
 		a.downloadRetries = float64(clampInt(s.GetInt("download_retries"), 0, 10))
 	}
 	a.downloadRateKB = float64(clampInt(s.GetInt("download_rate_kbps"), 0, 102400))
-	a.removeWatermark = s.GetBool("remove_watermark")
 	a.autoDeleteHistory = s.GetBool("auto_delete_history")
 	a.prompts = s.Get("prompts")
 	a.freeformPrompts = s.Get("prompts_freeform")
@@ -1131,7 +1132,6 @@ func (a *App) saveSettings() {
 	s.SetInt("download_concurrency", clampInt(int(a.downloadConc), 1, 8))
 	s.SetInt("download_retries", clampInt(int(a.downloadRetries), 0, 10))
 	s.SetInt("download_rate_kbps", clampInt(int(a.downloadRateKB), 0, 102400))
-	s.SetInt("remove_watermark", boolInt(a.removeWatermark))
 	s.SetInt("auto_delete_history", boolInt(a.autoDeleteHistory))
 	a.saveDedupSettings(s)
 	a.persistUpdatePrefs()
@@ -1320,7 +1320,6 @@ func (a *App) taskOptions(platforms, promptList, paths []string) tasks.Options {
 		Numbering:           a.numberingFor(a.statePage),
 		OutputSize:          a.outputSizeFor(concPlatform),
 		RepeatCount:         a.currentRepeatCount(),
-		RemoveWatermark:     a.removeWatermark,
 		AutoDeleteHistory:   a.autoDeleteHistory,
 		DownloadConcurrency: int(a.downloadConc),
 		DownloadRetries:     int(a.downloadRetries),
@@ -1357,7 +1356,10 @@ func (a *App) resolvedOutputDir() string {
 
 func (a *App) stopTasks() {
 	if a.engine != nil {
-		a.engine.Stop()
+		a.engine.StopAndWait()
+	}
+	if a.manager != nil {
+		a.manager.StopAll()
 	}
 }
 

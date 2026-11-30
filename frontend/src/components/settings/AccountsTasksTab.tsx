@@ -37,14 +37,6 @@ export function AccountsTasksTab({
               <div className="flex flex-wrap items-center gap-4">
                 <Switch
                   size="small"
-                  label="去结果水印"
-                  checked={Boolean(st.removeWatermark)}
-                  onCheckedChange={(checked) =>
-                    commitSetting("removeWatermark", checked ? "true" : "false")
-                  }
-                />
-                <Switch
-                  size="small"
                   label="执行时显示浏览器"
                   checked={Boolean(st.taskBrowserVisible)}
                   onCheckedChange={(checked) =>

@@ -1134,8 +1134,17 @@ async function start(params) {
       });
     }
   });
-  context.on('close', () => { if (!closing) process.exit(0); });
-  context.browser?.()?.on?.('disconnected', () => { if (!closing) process.exit(0); });
+  const exitOnBrowserClose = () => {
+    if (closing) return;
+    closing = Promise.resolve()
+      .then(async () => {
+        await new Promise(resolve => setTimeout(resolve, 150));
+        await context?.browser?.()?.close?.().catch(() => {});
+      })
+      .finally(() => process.exit(0));
+  };
+  context.on('close', exitOnBrowserClose);
+  context.browser?.()?.on?.('disconnected', exitOnBrowserClose);
   for (const page of context.pages()) pageID(page);
   const page = context.pages()[0] || await context.newPage();
   await ensureFingerprintPageBridge(page);
@@ -1150,7 +1159,8 @@ function close() {
     }
     privateContexts.clear();
     await Promise.all(privateClosing.values());
-    await context?.close();
+    await context?.close().catch(() => {});
+    await context?.browser?.()?.close?.().catch(() => {});
   });
   return closing;
 }

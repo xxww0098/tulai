@@ -680,7 +680,6 @@ export interface SettingsStateDTO {
   downloadConc: number;
   downloadRetries: number;
   downloadRateKb: number;
-  removeWatermark: boolean;
   autoDeleteHistory: boolean;
   providers: Record<string, ProviderSettingDTO>;
   sendStrategy: string;

@@ -551,24 +551,25 @@ func (e *Engine) writePreparedResult(ctx context.Context, t *Task, cand *prepare
 			logging.Log.Warning("#%d 图片 #%d 洗图质检提醒：%s（已正常保存）", t.Index, i+1, note)
 		}
 	}
-	// 单次解码/单次编码管线：去水印与洗图转 PNG 在已解码像素上串行完成，保持网页原图尺寸不二次变更。
+	// 单次解码/单次编码管线：所有支持平台默认在落盘前在线去水印，只写出一份干净结果文件，保持网页原图尺寸不二次变更。
 	needsEncode := false
-	if ((t.Platform == "豆包" && !usingRaw) || t.Platform == "即梦") && !r.WatermarkRemoved && watermarkStaticImage(data, format) {
-		repaired, changed, repairErr := images.RemoveWatermark(ctx, decoded, t.Platform)
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return "", ctxErr
-		}
-		if repairErr == nil && changed {
-			decoded, format, needsEncode = repaired, "png", true
-			if t.Platform == "即梦" {
-				logging.Log.Info("#%d 图片 #%d 已去除即梦水印", t.Index, i+1)
-			}
-		} else if repairErr != nil {
-			logging.Log.Warning("#%d 图片 #%d 去水印失败，保留原图: %s", t.Index, i+1, repairErr)
-		} else if t.Platform == "即梦" {
-			logging.Log.Debugf("#%d 图片 #%d 未检测到即梦水印，保留原图", t.Index, i+1)
+	wantsWatermarkCheck := ((t.Platform == "豆包" && !usingRaw) || t.Platform == "即梦" || t.Platform == "千问" || t.Platform == "千问国际") && !r.WatermarkRemoved
+	if wantsWatermarkCheck {
+		if !watermarkStaticImage(data, format) {
+			logging.Log.Warning("#%d 图片 #%d 跳过去水印：仅支持静态 PNG/JPEG/WebP，保留原图", t.Index, i+1)
 		} else {
-			logging.Log.Warning("#%d 图片 #%d 未匹配到已支持的水印，保留原图", t.Index, i+1)
+			repaired, changed, repairErr := images.RemoveWatermark(ctx, decoded, t.Platform)
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return "", ctxErr
+			}
+			if repairErr == nil && changed {
+				decoded, format, needsEncode = repaired, "png", true
+				logging.Log.Info("#%d 图片 #%d 已去除%s水印", t.Index, i+1, t.Platform)
+			} else if repairErr != nil {
+				logging.Log.Warning("#%d 图片 #%d 去水印失败，保留原图: %s", t.Index, i+1, repairErr)
+			} else {
+				logging.Log.Debugf("#%d 图片 #%d 未检测到%s水印，保留原图", t.Index, i+1, t.Platform)
+			}
 		}
 	}
 	targetFormat := format
@@ -600,49 +601,6 @@ func (e *Engine) writePreparedResult(ctx context.Context, t *Task, cand *prepare
 		t.savedHashes = make(map[string]bool)
 	}
 	t.savedHashes[hash] = true
-	// 扩展下载已经换成去水印 PNG 时，不再按实验开关另存一份。
-	if (t.Platform != "千问" && t.Platform != "千问国际") || !e.opts.RemoveWatermark || r.WatermarkRemoved {
-		return path, nil
-	}
-	if !watermarkStaticImage(data, format) {
-		logging.Log.Warning("#%d 图片 #%d 跳过去水印：仅支持静态 PNG/JPEG/WebP，原图已保留", t.Index, i+1)
-		return path, nil
-	}
-	logging.Log.Info("#%d 图片 #%d 正在计算去水印，原图已保留", t.Index, i+1)
-	repaired, changed, repairErr := images.RemoveWatermark(ctx, decoded, t.Platform)
-	if ctxErr := ctx.Err(); ctxErr != nil {
-		return path, ctxErr
-	}
-	if repairErr != nil {
-		logging.Log.Warning("#%d 图片 #%d 去水印失败，保留原图: %s", t.Index, i+1, repairErr)
-		return path, nil
-	}
-	if !changed {
-		logging.Log.Warning("#%d 图片 #%d 未匹配到已支持的水印，保留原图", t.Index, i+1)
-		return path, nil
-	}
-	repairData, repairErr := images.EncodePNG(repaired)
-	if ctxErr := ctx.Err(); ctxErr != nil {
-		return path, ctxErr
-	}
-	if repairErr == nil {
-		repairBase := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path)) + "_去水印"
-		var repairPath string
-		repairPath, repairErr = writeResultFile(ctx, dir, repairBase, ".png", repairData)
-		if errors.Is(repairErr, os.ErrExist) {
-			repairPath, repairErr = writeNumberedFile(ctx, dir, repairBase, defaultNumberFmt, ".png", repairData)
-		}
-		if repairErr == nil {
-			path = repairPath
-			logging.Log.Success("#%d 图片 #%d 已另存去水印版本，原图已保留", t.Index, i+1)
-		}
-	}
-	if ctxErr := ctx.Err(); ctxErr != nil {
-		return path, ctxErr
-	}
-	if repairErr != nil {
-		logging.Log.Warning("#%d 图片 #%d 去水印版本保存失败，保留原图: %s", t.Index, i+1, repairErr)
-	}
 	return path, nil
 }
 
@@ -723,7 +681,7 @@ func padNumber(n, width int) string {
 	return value
 }
 
-// highestNumber 是目录里按「词根+序号」拼法的最大序号。去水印副本带别的后缀，不占这个号。
+// highestNumber 是目录里按「词根+序号」拼法的最大序号。
 func highestNumber(dir, stem, sep string) int {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -754,21 +712,6 @@ func highestNumber(dir, stem, sep string) int {
 		}
 	}
 	return max
-}
-
-// writeResultFile 按给定文件名独占创建。重名返回 os.ErrExist，不覆盖。
-func writeResultFile(ctx context.Context, dir, base, ext string, data []byte) (string, error) {
-	if err := ctx.Err(); err != nil {
-		return "", err
-	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return "", fmt.Errorf("创建结果目录失败: %w", err)
-	}
-	path := filepath.Join(dir, base+ext)
-	if err := createExclusive(ctx, path, data); err != nil {
-		return "", err
-	}
-	return path, nil
 }
 
 // createExclusive 独占创建。取消或写入失败只清理本次未完成文件。

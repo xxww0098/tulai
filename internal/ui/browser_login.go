@@ -407,6 +407,11 @@ func (a *App) watchLogin(b store.Browser, endpoint string) {
 					}
 					jCancel()
 				}
+				displayName := b.Name
+				if scraped != "" {
+					displayName = scraped
+				}
+				a.ensureJimengWatermarkOnLogin(displayName, endpoint)
 			}
 			var accepted, closeAfterLogin bool
 			a.syncUI(func() {

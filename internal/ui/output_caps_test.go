@@ -34,28 +34,28 @@ func TestProviderSpecificOutputCapsDefaultsLiveSyncAndResolution(t *testing.T) {
 	svc := &WorkbenchService{app: a}
 	ctx := context.Background()
 
-	// 1. Default per-provider webpage capabilities (即梦 exposes 智能比例 + 21:9 + 1.5K/2K/4K resolution)
+	// 1. Default per-provider webpage capabilities (即梦 exposes 智能比例 + 21:9 + 2K/4K resolution)
 	svc.SetPlatformSelected(ctx, "即梦", true)
 	wbJM := svc.GetWorkbenchState(ctx)
 	if wbJM.OutputPreset != "智能比例" || !wbJM.OutputSupportsAuto || wbJM.OutputAutoLabel != "智能比例" {
 		t.Fatalf("unexpected Jimeng default ratio state: preset=%q supportsAuto=%v autoLabel=%q", wbJM.OutputPreset, wbJM.OutputSupportsAuto, wbJM.OutputAutoLabel)
 	}
-	if !slices.Contains(wbJM.OutputRatios, "21:9") || wbJM.OutputResolution != "2K" || !slices.Equal(wbJM.OutputResolutions, []string{"1.5K", "2K", "4K"}) {
+	if !slices.Contains(wbJM.OutputRatios, "21:9") || wbJM.OutputResolution != "2K" || !slices.Equal(wbJM.OutputResolutions, []string{"2K", "4K"}) {
 		t.Fatalf("unexpected Jimeng default options: ratios=%v res=%q resolutions=%v", wbJM.OutputRatios, wbJM.OutputResolution, wbJM.OutputResolutions)
 	}
 	if wbJM.OutputCapsSource != "default" {
 		t.Fatalf("expected default caps source before sync, got %q", wbJM.OutputCapsSource)
 	}
 
-	// Switch Jimeng resolution to 1.5K and ratio to 21:9
+	// Switch Jimeng resolution to 4K and ratio to 21:9
 	svc.SetOutputSize(ctx, "21:9（超宽屏）", "", "")
-	svc.SetOutputResolution(ctx, "1.5K")
+	svc.SetOutputResolution(ctx, "4K")
 	wbJMAfter := svc.GetWorkbenchState(ctx)
-	if wbJMAfter.OutputRatio != "21:9" || wbJMAfter.OutputResolution != "1.5K" {
+	if wbJMAfter.OutputRatio != "21:9" || wbJMAfter.OutputResolution != "4K" {
 		t.Fatalf("Jimeng selection failed: ratio=%q res=%q", wbJMAfter.OutputRatio, wbJMAfter.OutputResolution)
 	}
 	optsJM := a.taskOptions([]string{"即梦"}, []string{"画一只猫"}, nil)
-	if optsJM.OutputSize.Ratio != "21:9" || optsJM.OutputSize.Resolution != "1.5K" {
+	if optsJM.OutputSize.Ratio != "21:9" || optsJM.OutputSize.Resolution != "4K" {
 		t.Fatalf("Jimeng taskOptions OutputSize mismatch: %+v", optsJM.OutputSize)
 	}
 
@@ -71,7 +71,7 @@ func TestProviderSpecificOutputCapsDefaultsLiveSyncAndResolution(t *testing.T) {
 				AutoValue:         "智能",
 				AutoLabel:         "智能比例",
 				Ratios:            []string{"16:9", "4:3", "1:1", "3:4", "9:16"},
-				Resolutions:       []string{"2K", "4K"},
+				Resolutions:       []string{"2K"},
 				DefaultResolution: "2K",
 			}, nil
 		case "Gemini":
@@ -104,11 +104,11 @@ func TestProviderSpecificOutputCapsDefaultsLiveSyncAndResolution(t *testing.T) {
 	for time.Now().Before(deadline) {
 		wb := svc.GetWorkbenchState(ctx)
 		if wb.OutputCapsSource == "live" && !wb.OutputCapsSyncing {
-			// Previously selected 21:9 & 1.5K are no longer in live caps -> must reconcile cleanly to 智能比例 & 2K!
+			// Previously selected 21:9 & 4K are no longer in live caps -> must reconcile cleanly to 智能比例 & 2K!
 			if wb.OutputPreset != "智能比例" || wb.OutputRatio != "" || wb.OutputResolution != "2K" {
 				t.Fatalf("expected reconciliation after live sync, got preset=%q ratio=%q res=%q", wb.OutputPreset, wb.OutputRatio, wb.OutputResolution)
 			}
-			if !slices.Equal(wb.OutputResolutions, []string{"2K", "4K"}) {
+			if !slices.Equal(wb.OutputResolutions, []string{"2K"}) {
 				t.Fatalf("unexpected live Jimeng resolutions: %v", wb.OutputResolutions)
 			}
 			break

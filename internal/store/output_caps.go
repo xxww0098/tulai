@@ -78,7 +78,7 @@ func DefaultProviderOutputCaps(platform string) ProviderOutputCaps {
 			Resolutions:  []string{},
 		}
 	case provider.NameJimeng:
-		// 即梦网页 Seedream 4.7 比例与分辨率浮层原生支持「智能比例」+ 8 种比例 + 1.5K/2K/4K 分辨率。
+		// 即梦网页 Seedream 4.7 比例与分辨率浮层原生支持「智能比例」+ 8 种比例 + 2K/4K 分辨率。
 		return ProviderOutputCaps{
 			Platform:          provider.NameJimeng,
 			Source:            "default",
@@ -88,7 +88,7 @@ func DefaultProviderOutputCaps(platform string) ProviderOutputCaps {
 			AutoLabel:         "智能比例",
 			Ratios:            []string{"21:9", "16:9", "3:2", "4:3", "1:1", "3:4", "2:3", "9:16"},
 			DefaultRatio:      "",
-			Resolutions:       []string{"1.5K", "2K", "4K"},
+			Resolutions:       []string{"2K", "4K"},
 			DefaultResolution: "2K",
 		}
 	default:

@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/xxww0098/tulai/internal/cdp"
+	"github.com/xxww0098/tulai/internal/fingerprint"
+	"github.com/xxww0098/tulai/internal/logging"
 	"github.com/xxww0098/tulai/internal/store"
 	"github.com/xxww0098/tulai/internal/tasks"
 )
@@ -84,9 +86,10 @@ func (a *App) openBrowserDrawer(row store.Browser) {
 			return
 		}
 		if err != nil {
+			logging.Log.Errorf("打开账号[%s]内置页面失败：%s", accountLabel(row), fingerprint.DiagnosticError(err))
 			a.browserDrawerUpdate(s, func() {
 				s.loading = false
-				s.err = "无法打开内置页面：" + err.Error()
+				s.err = "无法打开内置页面：" + formatDrawerLaunchError(err)
 			})
 			return
 		}
@@ -109,6 +112,57 @@ func (a *App) openBrowserDrawer(row store.Browser) {
 		s.held.Store(true)
 		a.runBrowserDrawer(ctx, s, page)
 	}()
+}
+
+func formatDrawerLaunchError(err error) string {
+	if err == nil {
+		return ""
+	}
+	if errors.Is(err, fingerprint.ErrProfileInUse) {
+		return err.Error()
+	}
+	msg := strings.TrimSpace(err.Error())
+	if msg == "" {
+		return "内置浏览器启动失败（详情见运行日志）"
+	}
+	truncated := false
+	for _, marker := range []string{"Browser logs:", "Call log:"} {
+		if idx := strings.Index(msg, marker); idx >= 0 {
+			truncated = true
+			msg = strings.TrimSpace(msg[:idx])
+		}
+	}
+	if idx := strings.IndexAny(msg, "\r\n"); idx >= 0 {
+		truncated = true
+		msg = strings.TrimSpace(msg[:idx])
+	}
+	if msg == "" {
+		return "内置浏览器启动失败（详情见运行日志）"
+	}
+	if code := extractExitCodeTag(err.Error()); code != "" && !strings.Contains(strings.ToLower(msg), "exitcode=") {
+		msg += " (" + code + ")"
+	}
+	if truncated && !strings.Contains(msg, "详情见运行日志") {
+		msg += "（详情见运行日志）"
+	}
+	return msg
+}
+
+func extractExitCodeTag(raw string) string {
+	lower := strings.ToLower(raw)
+	idx := strings.Index(lower, "exitcode=")
+	if idx < 0 {
+		return ""
+	}
+	rest := raw[idx+len("exitcode="):]
+	end := 0
+	for end < len(rest) && ((rest[end] >= '0' && rest[end] <= '9') || (end == 0 && rest[end] == '-')) {
+		end++
+	}
+	if end == 0 || (end == 1 && rest[0] == '-') {
+		return ""
+	}
+	return "exitCode=" + rest[:end]
 }
 
 func (a *App) startDrawerBrowser(ctx context.Context, row store.Browser, root, home string) (string, error) {

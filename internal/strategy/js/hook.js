@@ -47,6 +47,7 @@
       task: taskNumber,
       submitted: false,
       historyIds: [],
+      submitIds: [],
       historyQueryUrl: '',
       status: 0,
       finished: false,
@@ -143,6 +144,103 @@
     list.sort(function (a, b) { return b.score - a.score; });
     return list;
   }
+  function validJimengID(v) {
+    var s = String(v == null ? '' : v).trim();
+    if (!s || s === '0' || s === 'null' || s === 'undefined') return '';
+    return s;
+  }
+  function pushJimengUnique(arr, v) {
+    var s = validJimengID(v);
+    if (s && arr.indexOf(s) === -1) arr.push(s);
+  }
+  function pushJimengIDList(arr, list) {
+    if (!Array.isArray(list)) return;
+    for (var i = 0; i < list.length; i++) pushJimengUnique(arr, list[i]);
+  }
+  function collectJimengIDsFromSource(obj, histOut, subOut) {
+    if (!obj || typeof obj !== 'object') return;
+    pushJimengUnique(histOut, obj.history_record_id || obj.record_id || obj.history_id);
+    pushJimengIDList(histOut, obj.history_record_id_list);
+    pushJimengIDList(histOut, obj.record_id_list);
+    pushJimengUnique(subOut, obj.submit_id || (obj.task && obj.task.submit_id));
+    pushJimengIDList(subOut, obj.submit_id_list);
+    if (Array.isArray(obj.child_history_list)) {
+      for (var i = 0; i < obj.child_history_list.length; i++) {
+        collectJimengIDsFromSource(obj.child_history_list[i], histOut, subOut);
+      }
+    }
+  }
+  function jimengRecordMatchesIDs(rec, historyIds, submitIds) {
+    if (!rec || typeof rec !== 'object') return false;
+    var rids = [rec.history_record_id, rec.record_id, rec.id];
+    for (var i = 0; i < rids.length; i++) {
+      var rid = validJimengID(rids[i]);
+      if (rid && historyIds.indexOf(rid) !== -1) return true;
+    }
+    var sids = [rec.submit_id, rec.task && rec.task.submit_id];
+    for (var j = 0; j < sids.length; j++) {
+      var sid = validJimengID(sids[j]);
+      if (sid && submitIds.indexOf(sid) !== -1) return true;
+    }
+    return false;
+  }
+  function expandJimengRecords(records) {
+    var out = [];
+    var seen = [];
+    function visit(r) {
+      if (!r || typeof r !== 'object' || seen.indexOf(r) !== -1) return;
+      seen.push(r);
+      var children = Array.isArray(r.child_history_list) ? r.child_history_list : null;
+      if (children && children.length) {
+        if (Array.isArray(r.item_list) && r.item_list.length) out.push(r);
+        for (var i = 0; i < children.length; i++) visit(children[i]);
+        return;
+      }
+      out.push(r);
+    }
+    for (var i = 0; i < records.length; i++) visit(records[i]);
+    return out;
+  }
+  function collectMatchedJimengRecords(hd, historyIds, submitIds) {
+    var raw = [];
+    var hIds = Array.isArray(historyIds) ? historyIds : [];
+    var sIds = Array.isArray(submitIds) ? submitIds : [];
+    function addRaw(rec) {
+      if (rec && typeof rec === 'object' && raw.indexOf(rec) === -1) raw.push(rec);
+    }
+    for (var k = 0; k < hIds.length; k++) {
+      if (hd[hIds[k]] && typeof hd[hIds[k]] === 'object') addRaw(hd[hIds[k]]);
+    }
+    for (var s = 0; s < sIds.length; s++) {
+      if (hd[sIds[s]] && typeof hd[sIds[s]] === 'object') addRaw(hd[sIds[s]]);
+    }
+    if (Array.isArray(hd.history_list)) {
+      for (var hi = 0; hi < hd.history_list.length; hi++) {
+        if (jimengRecordMatchesIDs(hd.history_list[hi], hIds, sIds)) addRaw(hd.history_list[hi]);
+      }
+    }
+    var keys = Object.keys(hd);
+    for (var ki = 0; ki < keys.length; ki++) {
+      var key = keys[ki];
+      if (key === 'history_list') continue;
+      var val = hd[key];
+      if (val && typeof val === 'object' && !Array.isArray(val) && jimengRecordMatchesIDs(val, hIds, sIds)) {
+        addRaw(val);
+      }
+    }
+    return expandJimengRecords(raw);
+  }
+  function observeJimengRequest(url, bodyArg, reqTask) {
+    if (!jimengPage() || reqTask !== taskNumber || !jimengTurn || jimengResolvingClean) return;
+    if (!/\/mweb\/v1\/aigc_draft\/generate\b/i.test(String(url || ''))) return;
+    if (typeof bodyArg !== 'string') return;
+    var trimmed = bodyArg.trim();
+    if (!trimmed || trimmed.charAt(0) !== '{') return;
+    try {
+      var req = JSON.parse(trimmed);
+      if (req && typeof req === 'object') pushJimengUnique(jimengTurn.submitIds, req.submit_id);
+    } catch (e) {}
+  }
   function extractJimengRecordImages(rec) {
     var out = [];
     var seen = {};
@@ -159,8 +257,8 @@
       seen[best.url] = true;
       var itemId = String((item.common_attr && (item.common_attr.id || item.common_attr.local_item_id)) || item.id || item.item_id || '').trim();
       var imageUri = String((large && large.image_uri) || (imgObj && imgObj.image_uri) || (item.common_attr && item.common_attr.cover_uri) || '').trim();
-      var w = Number((large && large.width) || (imgObj && imgObj.width) || 0) || 0;
-      var h = Number((large && large.height) || (imgObj && imgObj.height) || 0) || 0;
+      var w = Number((large && large.width) || (imgObj && imgObj.width) || (item.common_attr && item.common_attr.cover_width) || 0) || 0;
+      var h = Number((large && large.height) || (imgObj && imgObj.height) || (item.common_attr && item.common_attr.cover_height) || 0) || 0;
       // 只有当明确存在独立的高优先级原图地址（如 origin / 无水印模板）时才写入 rawUrl，避免把带水印预览地址当成无水印原图。
       var rawUrl = '';
       if (candidates.length > 1 && !best.watermarked && (best.origin || candidates[candidates.length - 1].watermarked)) {
@@ -177,65 +275,58 @@
     if (!body || typeof body !== 'object') return;
     var u = String(url || '');
     if (/\/mweb\/v1\/aigc_draft\/generate\b/i.test(u)) {
+      var d = body.data && typeof body.data === 'object' ? body.data : null;
       var ret = body.ret;
-      if (ret !== undefined && ret !== null && String(ret) !== '0' && String(ret).toLowerCase() !== 'success') {
+      var retBad = ret !== undefined && ret !== null && String(ret) !== '0' && String(ret).toLowerCase() !== 'success';
+      var failCode = d && d.fail_code !== undefined && d.fail_code !== null ? String(d.fail_code) : '';
+      var failCodeBad = failCode !== '' && failCode !== '0';
+      if (retBad || failCodeBad) {
         jimengTurn.failed = true;
-        jimengTurn.failCode = String(ret);
-        classifyJimengError(jimengTurn, body.errmsg || body.message || (body.data && body.data.fail_starling_message) || ('即梦请求失败(' + ret + ')'));
+        jimengTurn.failCode = failCodeBad ? failCode : String(ret);
+        classifyJimengError(jimengTurn, (d && (d.fail_starling_message || d.fail_msg || d.errmsg)) || body.errmsg || body.message || ('即梦请求失败(' + jimengTurn.failCode + ')'));
         return;
       }
-      var d = body.data && typeof body.data === 'object' ? body.data : null;
-      var aigc = (d && d.aigc_data && typeof d.aigc_data === 'object') ? d.aigc_data : d;
-      if (aigc) {
-        var ids = [];
-        var single = aigc.history_record_id || aigc.record_id || aigc.history_id;
-        if (single) ids.push(String(single));
-        var list = aigc.history_record_id_list || aigc.record_id_list;
-        if (Array.isArray(list)) {
-          for (var i = 0; i < list.length; i++) if (list[i]) ids.push(String(list[i]));
-        }
-        for (var j = 0; j < ids.length; j++) {
-          if (jimengTurn.historyIds.indexOf(ids[j]) === -1) jimengTurn.historyIds.push(ids[j]);
-        }
+      collectJimengIDsFromSource(body, jimengTurn.historyIds, jimengTurn.submitIds);
+      if (d) collectJimengIDsFromSource(d, jimengTurn.historyIds, jimengTurn.submitIds);
+      var aigc = (d && d.aigc_data && typeof d.aigc_data === 'object') ? d.aigc_data : null;
+      if (aigc) collectJimengIDsFromSource(aigc, jimengTurn.historyIds, jimengTurn.submitIds);
+      if (d || aigc || jimengTurn.historyIds.length || jimengTurn.submitIds.length) {
         jimengTurn.submitted = true;
       }
       return;
     }
     if (/\/mweb\/v1\/get_history_by_ids\b/i.test(u)) {
       if (!jimengTurn.historyQueryUrl) jimengTurn.historyQueryUrl = u;
-      if (!jimengTurn.historyIds.length) return;
+      if (!jimengTurn.historyIds.length && !jimengTurn.submitIds.length) return;
       var hd = body.data;
       if (!hd || typeof hd !== 'object') return;
-      var matched = [];
-      for (var k = 0; k < jimengTurn.historyIds.length; k++) {
-        var hid = jimengTurn.historyIds[k];
-        if (hd[hid] && typeof hd[hid] === 'object') matched.push(hd[hid]);
-      }
-      if (!matched.length && Array.isArray(hd.history_list)) {
-        for (var hi = 0; hi < hd.history_list.length; hi++) {
-          var rec = hd.history_list[hi];
-          var rid = String((rec && (rec.history_record_id || rec.record_id || rec.id)) || '');
-          if (rid && jimengTurn.historyIds.indexOf(rid) !== -1) matched.push(rec);
-        }
-      }
+      var matched = collectMatchedJimengRecords(hd, jimengTurn.historyIds, jimengTurn.submitIds);
       if (!matched.length) return;
       var allImages = [];
+      var seenUrls = {};
       var allFinished = true;
       var anyRunning = false;
       for (var mi = 0; mi < matched.length; mi++) {
         var r = matched[mi];
-        var st = r.status;
+        pushJimengUnique(jimengTurn.historyIds, r.history_record_id || r.record_id || r.id);
+        var st = (r.status !== undefined && r.status !== null) ? r.status : (r.task && r.task.status);
         var stNum = Number(st);
         var stStr = String(st || '').toLowerCase();
         var imgs = extractJimengRecordImages(r);
-        for (var ii = 0; ii < imgs.length; ii++) allImages.push(imgs[ii]);
-        var isFailed = stNum === 30 || stStr === 'failed' || stStr === 'fail';
-        var isRunning = stNum === 20 || stNum === 42 || stNum === 45 || stStr === 'running' || stStr === 'processing' || stStr === 'pending' || stStr === 'queued';
+        for (var ii = 0; ii < imgs.length; ii++) {
+          if (imgs[ii] && imgs[ii].url && !seenUrls[imgs[ii].url]) {
+            seenUrls[imgs[ii].url] = true;
+            allImages.push(imgs[ii]);
+          }
+        }
+        var isFailed = stNum === 10 || stNum === 30 || stNum === 40 || stStr === 'failed' || stStr === 'fail' || stStr === 'canceled' || stStr === 'cancelled';
+        var isRunning = stNum === 20 || stNum === 22 || stNum === 23 || stNum === 42 || stNum === 45 || stStr === 'running' || stStr === 'processing' || stStr === 'pending' || stStr === 'queued';
         var isDone = stNum === 50 || stStr === 'finished' || stStr === 'success' || stStr === 'succeed';
         if (isFailed && !imgs.length) {
+          var fc = r.fail_code || (r.task && r.task.fail_code) || st || '';
           jimengTurn.failed = true;
-          jimengTurn.failCode = String(r.fail_code || st || '');
-          classifyJimengError(jimengTurn, r.fail_starling_message || r.fail_msg || r.errmsg || ('即梦生成失败(' + (r.fail_code || st) + ')'));
+          jimengTurn.failCode = String(fc);
+          classifyJimengError(jimengTurn, r.fail_starling_message || r.fail_msg || (r.task && (r.task.fail_starling_message || r.task.fail_msg)) || r.errmsg || ('即梦生成失败(' + fc + ')'));
         }
         if (isRunning) {
           anyRunning = true;
@@ -276,58 +367,52 @@
       var timer = ctrl ? setTimeout(function () { try { ctrl.abort(); } catch (e) {} }, timeoutMs) : null;
       var reqOpts = Object.assign({}, opts || {});
       if (ctrl) reqOpts.signal = ctrl.signal;
-      return window.fetch(url, reqOpts).finally(function () { if (timer) clearTimeout(timer); });
+      var fn = typeof origFetch === 'function' ? origFetch : fetch;
+      var thisArg = (typeof document !== 'undefined' && document && document.defaultView) ? document.defaultView : undefined;
+      return fn.call(thisArg, url, reqOpts).finally(function () { if (timer) clearTimeout(timer); });
     }
     jimengResolvingClean = true;
     try {
       // 1) 通过 /mweb/v1/get_history_by_ids 传入 need_aigc_top_left_watermark=false 获取干净高分辨率原图地址
-      if (jt.historyIds && jt.historyIds.length) {
+      var cleanHistIds = Array.isArray(jt.historyIds) ? jt.historyIds.filter(validJimengID) : [];
+      var cleanSubIds = Array.isArray(jt.submitIds) ? jt.submitIds.filter(validJimengID) : [];
+      if (cleanHistIds.length || cleanSubIds.length) {
         var histUrl = jt.historyQueryUrl || '/mweb/v1/get_history_by_ids?aid=513695';
+        var histReqPayload = {
+          image_info: {
+            width: 2048,
+            height: 2048,
+            format: 'png',
+            need_aigc_top_left_watermark: false,
+            image_scene_list: [
+              { scene: 'normal', width: 2400, height: 2400, uniq_key: '2400', format: 'webp' }
+            ]
+          },
+          origin_image_info: {
+            width: 2048,
+            height: 2048,
+            format: 'png',
+            need_aigc_top_left_watermark: false
+          }
+        };
+        if (cleanHistIds.length) histReqPayload.history_ids = cleanHistIds;
+        else histReqPayload.submit_ids = cleanSubIds;
         try {
           var hResp = await fetchWithTimeout(histUrl, {
             method: 'POST',
             credentials: 'include',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              history_ids: jt.historyIds,
-              image_info: {
-                width: 2048,
-                height: 2048,
-                format: 'png',
-                need_aigc_top_left_watermark: false,
-                image_scene_list: [
-                  { scene: 'normal', width: 2400, height: 2400, uniq_key: '2400', format: 'webp' }
-                ]
-              },
-              origin_image_info: {
-                width: 2048,
-                height: 2048,
-                format: 'png',
-                need_aigc_top_left_watermark: false
-              }
-            })
+            body: JSON.stringify(histReqPayload)
           }, 3500);
           if (hResp && hResp.ok) {
             var hBody = await hResp.json().catch(function () { return null; });
             var hd = hBody && hBody.data && typeof hBody.data === 'object' ? hBody.data : null;
             if (hd) {
               var cleanItems = [];
-              for (var k = 0; k < jt.historyIds.length; k++) {
-                var rec = hd[jt.historyIds[k]];
-                if (rec && typeof rec === 'object') {
-                  var extracted = extractJimengRecordImages(rec);
-                  for (var ei = 0; ei < extracted.length; ei++) cleanItems.push(extracted[ei]);
-                }
-              }
-              if (!cleanItems.length && Array.isArray(hd.history_list)) {
-                for (var hi = 0; hi < hd.history_list.length; hi++) {
-                  var hrec = hd.history_list[hi];
-                  var hrid = String((hrec && (hrec.history_record_id || hrec.record_id || hrec.id)) || '');
-                  if (hrid && jt.historyIds.indexOf(hrid) !== -1) {
-                    var ext2 = extractJimengRecordImages(hrec);
-                    for (var e2 = 0; e2 < ext2.length; e2++) cleanItems.push(ext2[e2]);
-                  }
-                }
+              var matchedClean = collectMatchedJimengRecords(hd, cleanHistIds, cleanSubIds);
+              for (var mi = 0; mi < matchedClean.length; mi++) {
+                var extracted = extractJimengRecordImages(matchedClean[mi]);
+                for (var ei = 0; ei < extracted.length; ei++) cleanItems.push(extracted[ei]);
               }
               for (var ci = 0; ci < cleanItems.length; ci++) {
                 var cItem = cleanItems[ci];
@@ -420,11 +505,27 @@
 
   function looksLikeImage(url, mime) {
     if (mime && /image\//i.test(mime)) return true;
+    if (mime && /(?:json|text\/|event-stream|javascript|xml|html)/i.test(mime)) return false;
     if (!url) return false;
     if (/^data:image\//i.test(url)) return true;
     if (/^blob:/.test(url)) return true;
     return /\.(png|jpe?g|webp|gif)(\?|$)/i.test(url) ||
       (/object|image|photo|picture|img|media|download|stream/i.test(url) && /tosv|tos|obj|cdn|img|image/i.test(url));
+  }
+  function readXHRText(xhr) {
+    try {
+      var rt = xhr.responseType;
+      if (!rt || rt === 'text') return typeof xhr.responseText === 'string' ? xhr.responseText : '';
+      if (rt === 'json' && xhr.response != null) return JSON.stringify(xhr.response);
+    } catch (e) {}
+    return '';
+  }
+
+  function realWindowReceiver(r) {
+    if (typeof document !== 'undefined' && document && document.defaultView && (r === window || r === globalThis)) {
+      return document.defaultView;
+    }
+    return r;
   }
 
   // ---- fetch 拦截 ----
@@ -433,22 +534,24 @@
     // Preserve the original function metadata while observing responses.
     window.fetch = new Proxy(origFetch, {apply: function (target, receiver, args) {
       var input = args[0];
-      var url = (typeof input === 'string') ? input : (input && input.url) || '';
+      var url = (typeof input === 'string') ? input : (input && input.url) || (input && typeof input.href === 'string' ? input.href : '') || '';
       var requestTask = taskNumber, isJimengAPI = jimengAPIURL(url), relevant = generationURL(url), ticket = relevant ? beginGeneration() : null, p;
-      try { p = Reflect.apply(target, receiver, args); } catch (e) { finishGeneration(ticket); throw e; }
+      if (isJimengAPI) observeJimengRequest(url, args[1] && args[1].body, requestTask);
+      try { p = Reflect.apply(target, realWindowReceiver(receiver), args); } catch (e) { finishGeneration(ticket); throw e; }
       if (relevant || isJimengAPI) {
         // 流式响应：读取文本里出现的图片 URL，即梦额外解析 generate / get_history_by_ids JSON
         p.then(function (resp) {
           try {
+            var finalUrl = (resp && resp.url) || url;
             var ct = resp.headers.get('content-type') || '';
             if (/event-stream|json|text/i.test(ct) && !resp.bodyUsed) {
               var clone = resp.clone();
               clone.text().then(function (txt) {
                 if (requestTask !== taskNumber) return;
-                if (isJimengAPI) {
-                  observeJimengAPI(url, txt, requestTask);
+                if (isJimengAPI || jimengAPIURL(finalUrl)) {
+                  observeJimengAPI(finalUrl, txt, requestTask);
                 }
-                observeDoubaoStream(url, txt, requestTask);
+                observeDoubaoStream(finalUrl, txt, requestTask);
                 if (relevant) {
                   var re = /https?:\/\/[^\s"'\\]+?(?:\.(?:png|jpe?g|webp)(?:\?[^\s"'\\]*)?|tosv[^"'\\]*|object_(?:basic|image)[^\s"'\\]*)/gi;
                   var m;
@@ -464,11 +567,12 @@
       } else {
         p.then(function (resp) {
           try {
+            var finalUrl = (resp && resp.url) || url;
             var mime = resp.headers.get('content-type') || '';
-            if (looksLikeImage(url, mime)) {
+            if (looksLikeImage(finalUrl, mime)) {
               resp.clone().blob().then(function (b) {
                 if (requestTask !== taskNumber) return;
-                if (b.size > 20480) window.__tulaiAddResult(url, 'net'); // 过滤小图标
+                if (b.size > 20480) window.__tulaiAddResult(finalUrl, 'net'); // 过滤小图标
               }).catch(function () {});
             }
           } catch (e) {}
@@ -483,24 +587,30 @@
   var xhrURLs = new WeakMap();
   var origOpen = XMLHttpRequest.prototype.open;
   XMLHttpRequest.prototype.open = new Proxy(origOpen, {apply: function (target, receiver, args) {
-    xhrURLs.set(receiver, args[1]);
+    xhrURLs.set(receiver, String(args[1] || ''));
     return Reflect.apply(target, receiver, args);
   }});
   var origSend = XMLHttpRequest.prototype.send;
   XMLHttpRequest.prototype.send = new Proxy(origSend, {apply: function (target, xhr, args) {
-    var url = xhrURLs.get(xhr) || '', requestTask = taskNumber, ticket = generationURL(url) ? beginGeneration() : null;
+    var url = xhrURLs.get(xhr) || '', requestTask = taskNumber, isJimengAPI = jimengAPIURL(url), ticket = generationURL(url) ? beginGeneration() : null;
+    if (isJimengAPI) observeJimengRequest(url, args[0], requestTask);
     xhr.addEventListener('loadend', function () { finishGeneration(ticket); }, { once: true });
     xhr.addEventListener('load', function () {
       if (requestTask !== taskNumber) return;
       try {
-        var mime = xhr.getResponseHeader('content-type') || '';
-        if (looksLikeImage(url, mime)) {
+        var finalUrl = url || String(xhr.responseURL || '');
+        var mime = (xhr.getResponseHeader && xhr.getResponseHeader('content-type')) || '';
+        if (isJimengAPI || jimengAPIURL(finalUrl)) {
+          var jtxt = readXHRText(xhr);
+          if (jtxt) observeJimengAPI(finalUrl, jtxt, requestTask);
+          return;
+        }
+        if (looksLikeImage(finalUrl, mime)) {
           if ((xhr.responseType === '' || xhr.responseType === 'blob') && xhr.response && xhr.response.size > 20480) {
-            window.__tulaiAddResult(url, 'net');
+            window.__tulaiAddResult(finalUrl, 'net');
           }
         } else if (/json|text/i.test(mime)) {
-          var txt = typeof xhr.responseText === 'string' ? xhr.responseText : '';
-          if (jimengAPIURL(url)) observeJimengAPI(url, txt, requestTask);
+          var txt = readXHRText(xhr);
           var re = /https?:\/\/[^\s"'\\]+?(?:\.(?:png|jpe?g|webp)(?:\?[^\s"'\\]*)?|tosv[^"'\\]*|object_(?:basic|image)[^\s"'\\]*)/gi;
           var m;
           while ((m = re.exec(txt))) window.__tulaiAddResult(m[0], 'xhr');
@@ -722,8 +832,10 @@
     if (img.closest('nav') || img.closest('header') || img.closest('svg')) return false;
     var host = pageHost();
     if (jimengPage()) {
-      if (img.closest('[data-testid="dreamina.generator"],[data-content-generator-references="true"],aside,footer,[class*="sidebar"],[class*="navigation"],[class*="info-card-"],[class*="guide-"],[class*="banner"],[class*="reference-"],[data-main-frame-2026-avatar-action],[class*="avatar-"],[class*="prompt-"]')) return false;
+      if (img.closest('[data-testid="dreamina.generator"],[data-content-generator-references="true"],aside,footer,[class*="sidebar"],[class*="navigation"],[class*="info-card-"],[class*="guide-"],[class*="banner"],[data-main-frame-2026-avatar-action],[class*="avatar-"]')) return false;
       if (img.closest('button[aria-label*="下载"],button[aria-label*="收藏"],button[aria-label*="分享"],button[aria-label*="删除"]')) return false;
+      if (img.closest('[class*="reference-item-"],[class*="reference-upload-"],[class*="references-"],[class*="tooltip-reference"],[class*="prompt-editor"],[class*="prompt-tooltip-content-"],[class*="prompt-text"],[class*="record-prompt"]')) return false;
+      if (img.closest('[class*="image-card-container-"],[class*="image-record-content-"],[class*="image-record-container-"],[class*="full-image-content-"]')) return true;
       return true;
     }
     if (geminiPage()) {
@@ -841,11 +953,11 @@
         }
       }
     }
-    if (!busy && jt && (jt.status === 20 || jt.status === 42 || jt.status === 45)) {
+    if (!busy && jt && (jt.status === 20 || jt.status === 22 || jt.status === 23 || jt.status === 42 || jt.status === 45)) {
       busy = true;
     }
     if (!busy && (!jt || !jt.finished)) {
-      var loaders = document.querySelectorAll('[aria-busy="true"],[role="progressbar"],[class*="generating"],[class*="progress-bar"]');
+      var loaders = document.querySelectorAll('[aria-busy="true"],[role="progressbar"],[class*="generating"],[class*="progress-bar"],[class*="loading-container-"],[class*="progress-badge-"]');
       for (var li = 0; li < loaders.length; li++) {
         var ld = loaders[li];
         if (ld.closest && ld.closest('[data-testid="dreamina.generator"]')) continue;
@@ -880,6 +992,9 @@
       var domSeen = {};
       Array.prototype.forEach.call(document.images || document.querySelectorAll('img'), function (img) {
         if (!inResult(img) || existingImages.has(img) || isBaselineImage(img)) return;
+        if (img.loading === 'lazy' || (img.getAttribute && img.getAttribute('loading') === 'lazy')) {
+          try { img.loading = 'eager'; } catch (e) {}
+        }
         if (!realImg(img)) return;
         var nw = img.naturalWidth || 0, nh = img.naturalHeight || 0;
         var box = img.getBoundingClientRect ? img.getBoundingClientRect() : { width: 0, height: 0 };
@@ -1606,8 +1721,39 @@
     }
     return null;
   }
+  function jimengIsSvgPlaceholder(src) {
+    var v = String(src || '').trim();
+    return !v || /^data:image\/svg/i.test(v) || /\.svg(?:[?#]|$)/i.test(v);
+  }
   function jimengReferenceCount() {
-    return document.querySelectorAll('[data-content-generator-references="true"] [class*="reference-item-"]').length;
+    var items = document.querySelectorAll('[data-content-generator-references="true"] [class*="reference-item-"]');
+    var count = 0;
+    for (var i = 0; i < items.length; i++) {
+      var item = items[i];
+      var hasMedia = false;
+      var imgs = item.querySelectorAll ? item.querySelectorAll('img') : [];
+      for (var ii = 0; ii < imgs.length; ii++) {
+        var im = imgs[ii];
+        var src = im.currentSrc || im.src || (im.getAttribute && im.getAttribute('src')) || '';
+        if (!jimengIsSvgPlaceholder(src)) { hasMedia = true; break; }
+      }
+      if (!hasMedia && item.querySelector && item.querySelector('video,canvas')) hasMedia = true;
+      if (!hasMedia) {
+        var selfStyle = String((item.getAttribute && item.getAttribute('style')) || (item.style && item.style.backgroundImage) || '');
+        if (/background-image\s*:[^;]*url\(/i.test(selfStyle)) hasMedia = true;
+      }
+      if (!hasMedia && item.querySelectorAll) {
+        var bgNodes = item.querySelectorAll('[style*="background-image"]');
+        for (var bi = 0; bi < bgNodes.length; bi++) {
+          var bg = String((bgNodes[bi].getAttribute && bgNodes[bi].getAttribute('style')) || (bgNodes[bi].style && bgNodes[bi].style.backgroundImage) || '');
+          if (/background-image\s*:[^;]*url\(/i.test(bg) || /url\(/i.test(bg)) { hasMedia = true; break; }
+        }
+      }
+      var isUploading = !!(item.querySelector && item.querySelector('[aria-busy="true"],[role="progressbar"],[class*="loading"]'));
+      var hasDelete = !!(item.querySelector && item.querySelector('[class*="delete"],[class*="remove"],[class*="close"],[aria-label*="删除"],[aria-label*="移除"]'));
+      if (hasMedia || isUploading || hasDelete) count++;
+    }
+    return count;
   }
   // 能打字的新对话：文档完成、没有上一轮问答、输入框是空的。
   // 千问首页壳会把地址留在 /chat/<id> 上，正文仍是「你好，我是千问」。没有问答卡就能打字。
@@ -1630,7 +1776,9 @@
     if (chars) why.push('draft');
     if (jimeng) {
       if (jimengReferenceCount() > 0) why.push('files');
-      if (String(location.pathname || '').indexOf('/ai-tool/generate') === -1) why.push('url');
+      var jTypeReady = '';
+      try { jTypeReady = new URL(href, 'https://jimeng.jianying.com').searchParams.get('type') || ''; } catch (e) {}
+      if (String(location.pathname || '').indexOf('/ai-tool/generate') === -1 || (jTypeReady && jTypeReady.toLowerCase() !== 'image')) why.push('url');
     } else if (gemini) {
       var gemMsgs = document.querySelectorAll('model-response,[data-test-id="model-response"],user-query,[data-test-id="user-query"]').length;
       var gemFiles = document.querySelectorAll('uploader-file-preview,uploader-file-preview-container img,file-preview-container img').length;
@@ -1660,10 +1808,13 @@
     var qwenIntl = qwenIntlPage();
     if (jimengPage()) {
       var onGenPage = String(location.pathname || '').indexOf('/ai-tool/generate') !== -1;
+      var jType = '';
+      try { jType = new URL(String(location.href || ''), 'https://jimeng.jianying.com').searchParams.get('type') || ''; } catch (e) {}
+      var onImageGen = onGenPage && (!jType || jType.toLowerCase() === 'image');
       var jDirty = jimengReferenceCount() > 0 || composerText(composerNode()).length > 0;
-      if (onGenPage && !id && !jDirty && composerNode()) return 'ready';
+      if (onImageGen && !id && !jDirty && composerNode()) return 'ready';
       var jUrl = 'https://jimeng.jianying.com/ai-tool/generate/?type=image';
-      if (onGenPage && !id) {
+      if (onImageGen && !id) {
         try { location.reload(); } catch (e) {}
         return 'reload';
       }

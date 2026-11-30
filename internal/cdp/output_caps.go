@@ -570,6 +570,16 @@ const jimengOutputCapsProbeJS = `(async () => {
 	}
 	const norm = (v) => String(v || '').replace(/\s+/g, ' ').trim();
 	const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+	const classStr = (el) => String((el && ((el.className && el.className.baseVal) || el.className)) || '');
+	const escapeRe = (s) => String(s || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+	const textMatchesToken = (text, want) => {
+		const clean = norm(text).toLowerCase();
+		const target = norm(want).toLowerCase();
+		if (!clean || !target) return false;
+		if (clean === target) return true;
+		const pat = escapeRe(target).replace(/\s+/g, '\\s+');
+		return new RegExp('(?:^|[^a-z0-9.])' + pat + '(?:$|[^a-z0-9.])', 'i').test(clean);
+	};
 	const shown = (el) => {
 		if (!el || !el.isConnected) return false;
 		if (el.closest && el.closest('[aria-hidden="true"],[data-generator-preview-ignore="true"],[class*="prompt-editor-sizer"]')) return false;
@@ -585,6 +595,7 @@ const jimengOutputCapsProbeJS = `(async () => {
 	};
 	const press = async (el) => {
 		if (!el || !el.isConnected) return false;
+		try { if (typeof el.scrollIntoView === 'function') el.scrollIntoView({ block: 'center', inline: 'nearest' }); } catch (e) {}
 		if (typeof window.tulaiClick === 'function') {
 			try { if (await window.tulaiClick(el)) return true; } catch (e) {}
 		}
@@ -605,25 +616,45 @@ const jimengOutputCapsProbeJS = `(async () => {
 			return true;
 		} catch (e) { return false; }
 	};
-	const openPopups = () => Array.from(document.querySelectorAll('.lv-select-popup,.lv-popover-inner-content,[role="listbox"]')).filter(shown);
+	const findGen = () => document.querySelector('[data-testid="dreamina.generator"]');
+	const isToolbarPopup = (el) => {
+		if (!shown(el)) return false;
+		const cls = classStr(el);
+		const role = el.getAttribute ? el.getAttribute('role') : '';
+		if (/\blv-select-popup\b/.test(cls) || role === 'listbox') return true;
+		if (/\blv-popover-inner-content\b/.test(cls) || role === 'dialog') {
+			if (el.querySelector && el.querySelector('input[type="radio"]')) return true;
+			const txt = norm(el.innerText || el.textContent);
+			return /画面比例|选择生成数量|生成数量/.test(txt);
+		}
+		return false;
+	};
+	const openPopups = () => Array.from(document.querySelectorAll('.lv-select-popup,.lv-popover-inner-content,[role="listbox"],[role="dialog"]')).filter(isToolbarPopup);
 	const closePopups = async () => {
 		if (!openPopups().length) return;
 		try { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); } catch (e) {}
-		for (let i = 0; i < 8 && openPopups().length; i++) await sleep(25);
+		for (let i = 0; i < 2 && openPopups().length; i++) await sleep(25);
 		if (openPopups().length) {
-			const gen = document.querySelector('[data-testid="dreamina.generator"]');
-			const neutral = (gen && gen.querySelector('[role="textbox"][aria-label="提示词"]')) || document.body;
+			const gen = findGen();
+			const neutral = (gen && gen.querySelector && gen.querySelector('[role="textbox"][aria-label="提示词"]')) || document.body;
 			if (neutral) {
 				try {
-					neutral.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
-					neutral.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true }));
-					neutral.click();
+					const r = neutral.getBoundingClientRect ? neutral.getBoundingClientRect() : { left: 0, top: 0, width: 0, height: 0 };
+					const opts = { bubbles: true, cancelable: true, button: 0, buttons: 1, clientX: r.left + Math.min(20, r.width / 2), clientY: r.top + Math.min(20, r.height / 2) };
+					if (typeof PointerEvent === 'function') {
+						neutral.dispatchEvent(new PointerEvent('pointerdown', Object.assign({ pointerId: 1, pointerType: 'mouse', isPrimary: true }, opts)));
+					}
+					if (typeof MouseEvent === 'function') neutral.dispatchEvent(new MouseEvent('mousedown', opts));
+					if (typeof PointerEvent === 'function') {
+						neutral.dispatchEvent(new PointerEvent('pointerup', Object.assign({ pointerId: 1, pointerType: 'mouse', isPrimary: true }, opts)));
+					}
+					if (typeof MouseEvent === 'function') neutral.dispatchEvent(new MouseEvent('mouseup', opts));
+					if (typeof neutral.click === 'function') neutral.click();
 				} catch (e) {}
-				for (let j = 0; j < 8 && openPopups().length; j++) await sleep(25);
+				for (let j = 0; j < 10 && openPopups().length; j++) await sleep(25);
 			}
 		}
 	};
-	const findGen = () => document.querySelector('[data-testid="dreamina.generator"]');
 	const findCombobox = (gen, ariaLabel) => {
 		if (!gen) return null;
 		return Array.from(gen.querySelectorAll('[role="combobox"]')).find((el) => shown(el) && norm(el.getAttribute('aria-label')) === ariaLabel) || null;
@@ -645,8 +676,28 @@ const jimengOutputCapsProbeJS = `(async () => {
 		return Array.from(document.querySelectorAll('.lv-popover-inner-content,[role="dialog"]')).find((p) => {
 			if (!shown(p)) return false;
 			const txt = norm(p.innerText || p.textContent);
-			return /画面比例|分辨率|1:1|3:4|2K/i.test(txt) && p.querySelector('input[type="radio"]');
+			return /画面比例|分辨率|1:1|3:4|2K/i.test(txt) && p.querySelector && p.querySelector('input[type="radio"]');
 		}) || null;
+	};
+	const optionLabelOf = (opt) => {
+		if (!opt) return '';
+		if (opt.querySelector) {
+			const mainLbl = opt.querySelector('[class*="option-main-"] [class*="option-label-"]');
+			if (mainLbl) {
+				const mt = norm(mainLbl.innerText || mainLbl.textContent);
+				if (mt) return mt;
+			}
+		}
+		if (opt.querySelectorAll) {
+			const cands = Array.from(opt.querySelectorAll('[class*="option-label-"]'));
+			for (const c of cands) {
+				if (/(?:^|\s)option-label-/.test(classStr(c))) {
+					const ct = norm(c.innerText || c.textContent);
+					if (ct) return ct;
+				}
+			}
+		}
+		return norm(opt.innerText || opt.textContent);
 	};
 	const findSelectOption = (wantText) => {
 		const wantLower = norm(wantText).toLowerCase();
@@ -654,25 +705,35 @@ const jimengOutputCapsProbeJS = `(async () => {
 		for (let p = popups.length - 1; p >= 0; p--) {
 			const opts = Array.from(popups[p].querySelectorAll('li[role="option"],[role="option"]')).filter(visible);
 			const exact = opts.find((opt) => {
-				const lblEl = opt.querySelector && opt.querySelector('[class*="option-label-"]');
-				const lbl = norm(lblEl ? lblEl.textContent : '');
+				const lbl = optionLabelOf(opt);
 				const full = norm(opt.innerText || opt.textContent);
 				return lbl.toLowerCase() === wantLower || full.toLowerCase() === wantLower;
 			});
 			if (exact) return exact;
+			const token = opts.find((opt) => textMatchesToken(optionLabelOf(opt), wantText));
+			if (token) return token;
 			const partial = opts.find((opt) => {
-				const lblEl = opt.querySelector && opt.querySelector('[class*="option-label-"]');
-				const lbl = norm(lblEl ? lblEl.textContent : (opt.innerText || opt.textContent));
-				return lbl.toLowerCase().indexOf(wantLower) >= 0;
+				const lbl = optionLabelOf(opt).toLowerCase();
+				const full = norm(opt.innerText || opt.textContent).toLowerCase();
+				return lbl.indexOf(wantLower) >= 0 || full.indexOf(wantLower) >= 0;
 			});
 			if (partial) return partial;
 		}
 		return null;
 	};
+	const waitForControl = async (getter, maxMs) => {
+		const until = Math.min(deadline, Date.now() + (maxMs || 3000));
+		while (Date.now() < until) {
+			const ctrl = getter();
+			if (ctrl) return ctrl;
+			await sleep(40);
+		}
+		return getter();
+	};
 	const ensureBox = async (ariaLabel, wantText) => {
-		const box = findCombobox(gen, ariaLabel);
+		const box = findCombobox(findGen(), ariaLabel);
 		if (!box) return;
-		if (norm(box.innerText || box.textContent).toLowerCase().indexOf(norm(wantText).toLowerCase()) >= 0) return;
+		if (textMatchesToken(box.innerText || box.textContent, wantText)) return;
 		await closePopups();
 		await press(box);
 		let opt = null;
@@ -686,26 +747,28 @@ const jimengOutputCapsProbeJS = `(async () => {
 			await press(opt);
 			const cUntil = Math.min(deadline, Date.now() + 1500);
 			while (Date.now() < cUntil) {
-				const again = findCombobox(gen, ariaLabel);
-				if (again && norm(again.innerText || again.textContent).toLowerCase().indexOf(norm(wantText).toLowerCase()) >= 0) break;
+				const again = findCombobox(findGen(), ariaLabel);
+				if (again && textMatchesToken(again.innerText || again.textContent, wantText)) break;
 				await sleep(30);
 			}
 		}
 		await closePopups();
 	};
-	const deadline = Date.now() + 8500;
+	const deadline = Date.now() + 9500;
 	let gen = null;
 	while (Date.now() < deadline) {
 		gen = findGen();
-		if (gen && findRatioButton(gen)) break;
+		if (gen && (findCombobox(gen, '创作类型') || findRatioButton(gen))) break;
 		await sleep(40);
 	}
 	if (!gen) return { ok: false, error: '未找到即梦生图工具栏' };
 	await ensureBox('创作类型', '图片生成');
+	await waitForControl(() => findCombobox(findGen(), '模型'), 3000);
 	await ensureBox('模型', 'Seedream 4.7');
+	const btn = await waitForControl(() => findRatioButton(findGen()), 3000);
+	gen = findGen();
 	const modelBox = findCombobox(gen, '模型');
 	const model = modelBox ? norm(modelBox.innerText || modelBox.textContent) : '';
-	const btn = findRatioButton(gen);
 	if (!btn) return { ok: false, error: '未找到即梦比例与分辨率入口' };
 	const btnText = norm(btn.innerText || btn.textContent);
 	let currentRatio = '';

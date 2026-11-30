@@ -28,7 +28,7 @@ func TestDefaultProviderOutputCapsMatchEachWebpage(t *testing.T) {
 	}
 
 	jimeng := DefaultProviderOutputCaps("即梦")
-	if !jimeng.SupportsAuto || jimeng.AutoValue != "智能" || jimeng.AutoLabel != "智能比例" || !slices.Contains(jimeng.Ratios, "21:9") || len(jimeng.Ratios) != 8 || len(jimeng.Resolutions) != 3 || jimeng.DefaultResolution != "2K" {
+	if !jimeng.SupportsAuto || jimeng.AutoValue != "智能" || jimeng.AutoLabel != "智能比例" || !slices.Contains(jimeng.Ratios, "21:9") || len(jimeng.Ratios) != 8 || !slices.Equal(jimeng.Resolutions, []string{"2K", "4K"}) || jimeng.DefaultResolution != "2K" {
 		t.Fatalf("unexpected 即梦 default caps: %+v", jimeng)
 	}
 }

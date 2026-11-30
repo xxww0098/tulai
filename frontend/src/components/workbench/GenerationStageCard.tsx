@@ -32,21 +32,11 @@ export function areResultTilesEqual(a: ResultTileDTO, b: ResultTileDTO): boolean
 export const GenerationStageCard = memo(
   function GenerationStageCard({
     tile,
-    queued = false,
   }: {
     tile: ResultTileDTO;
-    queued?: boolean;
   }) {
     const isAlert = tile.status === "需要人工验证";
     const isError = tile.status === "失败" || tile.status === "需核对";
-
-    const phase = tile.phase?.trim();
-    const statusText = isAlert ? "需要人工验证"
-      : queued ? "排队中"
-      : phase === "downloading" ? "已出图，正在保存…"
-      : phase === "uploading" ? "正在上传原图…"
-      : phase === "generating" ? undefined
-      : "正在准备账号会话…";
 
     return (
       <div
@@ -55,9 +45,6 @@ export const GenerationStageCard = memo(
       >
         <DotMatrixImageBox
           status={isError ? "error" : isAlert ? "paused" : "loading"}
-          statusText={statusText}
-          showStatusLine="overlay"
-          statusLineSize="sm"
           errorText={tile.reason || "生成失败"}
           cornerRadius={10}
           className="relative h-full w-full"
@@ -66,7 +53,5 @@ export const GenerationStageCard = memo(
       </div>
     );
   },
-  (prev, next) =>
-    prev.queued === next.queued &&
-    areResultTilesEqual(prev.tile, next.tile),
+  (prev, next) => areResultTilesEqual(prev.tile, next.tile),
 );

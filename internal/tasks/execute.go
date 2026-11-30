@@ -252,9 +252,14 @@ func (e *Engine) attempt(ctx context.Context, t *Task) (attemptErr error) {
 		defer cleanup()
 	}
 	if jimeng, ok := strat.(*strategy.Jimeng); ok {
-		if res := e.opts.OutputSize.NativeResolution("即梦"); res != "" {
-			jimeng.SetOutputResolution(res)
+		initRatio := e.opts.OutputSize.NativeRatio("即梦")
+		if initRatio == "" {
+			initRatio = strings.TrimSpace(e.opts.OutputSize.AutoValue)
+			if initRatio == "" {
+				initRatio = strategy.JimengAutoRatio
+			}
 		}
+		jimeng.SetOutputSize(nil, initRatio, e.opts.OutputSize.NativeResolution("即梦"))
 		switch {
 		case t.submitted && t.jimengCount > 0:
 			jimeng.SetImageCount(t.jimengCount)

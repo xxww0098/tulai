@@ -187,12 +187,17 @@ function el(tag, opts = {}) {
     scrollIntoView() {},
     focus() {},
     click() { if (opts.onClick) opts.onClick(node) },
-    dispatchEvent() {},
+    dispatchEvent(ev) {
+      if (opts.onDispatch) opts.onDispatch(ev, node)
+      if (ev && ev.bubbles && node.parentElement && typeof node.parentElement.dispatchEvent === 'function') {
+        node.parentElement.dispatchEvent(ev)
+      }
+    },
   }
   return node
 }
 
-function makeEnv(initialHref, fetchHandler) {
+function makeEnv(initialHref, fetchHandler, xhrHandler) {
   const body = el('body')
   const doc = {
     body,
@@ -228,19 +233,85 @@ function makeEnv(initialHref, fetchHandler) {
       doc._listeners[type].push(fn)
     },
   }
+  body.parentElement = doc
   const loc = new URL(initialHref)
+  const assigned = []
   const location = {
+    reloads: 0,
     get href() { return loc.href },
     set href(v) { const u = new URL(v, loc.href); loc.href = u.href },
     get hostname() { return loc.hostname },
     get pathname() { return loc.pathname },
     get search() { return loc.search },
     get origin() { return loc.origin },
+    assign(v) { assigned.push(String(v)); const u = new URL(v, loc.href); loc.href = u.href },
+    reload() { location.reloads++ },
   }
-  function MockXHR() {}
-  MockXHR.prototype.open = function () {}
-  MockXHR.prototype.send = function () {}
-  MockXHR.prototype.addEventListener = function () {}
+  function MockXHR() {
+    this._method = 'GET'
+    this._url = ''
+    this._headers = {}
+    this._resHeaders = { 'content-type': 'application/json; charset=utf-8' }
+    this._listeners = {}
+    this.responseType = ''
+    this.responseText = ''
+    this.response = null
+    this.responseURL = ''
+    this.status = 200
+  }
+  MockXHR.prototype.open = function (method, url) {
+    this._method = String(method || 'GET')
+    this._url = String(url || '')
+    this.responseURL = this._url
+  }
+  MockXHR.prototype.setRequestHeader = function (k, v) {
+    this._headers[String(k || '').toLowerCase()] = String(v || '')
+  }
+  MockXHR.prototype.getResponseHeader = function (k) {
+    return this._resHeaders[String(k || '').toLowerCase()] || null
+  }
+  MockXHR.prototype.addEventListener = function (type, fn) {
+    if (!this._listeners[type]) this._listeners[type] = []
+    this._listeners[type].push(fn)
+  }
+  MockXHR.prototype._emit = function (type) {
+    const list = this._listeners[type] || []
+    for (const fn of list) fn({ type, target: this })
+  }
+  MockXHR.prototype.send = function (body) {
+    const self = this
+    const finish = (res) => {
+      if (res && typeof res === 'object') {
+        self.status = res.status != null ? res.status : 200
+        if (res.headers) {
+          for (const [k, v] of Object.entries(res.headers)) {
+            self._resHeaders[String(k).toLowerCase()] = String(v)
+          }
+        }
+        if (res.responseType != null) self.responseType = res.responseType
+        if (Object.prototype.hasOwnProperty.call(res, 'json')) {
+          const txt = JSON.stringify(res.json)
+          if (self.responseType === 'json') {
+            self.response = res.json
+            self.responseText = undefined
+          } else {
+            self.responseText = txt
+            self.response = txt
+          }
+        } else {
+          self.responseText = res.responseText != null ? String(res.responseText) : ''
+          self.response = Object.prototype.hasOwnProperty.call(res, 'response') ? res.response : self.responseText
+        }
+      }
+      self._emit('load')
+      self._emit('loadend')
+    }
+    if (!xhrHandler) {
+      Promise.resolve({ json: {} }).then(finish)
+      return
+    }
+    Promise.resolve().then(() => xhrHandler({ method: self._method, url: self._url, headers: self._headers, body, xhr: self })).then(finish)
+  }
 
   const sandbox = {
     document: doc,
@@ -299,7 +370,7 @@ function makeEnv(initialHref, fetchHandler) {
   vm.runInContext(refuseJS, sandbox)
   vm.runInContext(hookJS, sandbox)
   vm.runInContext(composerJS, sandbox)
-  return { sandbox, doc, body, location }
+  return { sandbox, doc, body, location, assigned }
 }
 
 function extractGoBacktickConst(filePath, constName) {
@@ -314,7 +385,7 @@ function extractGoBacktickConst(filePath, constName) {
 }
 
 async function testComposerIgnoresSizerAndHandlesSixRefs() {
-  const { sandbox, body, location } = makeEnv('https://jimeng.jianying.com/ai-tool/generate/?type=image')
+  const { sandbox, body, location, assigned } = makeEnv('https://jimeng.jianying.com/ai-tool/generate/?type=image')
   const gen = el('div', { attrs: { 'data-testid': 'dreamina.generator' }, width: 900, height: 140 })
   body.appendChild(gen)
 
@@ -328,11 +399,13 @@ async function testComposerIgnoresSizerAndHandlesSixRefs() {
   const realBox = el('div', { attrs: { role: 'textbox', 'aria-label': '提示词', contenteditable: 'true' }, width: 600, height: 48 })
   gen.appendChild(realBox)
 
-  // Direct reference upload button
+  // Empty upload trigger slot inside reference-item-* (must NOT trigger why=files)
   let uploadClicks = 0
   const refsBar = el('div', { attrs: { 'data-content-generator-references': 'true' }, width: 200, height: 64 })
+  const refItem0 = el('div', { className: 'reference-item-se7IKP', attrs: { 'data-index': '0' }, width: 48, height: 64 })
   const uploadBtn = el('div', {
-    attrs: { role: 'button', 'aria-label': '上传参考图' },
+    className: 'reference-upload-Jp_yFQ',
+    attrs: { role: 'button', 'aria-label': '上传参考', 'aria-busy': 'false' },
     width: 56,
     height: 56,
     onClick: () => {
@@ -340,8 +413,38 @@ async function testComposerIgnoresSizerAndHandlesSixRefs() {
       sandbox.__tulaiChooserOpened = true
     },
   })
-  refsBar.appendChild(uploadBtn)
+  uploadBtn.appendChild(el('svg'))
+  refItem0.appendChild(uploadBtn)
+  refsBar.appendChild(refItem0)
   gen.appendChild(refsBar)
+
+  // 0. Empty upload slot must report ready=true and __tulaiFreshChat()='ready'
+  const cleanReady = sandbox.__tulaiChatReady()
+  assert.strictEqual(cleanReady.ready, true, 'empty upload slot must not trigger why=files: ' + JSON.stringify(cleanReady))
+  assert.strictEqual(cleanReady.why, '')
+  assert.strictEqual(sandbox.__tulaiFreshChat(), 'ready')
+
+  // Uploading / non-empty reference item must report why=files
+  uploadBtn.setAttribute('aria-busy', 'true')
+  const busyReady = sandbox.__tulaiChatReady()
+  assert.strictEqual(busyReady.ready, false)
+  assert.strictEqual(busyReady.why, 'files')
+  uploadBtn.setAttribute('aria-busy', 'false')
+
+  const tempImg = el('img', { src: 'blob:https://jimeng.jianying.com/temp', naturalWidth: 512, naturalHeight: 512 })
+  refItem0.appendChild(tempImg)
+  assert.strictEqual(sandbox.__tulaiChatReady().why, 'files')
+  refItem0.removeChild(tempImg)
+  assert.strictEqual(sandbox.__tulaiChatReady().ready, true)
+
+  // Non-image generation type (?type=agentic / ?type=video) must navigate back to ?type=image
+  for (const modeType of ['agentic', 'video']) {
+    location.href = 'https://jimeng.jianying.com/ai-tool/generate/?type=' + modeType
+    const via = sandbox.__tulaiFreshChat()
+    assert.strictEqual(via, 'url', 'type=' + modeType + ' must navigate via url')
+    assert.strictEqual(assigned[assigned.length - 1], 'https://jimeng.jianying.com/ai-tool/generate/?type=image')
+    assert.strictEqual(location.href, 'https://jimeng.jianying.com/ai-tool/generate/?type=image')
+  }
 
   // Collapsed hidden submit + visible submit
   const hiddenSubmit = el('button', { attrs: { 'data-testid': 'dreamina.generator.submit', 'data-generator-submit-available': 'true' }, hidden: true })
@@ -367,14 +470,15 @@ async function testComposerIgnoresSizerAndHandlesSixRefs() {
   assert.strictEqual(openRes.opened, true, 'tulaiOpenUpload must find Jimeng reference upload button')
   assert.strictEqual(uploadClicks, 1)
 
-  // 3. Wait for 6 stacked reference items
-  for (let i = 0; i < 6; i++) {
+  // 3. Wait for 6 reference items when React reuses pre-existing refItem0 in place for #1
+  refItem0.appendChild(el('img', { src: 'blob:https://jimeng.jianying.com/0', naturalWidth: 512, naturalHeight: 512 }))
+  for (let i = 1; i < 6; i++) {
     const refItem = el('div', { className: 'reference-item-card-' + i, width: 56, height: 56 })
     refItem.appendChild(el('img', { src: 'blob:https://jimeng.jianying.com/' + i, naturalWidth: 512, naturalHeight: 512 }))
     refsBar.appendChild(refItem)
   }
   const uploaded = JSON.parse(await sandbox.tulaiWaitForUpload(6))
-  assert.strictEqual(uploaded.ready, true, 'tulaiWaitForUpload must confirm 6 stacked reference items')
+  assert.strictEqual(uploaded.ready, true, 'tulaiWaitForUpload must confirm 6 reference items even when slot 0 is reused')
 
   // 4. Send picks visible submit button & accepts via workspace change
   realBox.innerText = '保持构图重绘'
@@ -723,10 +827,638 @@ async function testEnsureConfigSelectsToolbarParamsAndSkipsWhenMatched() {
   assert.strictEqual(activePopup, null, 'probe must close popover after reading options')
 }
 
+async function testEnsureConfigAndCapsFromAgentModeWithPromoAndOutsideClick() {
+  const goPath = path.join(__dirname, '..', 'jimeng.go')
+  const ensureSrc = extractGoBacktickConst(goPath, 'jimengEnsureConfigJS')
+  const activeSrc = extractGoBacktickConst(goPath, 'jimengConfigActiveJS')
+  const capsGoPath = path.join(__dirname, '..', '..', 'cdp', 'output_caps.go')
+  const probeSrc = extractGoBacktickConst(capsGoPath, 'jimengOutputCapsProbeJS')
+
+  const { sandbox, doc, body, location } = makeEnv('https://jimeng.jianying.com/ai-tool/generate/?type=agentic')
+  const gen = el('div', { attrs: { 'data-testid': 'dreamina.generator' }, width: 900, height: 140 })
+  const promptBox = el('div', { attrs: { role: 'textbox', 'aria-label': '提示词', contenteditable: 'true' }, width: 600, height: 48 })
+  gen.appendChild(promptBox)
+  body.appendChild(gen)
+
+  // Unrelated promo popover that must be ignored by toolbar closePopups()
+  const promo = el('div', { className: 'lv-popover-inner-content', text: '登录领好礼 注册最高可领 235 积分' })
+  body.appendChild(promo)
+
+  const state = {
+    mode: 'Agent 模式',
+    model: 'Seedream 5.5',
+    ratio: '智能比例',
+    res: '1.5K',
+    count: 4,
+  }
+  let activePopup = null
+  const closeToolbarPopup = () => {
+    if (activePopup && activePopup.parentElement) activePopup.parentElement.removeChild(activePopup)
+    activePopup = null
+  }
+  // Arco popovers in live Jimeng do NOT close on Escape, only on outside mousedown/click
+  doc.addEventListener('mousedown', () => { closeToolbarPopup() })
+
+  const modeBox = el('div', {
+    attrs: { role: 'combobox', 'aria-label': '创作类型' },
+    text: state.mode,
+    onClick: () => {
+      closeToolbarPopup()
+      const pop = el('div', { className: 'lv-select-popup', attrs: { role: 'listbox' } })
+      for (const m of ['Agent 模式', '图片生成', '视频生成']) {
+        const opt = el('li', {
+          attrs: { role: 'option' },
+          onClick: () => {
+            state.mode = m
+            modeBox.innerText = m
+            closeToolbarPopup()
+            mountModeControls()
+          },
+        })
+        opt.appendChild(el('span', { className: 'select-option-label-x', text: m }))
+        pop.appendChild(opt)
+      }
+      activePopup = pop
+      body.appendChild(pop)
+    },
+  })
+  const skillBox = el('div', { attrs: { role: 'combobox', 'aria-label': '技能' }, text: '技能' })
+  const agentModelBox = el('div', { attrs: { role: 'combobox', 'aria-label': 'Doubao 2.1 Lite' }, text: 'Doubao 2.1 Lite' })
+
+  const modelBox = el('div', {
+    attrs: { role: 'combobox', 'aria-label': '模型' },
+    text: state.model,
+    onClick: () => {
+      closeToolbarPopup()
+      const pop = el('div', { className: 'lv-select-popup', attrs: { role: 'listbox' } })
+      const models = [
+        { name: 'Seedream 5.5', desc: '全新模型', res: '1.5K' },
+        { name: 'Seedream 5.0 Flash', desc: '轻量化版 Seedream 5.0 Pro，更快更便宜', res: '2K' },
+        { name: 'Seedream 5.0 Pro', desc: '商业设计、高密度图文', res: '2K' },
+        { name: 'Seedream 4.7', desc: '画质全面优化（对比 Seedream 5.5 更稳定）', res: '2K' },
+      ]
+      for (const m of models) {
+        const opt = el('li', {
+          attrs: { role: 'option' },
+          onClick: () => {
+            state.model = m.name
+            state.res = m.res
+            modelBox.innerText = m.name
+            ratioBtn.innerText = `${state.ratio} ${state.res}`
+            closeToolbarPopup()
+          },
+        })
+        const outerLbl = el('span', { className: 'select-option-label-outer' })
+        const mainWrap = el('div', { className: 'option-main-wrap' })
+        mainWrap.appendChild(el('div', { className: 'option-label-inner', text: m.name }))
+        mainWrap.appendChild(el('div', { className: 'option-desc-inner', text: m.desc }))
+        outerLbl.appendChild(mainWrap)
+        opt.appendChild(outerLbl)
+        pop.appendChild(opt)
+      }
+      activePopup = pop
+      body.appendChild(pop)
+    },
+  })
+  const ratioBtn = el('button', {
+    text: `${state.ratio} ${state.res}`,
+    onClick: () => {
+      closeToolbarPopup()
+      const pop = el('div', { className: 'lv-popover-inner-content', text: '画面比例 分辨率' })
+      const smartLbl = el('label', { text: '智能', onClick: () => { state.ratio = '智能比例'; ratioBtn.innerText = `${state.ratio} ${state.res}` } })
+      smartLbl.appendChild(el('input', { attrs: { type: 'radio' }, value: '', checked: state.ratio === '智能比例' }))
+      pop.appendChild(smartLbl)
+      for (const r of ['1:1', '3:4', '16:9', '4:3', '9:16', '2:3', '3:2', '21:9']) {
+        const lbl = el('label', { text: r, onClick: () => { state.ratio = r; ratioBtn.innerText = `${state.ratio} ${state.res}` } })
+        lbl.appendChild(el('input', { attrs: { type: 'radio' }, value: r, checked: state.ratio === r }))
+        pop.appendChild(lbl)
+      }
+      const resChoices = state.model === 'Seedream 4.7' ? ['2k', '4k'] : ['1.5k', '2k', '3k']
+      for (const res of resChoices) {
+        const lbl = el('label', { text: res.toUpperCase(), onClick: () => { state.res = res.toUpperCase(); ratioBtn.innerText = `${state.ratio} ${state.res}` } })
+        lbl.appendChild(el('input', { attrs: { type: 'radio' }, value: res, checked: state.res.toLowerCase() === res }))
+        pop.appendChild(lbl)
+      }
+      const customLbl = el('label', { text: '自定义', attrs: { 'aria-disabled': 'true' } })
+      customLbl.appendChild(el('input', { attrs: { type: 'radio' }, value: 'custom', disabled: true }))
+      pop.appendChild(customLbl)
+      activePopup = pop
+      body.appendChild(pop)
+    },
+  })
+  const countBtn = el('button', {
+    attrs: { 'aria-label': `选择生成数量: ${state.count}` },
+    text: `${state.count}张`,
+    onClick: () => {
+      closeToolbarPopup()
+      const pop = el('div', { className: 'lv-popover-inner-content', text: '选择生成数量' })
+      for (const n of [1, 2, 3, 4, 5, 6, 7, 8]) {
+        const lbl = el('label', {
+          text: String(n),
+          onClick: () => {
+            state.count = n
+            countBtn.setAttribute('aria-label', `选择生成数量: ${n}`)
+            countBtn.innerText = `${n}张`
+          },
+        })
+        lbl.appendChild(el('input', { attrs: { type: 'radio' }, value: String(n), checked: state.count === n }))
+        pop.appendChild(lbl)
+      }
+      activePopup = pop
+      body.appendChild(pop)
+    },
+  })
+
+  function mountModeControls() {
+    for (const c of [skillBox, agentModelBox, modelBox, ratioBtn, countBtn]) {
+      if (c.parentElement) c.parentElement.removeChild(c)
+    }
+    if (state.mode === '图片生成') {
+      location.href = 'https://jimeng.jianying.com/ai-tool/generate/?type=image'
+      setTimeout(() => {
+        gen.appendChild(modelBox)
+        gen.appendChild(ratioBtn)
+        gen.appendChild(countBtn)
+      }, 60)
+    } else {
+      location.href = 'https://jimeng.jianying.com/ai-tool/generate/?type=agentic'
+      gen.appendChild(skillBox)
+      gen.appendChild(agentModelBox)
+    }
+  }
+  gen.appendChild(modeBox)
+  mountModeControls()
+
+  const runEnsure = vm.runInContext(ensureSrc, sandbox)
+  const runActive = vm.runInContext(activeSrc, sandbox)
+
+  // 1. Switch from Agent 模式 -> 图片生成 -> Seedream 5.0 Pro (must not hit Seedream 5.0 Flash)
+  const resPro = JSON.parse(await runEnsure({ mode: '图片生成', model: 'Seedream 5.0 Pro', ratio: '16:9', resolution: '2k', count: 2, timeoutMs: 5000 }))
+  assert.strictEqual(resPro.ok, true, 'switch to Seedream 5.0 Pro failed: ' + JSON.stringify(resPro))
+  assert.strictEqual(state.model, 'Seedream 5.0 Pro')
+  assert.strictEqual(activePopup, null, 'outside click must dismiss toolbar popover')
+  assert.strictEqual(promo.isConnected, true, 'promo popover must stay harmlessly ignored')
+
+  // 2. Switch from Agent 模式 -> 图片生成 -> Seedream 4.7 -> 3:4 · 2K · 6张
+  state.mode = 'Agent 模式'
+  modeBox.innerText = 'Agent 模式'
+  mountModeControls()
+  const cfg47 = { mode: '图片生成', model: 'Seedream 4.7', ratio: '3:4', resolution: '2k', count: 6, timeoutMs: 5000 }
+  const res47 = JSON.parse(await runEnsure(cfg47))
+  assert.strictEqual(res47.ok, true, 'Agent -> Seedream 4.7 failed: ' + JSON.stringify(res47))
+  assert.strictEqual(state.mode, '图片生成')
+  assert.strictEqual(state.model, 'Seedream 4.7')
+  assert.strictEqual(state.ratio, '3:4')
+  assert.strictEqual(state.res, '2K')
+  assert.strictEqual(state.count, 6)
+  assert.strictEqual(runActive(cfg47), true)
+  assert.strictEqual(activePopup, null)
+
+  // 3. Probe output caps starting from Agent 模式
+  state.mode = 'Agent 模式'
+  modeBox.innerText = 'Agent 模式'
+  state.model = 'Seedream 5.5'
+  state.res = '1.5K'
+  modelBox.innerText = 'Seedream 5.5'
+  ratioBtn.innerText = '智能比例 1.5K'
+  mountModeControls()
+
+  const caps = await vm.runInContext(probeSrc, sandbox)
+  assert.strictEqual(caps.ok, true, 'jimengOutputCapsProbeJS from Agent 模式 failed: ' + JSON.stringify(caps))
+  assert.strictEqual(caps.model, 'Seedream 4.7')
+  assert.strictEqual(caps.supportsAuto, true)
+  assert.strictEqual(caps.autoLabel, '智能比例')
+  assert.deepStrictEqual(Array.from(caps.resolutions), ['2K', '4K'])
+  assert.strictEqual(activePopup, null, 'probe must close toolbar popover via outside click')
+}
+
+async function testUploadDismissesPromoModalAndBypassesShowOpenFilePicker() {
+  const { sandbox, doc, body } = makeEnv('https://jimeng.jianying.com/ai-tool/generate/?type=image')
+  const gen = el('div', { attrs: { 'data-testid': 'dreamina.generator' }, width: 900, height: 140 })
+  body.appendChild(gen)
+  const realBox = el('div', { attrs: { role: 'textbox', 'aria-label': '提示词', contenteditable: 'true' }, width: 600, height: 48 })
+  gen.appendChild(realBox)
+
+  let fsaCalls = 0
+  let fallbackInputClicks = 0
+  const origShowOpenFilePicker = function showOpenFilePicker() {
+    fsaCalls++
+    return Promise.reject(Object.assign(new Error('Intercepted by Page.setInterceptFileChooserDialog()'), { name: 'AbortError' }))
+  }
+  sandbox.showOpenFilePicker = origShowOpenFilePicker
+
+  const refsBar = el('div', { attrs: { 'data-content-generator-references': 'true' }, width: 200, height: 64 })
+  const refItem0 = el('div', { className: 'reference-item-se7IKP', attrs: { 'data-index': '0' }, width: 48, height: 64 })
+  const uploadBtn = el('div', {
+    className: 'reference-upload-Jp_yFQ',
+    attrs: { role: 'button', 'aria-label': '上传参考', 'aria-busy': 'false' },
+    width: 56,
+    height: 70,
+    onClick: () => {
+      // Simulate Jimeng's live tu.*.js file picker: prefers window.showOpenFilePicker when callable, else falls back to <input type="file">
+      const picker = Reflect.get(sandbox, 'showOpenFilePicker')
+      if (typeof picker === 'function') {
+        picker()
+        return
+      }
+      fallbackInputClicks++
+      sandbox.__tulaiChooserOpened = true
+    },
+  })
+  refItem0.appendChild(uploadBtn)
+  refsBar.appendChild(refItem0)
+  gen.appendChild(refsBar)
+
+  // Blocking Arco/Lavie promo modal covering the upload button
+  const modalWrapper = el('div', { className: 'lv-modal-wrapper lv-modal-wrapper-align-center', width: 1200, height: 800 })
+  const modal = el('div', { className: 'lv-modal lv-modal-simple lv-modal-closable', text: '不只是更划算，更适合团队管理 会员4.2折起 立即抢购', width: 520, height: 320 })
+  const closeIcon = el('span', {
+    className: 'lv-modal-close-icon',
+    width: 24,
+    height: 24,
+    onClick: () => {
+      if (modalWrapper.parentElement) modalWrapper.parentElement.removeChild(modalWrapper)
+    },
+  })
+  // Simulate inline <span> with clientWidth=0 but valid bounding rect
+  closeIcon.clientWidth = 0
+  closeIcon.clientHeight = 0
+  closeIcon.getBoundingClientRect = () => ({ width: 24, height: 24, left: 600, top: 120 })
+  closeIcon.appendChild(el('svg', { attrs: { 'aria-label': '关闭' }, width: 16, height: 16 }))
+  modal.appendChild(closeIcon)
+  modalWrapper.appendChild(modal)
+  body.appendChild(modalWrapper)
+
+  doc.elementFromPoint = () => (modalWrapper.isConnected ? modalWrapper : uploadBtn)
+  sandbox.tulaiClick = (target) => {
+    if (target === uploadBtn && modalWrapper.isConnected) return Promise.resolve(false)
+    if (target && typeof target.click === 'function') target.click()
+    return Promise.resolve(true)
+  }
+
+  // 1. tulaiOpenUpload must dismiss blocking promo modal, bypass showOpenFilePicker, trigger <input type="file"> fallback, and restore showOpenFilePicker
+  const openRes = JSON.parse(await sandbox.tulaiOpenUpload())
+  assert.strictEqual(openRes.opened, true, 'tulaiOpenUpload must succeed after dismissing promo modal')
+  assert.strictEqual(modalWrapper.isConnected, false, 'promo modal must be dismissed')
+  assert.strictEqual(fsaCalls, 0, 'window.showOpenFilePicker must be suppressed during upload click')
+  assert.strictEqual(fallbackInputClicks, 1, 'Jimeng must fall back to <input type="file">')
+  assert.strictEqual(sandbox.showOpenFilePicker, origShowOpenFilePicker, 'window.showOpenFilePicker must be restored after upload click')
+
+  // 2. Login/captcha modal must NOT be dismissed, and showOpenFilePicker must still be restored on failure
+  const loginModal = el('div', { className: 'lv-modal-wrapper', width: 1200, height: 800 })
+  const loginInner = el('div', { className: 'lv-modal', text: '请先登录 扫码登录', width: 420, height: 320 })
+  loginInner.appendChild(el('span', {
+    className: 'lv-modal-close-icon',
+    width: 24,
+    height: 24,
+    onClick: () => { if (loginModal.parentElement) loginModal.parentElement.removeChild(loginModal) },
+  }))
+  loginModal.appendChild(loginInner)
+  body.appendChild(loginModal)
+  doc.elementFromPoint = () => (loginModal.isConnected ? loginModal : uploadBtn)
+  sandbox.tulaiClick = (target) => {
+    if (target === uploadBtn && loginModal.isConnected) return Promise.resolve(false)
+    if (target && typeof target.click === 'function') target.click()
+    return Promise.resolve(true)
+  }
+  let failed = false
+  try {
+    await sandbox.tulaiOpenUpload()
+  } catch (e) {
+    failed = /点击上传入口失败/.test(String(e && e.message))
+  }
+  assert.strictEqual(failed, true, 'protected login modal must not be bypassed')
+  assert.strictEqual(loginModal.isConnected, true, 'protected login modal must remain open')
+  assert.strictEqual(sandbox.showOpenFilePicker, origShowOpenFilePicker, 'window.showOpenFilePicker must be restored even when openUpload fails')
+
+  // 3. jimengEnsureConfigJS also dismisses blocking promo modal before interacting with toolbar
+  body.removeChild(loginModal)
+  const promoModal2 = el('div', { className: 'lv-modal-wrapper', width: 1200, height: 800 })
+  const promoInner2 = el('div', { className: 'lv-modal', text: '限时抢购 会员4.2折起', width: 500, height: 300 })
+  promoInner2.appendChild(el('span', {
+    className: 'lv-modal-close-icon',
+    width: 24,
+    height: 24,
+    onClick: () => { if (promoModal2.parentElement) promoModal2.parentElement.removeChild(promoModal2) },
+  }))
+  promoModal2.appendChild(promoInner2)
+  body.appendChild(promoModal2)
+
+  gen.appendChild(el('div', { attrs: { role: 'combobox', 'aria-label': '创作类型' }, text: '图片生成' }))
+  gen.appendChild(el('div', { attrs: { role: 'combobox', 'aria-label': '模型' }, text: 'Seedream 4.7' }))
+  gen.appendChild(el('button', { text: '智能 2K' }))
+  gen.appendChild(el('button', { attrs: { 'aria-label': '选择生成数量: 1' }, text: '1张' }))
+
+  const ensureSrc = extractGoBacktickConst(path.join(__dirname, '..', 'jimeng.go'), 'jimengEnsureConfigJS')
+  const runEnsure = vm.runInContext(ensureSrc, sandbox)
+  const ensureRes = JSON.parse(await runEnsure({ mode: '图片生成', model: 'Seedream 4.7', ratio: '智能', resolution: '2k', count: 1, timeoutMs: 3000 }))
+  assert.strictEqual(ensureRes.ok, true)
+  assert.strictEqual(promoModal2.isConnected, false, 'jimengEnsureConfigJS must dismiss blocking promo modal')
+}
+
+async function testHookInterceptsJimengXHRWithImageQueryParam() {
+  const cleanUrl1 = 'https://p3-dreamina-sign.byteimg.com/tos-cn-i-tb4s082cfz/clean_xhr_1.png?x-signature=c1'
+  const cleanUrl2 = 'https://p3-dreamina-sign.byteimg.com/tos-cn-i-tb4s082cfz/clean_xhr_2.png?x-signature=c2'
+  const outUrl1 = 'https://p3-dreamina-sign.byteimg.com/tos-cn-i-tb4s082cfz/out_xhr_1~tplv-tb4s082cfz-aigc_watermark.webp?x-signature=w1'
+  const outUrl2 = 'https://p3-dreamina-sign.byteimg.com/tos-cn-i-tb4s082cfz/out_xhr_2~tplv-tb4s082cfz-aigc_watermark.webp?x-signature=w2'
+  let pollStep = 0
+  const env = makeEnv(
+    'https://jimeng.jianying.com/ai-tool/generate/?type=image',
+    async (input, init) => {
+      const u = typeof input === 'string' ? input : input.url
+      const reqBody = init && init.body ? JSON.parse(init.body) : {}
+      if (u.includes('/mweb/v1/get_history_by_ids')) {
+        assert.strictEqual(reqBody.submit_ids[0], 'sub-only-1', 'must fall back to submit_ids when historyIds empty')
+        return {
+          ok: true,
+          headers: { get: () => 'application/json' },
+          clone() { return this },
+          json: async () => ({
+            ret: '0',
+            data: {
+              'sub-only-1': {
+                is_batch_parent: true,
+                child_history_list: [
+                  {
+                    status: 50,
+                    item_list: [
+                      {
+                        common_attr: { id: 'it-clean-1', cover_url_map: { origin: cleanUrl1 } },
+                        image: { large_images: [{ image_uri: 'tos/uri1', image_url: outUrl1 }] },
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          }),
+        }
+      }
+      if (u.includes('/lv/v1/editor/image/batch_get_url')) {
+        return {
+          ok: true,
+          headers: { get: () => 'application/json' },
+          clone() { return this },
+          json: async () => ({ BaseResp: { StatusCode: 0 }, data: [] }),
+        }
+      }
+      return { ok: true, headers: { get: () => 'application/json' }, clone() { return this }, json: async () => ({}) }
+    },
+    async ({ url }) => {
+      if (url.includes('/mweb/v1/aigc_draft/generate')) {
+        return {
+          headers: { 'content-type': 'application/json; charset=utf-8' },
+          json: {
+            ret: '0',
+            data: {
+              fail_code: 0,
+              aigc_data: {
+                history_record_id: '0',
+                submit_id: 'sub-999',
+              },
+            },
+          },
+        }
+      }
+      if (url.includes('/mweb/v1/get_history_by_ids')) {
+        pollStep++
+        if (pollStep === 1) {
+          return {
+            responseType: 'json',
+            headers: { 'content-type': 'application/json; charset=utf-8' },
+            json: {
+              ret: '0',
+              data: {
+                'sub-999': {
+                  history_record_id: 'hist-real-1',
+                  submit_id: 'sub-999',
+                  status: 20,
+                  item_list: [],
+                },
+              },
+            },
+          }
+        }
+        return {
+          responseType: 'json',
+          headers: { 'content-type': 'application/json; charset=utf-8' },
+          json: {
+            ret: '0',
+            data: {
+              'hist-real-1': {
+                history_record_id: 'hist-real-1',
+                is_batch_parent: true,
+                status: 50,
+                item_list: [],
+                child_history_list: [
+                  {
+                    status: 50,
+                    item_list: [
+                      {
+                        common_attr: { id: 'it-1', cover_width: 1536, cover_height: 2048 },
+                        image: { large_images: [{ image_uri: 'tos/uri1', image_url: outUrl1 }] },
+                      },
+                      {
+                        common_attr: { id: 'it-2', cover_width: 1536, cover_height: 2048 },
+                        image: { large_images: [{ image_uri: 'tos/uri2', image_url: outUrl2 }] },
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          },
+        }
+      }
+      return { json: { ret: '0' } }
+    },
+  )
+
+  const gen = el('div', { attrs: { 'data-testid': 'dreamina.generator' }, width: 900, height: 140 })
+  gen.appendChild(el('div', { attrs: { role: 'textbox', 'aria-label': '提示词', contenteditable: 'true' }, width: 600, height: 48 }))
+  env.body.appendChild(gen)
+  env.sandbox.__tulaiMarkTask()
+
+  // Live Jimeng URL carries `babi_param={"scenario":"image_video_generation"}` which contains "image" twice!
+  const xGen = new env.sandbox.XMLHttpRequest()
+  xGen.open('POST', 'https://jimeng.jianying.com/mweb/v1/aigc_draft/generate?aid=513695&babi_param=%7B%22scenario%22%3A%22image_video_generation%22%7D')
+  xGen.send(JSON.stringify({ submit_id: 'sub-999' }))
+  await new Promise((r) => setTimeout(r, 15))
+  assert.strictEqual(env.sandbox.__tulaiJimengTurn.submitted, true, 'XHR generate with babi_param=image must mark submitted=true')
+  assert.deepStrictEqual(Array.from(env.sandbox.__tulaiJimengTurn.submitIds), ['sub-999'])
+  assert.deepStrictEqual(Array.from(env.sandbox.__tulaiJimengTurn.historyIds), [], 'history_record_id="0" must be ignored')
+
+  // First XHR poll (responseType='json', keyed by submit_id, status=20)
+  const xPoll1 = new env.sandbox.XMLHttpRequest()
+  xPoll1.open('POST', 'https://jimeng.jianying.com/mweb/v1/get_history_by_ids?aid=513695')
+  xPoll1.send(JSON.stringify({ submit_ids: ['sub-999'] }))
+  await new Promise((r) => setTimeout(r, 15))
+  assert.deepStrictEqual(Array.from(env.sandbox.__tulaiJimengTurn.historyIds), ['hist-real-1'], 'must learn real history_record_id from matched poll record')
+  const live1 = env.sandbox.__tulaiLiveImages()
+  assert.strictEqual(live1.busy, true)
+  assert.strictEqual(live1.done, false)
+
+  // Second XHR poll (is_batch_parent + child_history_list + cover_width/cover_height fallback)
+  const xPoll2 = new env.sandbox.XMLHttpRequest()
+  xPoll2.open('POST', 'https://jimeng.jianying.com/mweb/v1/get_history_by_ids?aid=513695')
+  xPoll2.send(JSON.stringify({ history_ids: ['hist-real-1'] }))
+  await new Promise((r) => setTimeout(r, 15))
+  const live2 = env.sandbox.__tulaiLiveImages()
+  assert.strictEqual(live2.busy, false)
+  assert.strictEqual(live2.done, true)
+  assert.deepStrictEqual(Array.from(live2.images, (x) => x.url), [outUrl1, outUrl2])
+  assert.strictEqual(live2.images[0].w, 1536)
+  assert.strictEqual(live2.images[0].h, 2048)
+
+  // __tulaiJimengResolveClean with only submitIds + is_batch_parent
+  env.sandbox.__tulaiJimengTurn.historyIds.length = 0
+  env.sandbox.__tulaiJimengTurn.submitIds.length = 0
+  env.sandbox.__tulaiJimengTurn.submitIds.push('sub-only-1')
+  const cleanRes = JSON.parse(await env.sandbox.__tulaiJimengResolveClean())
+  assert.strictEqual(cleanRes.byIndex[0], cleanUrl1)
+
+  // fail_code != 0 on XHR generate fails tulaiSendPrompt early with attempted=false
+  const failEnv = makeEnv(
+    'https://jimeng.jianying.com/ai-tool/generate/?type=image',
+    null,
+    async ({ url }) => {
+      if (url.includes('/mweb/v1/aigc_draft/generate')) {
+        return {
+          headers: { 'content-type': 'application/json; charset=utf-8' },
+          json: { ret: '0', data: { fail_code: 4001, fail_starling_message: '今日生成额度已用完' } },
+        }
+      }
+      return { json: { ret: '0' } }
+    },
+  )
+  const fGen = el('div', { attrs: { 'data-testid': 'dreamina.generator' }, width: 900, height: 140 })
+  const fBox = el('div', { attrs: { role: 'textbox', 'aria-label': '提示词', contenteditable: 'true' }, text: '测试', width: 600, height: 48 })
+  const fSubmit = el('button', {
+    attrs: { 'data-testid': 'dreamina.generator.submit', 'data-generator-submit-available': 'true' },
+    width: 36,
+    height: 36,
+    onClick: () => {
+      const x = new failEnv.sandbox.XMLHttpRequest()
+      x.open('POST', 'https://jimeng.jianying.com/mweb/v1/aigc_draft/generate?aid=513695&babi_param=%7B%22scenario%22%3A%22image_video_generation%22%7D')
+      x.send('{}')
+    },
+  })
+  fGen.appendChild(fBox)
+  fGen.appendChild(fSubmit)
+  failEnv.body.appendChild(fGen)
+  failEnv.sandbox.__tulaiMarkTask()
+  assert.strictEqual(failEnv.sandbox.tulaiMarkComposer(), true)
+  const tStart = Date.now()
+  const sendFail = JSON.parse(await failEnv.sandbox.tulaiSendPrompt())
+  assert.ok(Date.now() - tStart < 3000, 'tulaiSendPrompt must fail fast instead of hanging 15s on API error')
+  assert.strictEqual(sendFail.attempted, false)
+  assert.ok(sendFail.error.includes('今日生成额度已用完'), 'got error: ' + sendFail.error)
+
+  // status 10 and nested task.status 40 both map to failed / error-reply
+  for (const [stCode, useTask] of [[10, false], [40, true]]) {
+    const stEnv = makeEnv('https://jimeng.jianying.com/ai-tool/generate/?type=image', null, async ({ url }) => {
+      if (url.includes('/mweb/v1/aigc_draft/generate')) {
+        return { json: { ret: '0', data: { aigc_data: { history_record_id: 'h-fail' } } } }
+      }
+      const rec = useTask
+        ? { task: { status: stCode, fail_msg: '敏感内容被拦截' }, item_list: [] }
+        : { status: stCode, fail_msg: '生成任务异常终止', item_list: [] }
+      return { json: { ret: '0', data: { 'h-fail': rec } } }
+    })
+    stEnv.sandbox.__tulaiMarkTask()
+    const xg = new stEnv.sandbox.XMLHttpRequest()
+    xg.open('POST', 'https://jimeng.jianying.com/mweb/v1/aigc_draft/generate')
+    xg.send('{}')
+    await new Promise((r) => setTimeout(r, 10))
+    const xp = new stEnv.sandbox.XMLHttpRequest()
+    xp.open('POST', 'https://jimeng.jianying.com/mweb/v1/get_history_by_ids')
+    xp.send('{}')
+    await new Promise((r) => setTimeout(r, 10))
+    const liveErr = stEnv.sandbox.__tulaiLiveImages()
+    assert.strictEqual(liveErr.reason, 'error-reply', 'status ' + stCode + ' must produce error-reply')
+    assert.strictEqual(stEnv.sandbox.__tulaiJimengTurn.failed, true)
+  }
+}
+
+async function testJimengDOMFallbackInsidePromptTriggerWrapper() {
+  const { sandbox, body, location } = makeEnv('https://jimeng.jianying.com/ai-tool/generate/?type=agentic')
+  const gen = el('div', { attrs: { 'data-testid': 'dreamina.generator' }, width: 900, height: 140 })
+  gen.appendChild(el('div', { attrs: { role: 'textbox', 'aria-label': '提示词', contenteditable: 'true' }, width: 600, height: 48 }))
+  // Image inside generator must be ignored
+  gen.appendChild(el('img', { src: 'https://p3-dreamina-sign.byteimg.com/tos/gen_noise.png', width: 200, height: 200, naturalWidth: 512, naturalHeight: 512 }))
+  body.appendChild(gen)
+
+  // Non-image query type must fail __tulaiChatReady with why='url'
+  const agenticReady = sandbox.__tulaiChatReady()
+  assert.strictEqual(agenticReady.ready, false)
+  assert.ok(agenticReady.why.split(',').includes('url'), 'expected why=url on ?type=agentic: ' + JSON.stringify(agenticReady))
+
+  location.href = 'https://jimeng.jianying.com/ai-tool/generate/?type=image'
+  const imgReady = sandbox.__tulaiChatReady()
+  assert.strictEqual(imgReady.ready, true, 'expected ready=true on ?type=image: ' + JSON.stringify(imgReady))
+
+  sandbox.__tulaiMarkTask()
+
+  // New result card wrapped inside loading-prompt-trigger-* (class contains "prompt-")
+  const promptTrigger = el('div', { className: 'loading-prompt-trigger-abc prompt-trigger-def', width: 600, height: 400 })
+  const recordWrap = el('div', { className: 'image-record-container-zIhxEN', width: 580, height: 380 })
+  const recordContent = el('div', { className: 'image-record-content-wNUkhc', width: 580, height: 360 })
+  const card = el('div', { className: 'image-card-container-x0UuDY', width: 320, height: 420 })
+  const genImg = el('img', {
+    src: 'https://p3-dreamina-sign.byteimg.com/tos-cn-i-tb4s082cfz/dom_generated_1.png?x-signature=dom1',
+    attrs: { loading: 'lazy' },
+    width: 320,
+    height: 420,
+    naturalWidth: 1024,
+    naturalHeight: 1365,
+  })
+  genImg.loading = 'lazy'
+  card.appendChild(genImg)
+
+  // Download button icon/thumb inside card must still be excluded
+  const dlBtn = el('button', { attrs: { 'aria-label': '下载原图' }, width: 32, height: 32 })
+  dlBtn.appendChild(el('img', { src: 'https://p3-dreamina-sign.byteimg.com/tos/dl_btn.png', width: 200, height: 200, naturalWidth: 200, naturalHeight: 200 }))
+  card.appendChild(dlBtn)
+
+  // Prompt-tooltip reference thumbnail must still be excluded
+  const tooltipRef = el('div', { className: 'prompt-tooltip-content-xyz', width: 200, height: 140 })
+  tooltipRef.appendChild(el('img', { src: 'https://p3-dreamina-sign.byteimg.com/tos/ref_thumb.png', width: 128, height: 128, naturalWidth: 512, naturalHeight: 512 }))
+  promptTrigger.appendChild(tooltipRef)
+
+  recordContent.appendChild(card)
+  recordWrap.appendChild(recordContent)
+  promptTrigger.appendChild(recordWrap)
+  body.appendChild(promptTrigger)
+
+  const domLive = sandbox.__tulaiLiveImages()
+  assert.strictEqual(domLive.done, true, 'DOM result inside loading-prompt-trigger must set done=true')
+  assert.strictEqual(genImg.loading, 'eager', 'lazy result image must be flipped to eager')
+  assert.deepStrictEqual(
+    Array.from(domLive.images, (x) => x.url),
+    ['https://p3-dreamina-sign.byteimg.com/tos-cn-i-tb4s082cfz/dom_generated_1.png?x-signature=dom1'],
+  )
+
+  // Active DOM loading containers outside generator must keep busy=true
+  const loader1 = el('div', { className: 'loading-container-a1b2', width: 160, height: 160 })
+  body.appendChild(loader1)
+  assert.strictEqual(sandbox.__tulaiLiveImages().busy, true, 'loading-container-* must set busy=true')
+  body.removeChild(loader1)
+
+  const badge = el('div', { className: 'progress-badge-c3d4', width: 72, height: 24 })
+  body.appendChild(badge)
+  assert.strictEqual(sandbox.__tulaiLiveImages().busy, true, 'progress-badge-* must set busy=true')
+  body.removeChild(badge)
+  assert.strictEqual(sandbox.__tulaiLiveImages().busy, false)
+}
+
 ;(async () => {
   await testComposerIgnoresSizerAndHandlesSixRefs()
   await testHookInterceptsJimengAPIForSixImagesAndFaults()
+  await testHookInterceptsJimengXHRWithImageQueryParam()
+  await testJimengDOMFallbackInsidePromptTriggerWrapper()
   await testEnsureConfigSelectsToolbarParamsAndSkipsWhenMatched()
+  await testEnsureConfigAndCapsFromAgentModeWithPromoAndOutsideClick()
+  await testUploadDismissesPromoModalAndBypassesShowOpenFilePicker()
   console.log('jimeng_dom_test.js: all checks passed')
 })().catch((err) => {
   console.error(err)

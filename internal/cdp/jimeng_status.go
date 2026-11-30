@@ -603,6 +603,7 @@ const jimengProbeTargetCostJS = `(async () => {
 		const pattern = escapeRe(want).replace(/\s+/g, '\\s+');
 		return new RegExp('(?:^|[^a-z0-9.])' + pattern + '(?:$|[^a-z0-9.])', 'i').test(clean);
 	};
+	const classStr = (el) => String((el && ((el.className && el.className.baseVal) || el.className)) || '');
 	const shown = (el) => {
 		if (!el || !el.isConnected || !el.getBoundingClientRect) return false;
 		if (el.closest && el.closest('[aria-hidden="true"],[data-generator-preview-ignore="true"],[class*="prompt-editor-sizer"]')) return false;
@@ -616,13 +617,45 @@ const jimengProbeTargetCostJS = `(async () => {
 		const st = getComputedStyle(el);
 		return st.pointerEvents !== 'none' && !el.disabled && el.getAttribute('aria-disabled') !== 'true';
 	};
-	const openPopups = () => Array.from(document.querySelectorAll('.lv-select-popup,.lv-popover-inner-content,[role="listbox"]')).filter(shown);
+	const findGen = () => document.querySelector('[data-testid="dreamina.generator"]');
+	const isToolbarPopup = (el) => {
+		if (!shown(el)) return false;
+		const cls = classStr(el);
+		const role = el.getAttribute ? el.getAttribute('role') : '';
+		if (/\blv-select-popup\b/.test(cls) || role === 'listbox') return true;
+		if (/\blv-popover-inner-content\b/.test(cls) || role === 'dialog') {
+			if (el.querySelector && el.querySelector('input[type="radio"]')) return true;
+			const txt = norm(el.innerText || el.textContent);
+			return /画面比例|选择生成数量|生成数量/.test(txt);
+		}
+		return false;
+	};
+	const openPopups = () => Array.from(document.querySelectorAll('.lv-select-popup,.lv-popover-inner-content,[role="listbox"],[role="dialog"]')).filter(isToolbarPopup);
 	const closePopups = async () => {
 		if (!openPopups().length) return;
 		try { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); } catch (e) {}
-		for (let i = 0; i < 6 && openPopups().length; i++) await sleep(25);
+		for (let i = 0; i < 2 && openPopups().length; i++) await sleep(25);
+		if (openPopups().length) {
+			const gen = findGen();
+			const neutral = (gen && gen.querySelector && gen.querySelector('[role="textbox"][aria-label="提示词"]')) || (typeof document !== 'undefined' ? document.body : null);
+			if (neutral) {
+				try {
+					const r = neutral.getBoundingClientRect ? neutral.getBoundingClientRect() : { left: 0, top: 0, width: 0, height: 0 };
+					const opts = { bubbles: true, cancelable: true, button: 0, buttons: 1, clientX: r.left + Math.min(20, r.width / 2), clientY: r.top + Math.min(20, r.height / 2) };
+					if (typeof PointerEvent === 'function') {
+						neutral.dispatchEvent(new PointerEvent('pointerdown', Object.assign({ pointerId: 1, pointerType: 'mouse', isPrimary: true }, opts)));
+					}
+					if (typeof MouseEvent === 'function') neutral.dispatchEvent(new MouseEvent('mousedown', opts));
+					if (typeof PointerEvent === 'function') {
+						neutral.dispatchEvent(new PointerEvent('pointerup', Object.assign({ pointerId: 1, pointerType: 'mouse', isPrimary: true }, opts)));
+					}
+					if (typeof MouseEvent === 'function') neutral.dispatchEvent(new MouseEvent('mouseup', opts));
+					if (typeof neutral.click === 'function') neutral.click();
+				} catch (e) {}
+				for (let j = 0; j < 8 && openPopups().length; j++) await sleep(25);
+			}
+		}
 	};
-	const findGen = () => document.querySelector('[data-testid="dreamina.generator"]');
 	const findCombobox = (gen, ariaLabel) => {
 		if (!gen) return null;
 		return Array.from(gen.querySelectorAll('[role="combobox"]')).find((el) => shown(el) && norm(el.getAttribute('aria-label')) === ariaLabel) || null;
@@ -660,14 +693,33 @@ const jimengProbeTargetCostJS = `(async () => {
 		}
 		return 0;
 	};
+	const optionLabelOf = (opt) => {
+		if (!opt) return '';
+		if (opt.querySelector) {
+			const mainLbl = opt.querySelector('[class*="option-main-"] [class*="option-label-"]');
+			if (mainLbl) {
+				const mt = norm(mainLbl.innerText || mainLbl.textContent);
+				if (mt) return mt;
+			}
+		}
+		if (opt.querySelectorAll) {
+			const cands = Array.from(opt.querySelectorAll('[class*="option-label-"]'));
+			for (const c of cands) {
+				if (/(?:^|\s)option-label-/.test(classStr(c))) {
+					const ct = norm(c.innerText || c.textContent);
+					if (ct) return ct;
+				}
+			}
+		}
+		return norm(opt.innerText || opt.textContent);
+	};
 	const findSelectOption = (wantText, matchFn) => {
 		const wantLow = norm(wantText).toLowerCase();
 		const popups = Array.from(document.querySelectorAll('.lv-select-popup,[role="listbox"]')).filter(shown);
 		for (let p = popups.length - 1; p >= 0; p--) {
 			const opts = Array.from(popups[p].querySelectorAll('li[role="option"],[role="option"]')).filter(visible);
 			const hit = opts.find((opt) => {
-				const lblEl = opt.querySelector && opt.querySelector('[class*="option-label-"]');
-				const lbl = norm(lblEl ? (lblEl.innerText || lblEl.textContent) : (opt.innerText || opt.textContent));
+				const lbl = optionLabelOf(opt);
 				return matchFn ? matchFn(lbl) : (lbl.toLowerCase() === wantLow || lbl.toLowerCase().indexOf(wantLow) >= 0);
 			});
 			if (hit) return hit;
@@ -675,11 +727,11 @@ const jimengProbeTargetCostJS = `(async () => {
 		return null;
 	};
 
-	const deadline = Date.now() + 4200;
+	const deadline = Date.now() + 5200;
 	let gen = null;
 	while (Date.now() < deadline) {
 		gen = findGen();
-		if (gen && findCombobox(gen, '模型')) break;
+		if (gen && (findCombobox(gen, '创作类型') || findCombobox(gen, '模型'))) break;
 		await sleep(50);
 	}
 	if (!gen) return { ok: false, creditCost: 0, model: '', resolution: '' };
@@ -689,11 +741,12 @@ const jimengProbeTargetCostJS = `(async () => {
 	let switchedAt = 0;
 
 	const ensureBox = async (ariaLabel, wantText, matchFn) => {
-		const box = findCombobox(gen, ariaLabel);
+		const box = findCombobox(findGen(), ariaLabel);
 		if (!box) return false;
 		const cur = norm(box.innerText || box.textContent);
 		if (matchFn ? matchFn(cur) : cur.indexOf(wantText) >= 0) return true;
 		await closePopups();
+		try { if (typeof box.scrollIntoView === 'function') box.scrollIntoView({ block: 'center', inline: 'nearest' }); } catch (e) {}
 		box.click();
 		let opt = null;
 		const openUntil = Math.min(deadline, Date.now() + 1200);
@@ -706,12 +759,13 @@ const jimengProbeTargetCostJS = `(async () => {
 			await closePopups();
 			return false;
 		}
+		try { if (typeof opt.scrollIntoView === 'function') opt.scrollIntoView({ block: 'center', inline: 'nearest' }); } catch (e) {}
 		opt.click();
 		switched = true;
 		switchedAt = Date.now();
 		const confirmUntil = Math.min(deadline, Date.now() + 1200);
 		while (Date.now() < confirmUntil) {
-			const again = findCombobox(gen, ariaLabel);
+			const again = findCombobox(findGen(), ariaLabel);
 			const nowTxt = again ? norm(again.innerText || again.textContent) : '';
 			if (matchFn ? matchFn(nowTxt) : nowTxt.indexOf(wantText) >= 0) {
 				await closePopups();
@@ -723,40 +777,56 @@ const jimengProbeTargetCostJS = `(async () => {
 		return false;
 	};
 
-	if (findCombobox(gen, '创作类型')) {
+	if (findCombobox(findGen(), '创作类型')) {
 		if (!(await ensureBox('创作类型', targetMode))) {
-			return { ok: false, creditCost: 0, model: norm((findCombobox(gen, '模型') || {}).innerText), resolution: readRes(gen) };
+			const curGen = findGen();
+			return { ok: false, creditCost: 0, model: norm((findCombobox(curGen, '模型') || {}).innerText), resolution: readRes(curGen) };
 		}
 	}
+	const modelWaitUntil = Math.min(deadline, Date.now() + 2000);
+	while (!findCombobox(findGen(), '模型') && Date.now() < modelWaitUntil) {
+		await sleep(40);
+	}
 	if (!(await ensureBox('模型', targetModel, modelMatchesTarget))) {
-		return { ok: false, creditCost: 0, model: norm((findCombobox(gen, '模型') || {}).innerText), resolution: readRes(gen) };
+		const curGen = findGen();
+		return { ok: false, creditCost: 0, model: norm((findCombobox(curGen, '模型') || {}).innerText), resolution: readRes(curGen) };
+	}
+
+	if (switched && !findRatioBtn(findGen())) {
+		const ratioWaitUntil = Math.min(deadline, Date.now() + 1500);
+		while (!findRatioBtn(findGen()) && Date.now() < ratioWaitUntil) {
+			await sleep(40);
+		}
 	}
 
 	// 若当前分辨率不是目标分辨率（2K），切换到 2K 再读价。
+	gen = findGen();
 	const curRes = readRes(gen);
 	if (curRes && curRes.toLowerCase() !== targetRes.toLowerCase()) {
 		const rBtn = findRatioBtn(gen);
 		if (rBtn) {
 			await closePopups();
+			try { if (typeof rBtn.scrollIntoView === 'function') rBtn.scrollIntoView({ block: 'center', inline: 'nearest' }); } catch (e) {}
 			rBtn.click();
 			let pop = null;
 			const openUntil = Math.min(deadline, Date.now() + 1200);
 			while (Date.now() < openUntil) {
-				pop = Array.from(document.querySelectorAll('.lv-popover-inner-content,[role="dialog"]')).find((p) => shown(p) && p.querySelector('input[type="radio"]')) || null;
+				pop = Array.from(document.querySelectorAll('.lv-popover-inner-content,[role="dialog"]')).find((p) => shown(p) && p.querySelector && p.querySelector('input[type="radio"]')) || null;
 				if (pop) break;
 				await sleep(30);
 			}
 			if (pop) {
 				const inputs = Array.from(pop.querySelectorAll('input[type="radio"]'));
-				const resInp = inputs.find((inp) => String(inp.value || inp.getAttribute('value') || '').toLowerCase() === targetRes.toLowerCase());
+				const resInp = inputs.find((inp) => String(inp.value || (inp.getAttribute && inp.getAttribute('value')) || '').toLowerCase() === targetRes.toLowerCase());
 				if (resInp && !resInp.checked) {
 					const target = (resInp.closest && resInp.closest('label')) || resInp;
+					try { if (typeof target.scrollIntoView === 'function') target.scrollIntoView({ block: 'center', inline: 'nearest' }); } catch (e) {}
 					target.click();
 					switched = true;
 					switchedAt = Date.now();
 					const confirmUntil = Math.min(deadline, Date.now() + 1000);
 					while (Date.now() < confirmUntil) {
-						if (readRes(gen).toLowerCase() === targetRes.toLowerCase()) break;
+						if (readRes(findGen()).toLowerCase() === targetRes.toLowerCase()) break;
 						await sleep(30);
 					}
 				}
@@ -765,6 +835,7 @@ const jimengProbeTargetCostJS = `(async () => {
 		}
 	}
 
+	gen = findGen();
 	const finalModel = norm((findCombobox(gen, '模型') || {}).innerText);
 	const finalRes = readRes(gen);
 	if (!modelMatchesTarget(finalModel) || (finalRes && finalRes.toLowerCase() !== targetRes.toLowerCase())) {
@@ -775,7 +846,7 @@ const jimengProbeTargetCostJS = `(async () => {
 	let lastCost = 0;
 	let stableAt = 0;
 	while (Date.now() < deadline) {
-		const c = readPriceCost(gen);
+		const c = readPriceCost(findGen());
 		const now = Date.now();
 		if (c > 0) {
 			if (!switched) {

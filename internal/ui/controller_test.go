@@ -15,6 +15,7 @@ import (
 
 	"github.com/xxww0098/tulai/internal/browser"
 	"github.com/xxww0098/tulai/internal/cdp"
+	"github.com/xxww0098/tulai/internal/fingerprint"
 	"github.com/xxww0098/tulai/internal/logging"
 	"github.com/xxww0098/tulai/internal/provider"
 	"github.com/xxww0098/tulai/internal/store"
@@ -222,7 +223,6 @@ func TestControllerSettingsRoundTrip(t *testing.T) {
 	setProviderSettingBridge(provider.Doubao, "dailyCap", "15")
 	setProviderSettingBridge(provider.Doubao, "concurrencyAuto", "true")
 	setProviderSettingBridge(provider.Doubao, "concurrencyMax", "4")
-	setSettingFieldBridge("removeWatermark", "true")
 	setSettingFieldBridge("proxyCustom", "true")
 	setSettingFieldBridge("proxyUrl", "http://127.0.0.1:7890")
 	setSettingFieldBridge("dotMatrixEffect", "snowflakes")
@@ -242,9 +242,6 @@ func TestControllerSettingsRoundTrip(t *testing.T) {
 	if !reloaded.concurrencyAutoFor(provider.NameDoubao) || reloaded.concurrencyMaxFor(provider.NameDoubao) != 4 || reloaded.taskConcurrency() != 4 {
 		t.Fatalf("concurrency = (%v, %v, task=%d)", reloaded.concurrencyAutoFor(provider.NameDoubao), reloaded.concurrencyMaxFor(provider.NameDoubao), reloaded.taskConcurrency())
 	}
-	if !reloaded.removeWatermark {
-		t.Fatal("removeWatermark = false, want true")
-	}
 	if !reloaded.proxyCustom || reloaded.proxyURL != "http://127.0.0.1:7890" {
 		t.Fatalf("proxy = (%v, %q)", reloaded.proxyCustom, reloaded.proxyURL)
 	}
@@ -255,7 +252,7 @@ func TestControllerSettingsRoundTrip(t *testing.T) {
 	SetTestApp(reloaded)
 	s := getSettingsStateBridge()
 	dCfg := s.Providers[string(provider.Doubao)]
-	if dCfg.DailyCap != 15 || dCfg.ConcurrencyMax != 4 || !s.RemoveWatermark || !s.ProxyCustom || s.ProxyURL != "http://127.0.0.1:7890" || s.DotMatrixEffect != "snowflakes" {
+	if dCfg.DailyCap != 15 || dCfg.ConcurrencyMax != 4 || !s.ProxyCustom || s.ProxyURL != "http://127.0.0.1:7890" || s.DotMatrixEffect != "snowflakes" {
 		t.Fatalf("settings DTO mismatch: %+v", s)
 	}
 	sh := getShellStateBridge()
@@ -504,25 +501,6 @@ func TestDoubaoAndQianwenWorkspacesDoNotShareSourcesOrResults(t *testing.T) {
 	wbDReload := getWorkbenchStateBridge()
 	if !wbDReload.EnabledProviders[string(provider.Doubao)] || wbDReload.SourcesTotal != 1 || wbDReload.Sources[0].Path != doubaoSrc || wbDReload.DoneCount != 0 || wbDReload.Prompts != "豆包专属洗图要求" {
 		t.Fatalf("reloaded doubao workspace mismatch: sources=%+v done=%+v prompt=%q", wbDReload.Sources, wbDReload.DoneTiles, wbDReload.Prompts)
-	}
-}
-
-func TestTaskOptionsRemoveWatermarkSharedAcrossAllModes(t *testing.T) {
-	for _, enabled := range []bool{false, true} {
-		for _, tc := range []struct {
-			name string
-			page int
-		}{
-			{name: "wash", page: pageWash},
-			{name: "free", page: pageHome},
-			{name: "fission", page: pageFission},
-		} {
-			a := &App{tab: tc.page, statePage: tc.page, removeWatermark: enabled}
-			opts := a.taskOptions([]string{"千问"}, []string{"测试"}, nil)
-			if opts.RemoveWatermark != enabled {
-				t.Fatalf("mode=%s enabled=%v: opts.RemoveWatermark = %v, want %v", tc.name, enabled, opts.RemoveWatermark, enabled)
-			}
-		}
 	}
 }
 
@@ -1241,5 +1219,52 @@ func TestSetSettingFieldEmitsBrowsersForAllProviders(t *testing.T) {
 	svc.SetSettingField(context.Background(), "numPrefix", "p-")
 	if topics := drainTopics(); slices.Contains(topics, "browsers") {
 		t.Fatalf("SetSettingField(numPrefix) unexpectedly emitted browsers: %v", topics)
+	}
+}
+
+func TestIsClosedBrowserErrorAndDrawerLaunchFormatting(t *testing.T) {
+	if isClosedBrowserError(&fingerprint.ProfileInUseError{Summary: "该账号资料正在被占用"}) {
+		t.Fatal("ErrProfileInUse must not be classified as user-closed browser window")
+	}
+	rawExit21 := fmt.Errorf("启动 Fingerprint: browserType.launchPersistentContext: Target page, context or browser has been closed Browser logs: <launching> chrome.exe --user-data-dir=C:\\p [pid=1] <process did exit: exitCode=21, signal=null>")
+	if isClosedBrowserError(rawExit21) {
+		t.Fatal("launchPersistentContext exitCode=21 must not be classified as user-closed browser window")
+	}
+	if !isClosedBrowserError(fmt.Errorf("Target page, context or browser has been closed")) {
+		t.Fatal("ordinary closed-browser error should match isClosedBrowserError")
+	}
+
+	gotProfileErr := formatDrawerLaunchError(&fingerprint.ProfileInUseError{Summary: "该账号资料正被占用", Detail: "raw detail"})
+	if gotProfileErr != "该账号资料正被占用" {
+		t.Fatalf("formatDrawerLaunchError(ProfileInUseError) = %q", gotProfileErr)
+	}
+	rawCrash := fmt.Errorf("启动 Fingerprint: browserType.launchPersistentContext: Target page, context or browser has been closed\nBrowser logs:\n<launching> C:\\chrome.exe --flag\n<process did exit: exitCode=127, signal=null>")
+	gotCrash := formatDrawerLaunchError(rawCrash)
+	if strings.Contains(gotCrash, "--flag") || !strings.Contains(gotCrash, "exitCode=127") || !strings.Contains(gotCrash, "详情见运行日志") {
+		t.Fatalf("formatDrawerLaunchError(crash) = %q", gotCrash)
+	}
+}
+
+func TestAppShutdownStopsEngineAndManagerCleanly(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(filepath.Join(dir, "config.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	bm := browser.NewManagerWithConfig(dir)
+	eng := tasks.NewEngine(st, bm, nil, dir)
+	a := NewApp(st, bm, eng, dir)
+	a.StartActor()
+
+	done := make(chan struct{})
+	go func() {
+		a.shutdown(nil, nil)
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("App.shutdown hung")
 	}
 }

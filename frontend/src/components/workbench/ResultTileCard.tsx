@@ -317,7 +317,7 @@ export const ResultTileCard = memo(
               )}
             >
               {live ? (
-                <GenerationStageCard tile={tile} queued={kind === "queued"} />
+                <GenerationStageCard tile={tile} />
               ) : isIssueWithoutOutput ? (
                 <DotMatrixImageBox
                   status="error"

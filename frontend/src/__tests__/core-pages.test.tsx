@@ -253,7 +253,6 @@ function makeSettingsState(overrides: Partial<SettingsStateDTO> = {}): SettingsS
     downloadConc: 4,
     downloadRetries: 1,
     downloadRateKb: 0,
-    removeWatermark: true,
     autoDeleteHistory: false,
     providers: buildDefaultProviderSettings({
       doubao: { concurrencyAuto: true, concurrencyMax: 3, dailyCap: 50 },

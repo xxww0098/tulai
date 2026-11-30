@@ -125,8 +125,7 @@ type Options struct {
 	OutputPath         string
 	OutputSize         OutputSize
 	RepeatCount        int    // 自由生图每条提示词或每张参考图的生成次数（<=1 视为 1）
-	RemoveWatermark    bool   // 千问另存去水印版本，保留原图
-	AutoDeleteHistory  bool // 确认保存结果后自动删除本次平台聊天记录（发送未确认/失败不删）
+	AutoDeleteHistory  bool   // 确认保存结果后自动删除本次平台聊天记录（发送未确认/失败不删）
 	DailyCap           int
 	DailyCaps          map[string]int // 按供应商设置每个账号的每日上限；缺省或非正数用 DailyCap
 	RiskyWords         []string

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/xxww0098/tulai/internal/cdp"
+	"github.com/xxww0098/tulai/internal/logging"
 )
 
 const (
@@ -110,6 +111,20 @@ type jimengConfigArgs struct {
 const jimengEnsureConfigJS = `(async (cfg) => {
 	function norm(v) { return String(v || '').replace(/\s+/g, ' ').trim(); }
 	function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+	function classStr(el) {
+		return String((el && ((el.className && el.className.baseVal) || el.className)) || '');
+	}
+	function escapeRe(s) {
+		return String(s || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+	}
+	function textMatchesToken(text, want) {
+		var clean = norm(text).toLowerCase();
+		var target = norm(want).toLowerCase();
+		if (!clean || !target) return false;
+		if (clean === target) return true;
+		var pat = escapeRe(target).replace(/\s+/g, '\\s+');
+		return new RegExp('(?:^|[^a-z0-9.])' + pat + '(?:$|[^a-z0-9.])', 'i').test(clean);
+	}
 	function shown(el) {
 		if (!el || !el.isConnected) return false;
 		if (el.closest && el.closest('[aria-hidden="true"],[data-generator-preview-ignore="true"],[class*="prompt-editor-sizer"]')) return false;
@@ -125,7 +140,7 @@ const jimengEnsureConfigJS = `(async (cfg) => {
 	}
 	async function press(el) {
 		if (!el || !el.isConnected) return false;
-		try { if (typeof el.scrollIntoView === 'function') el.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } catch (e) {}
+		try { if (typeof el.scrollIntoView === 'function') el.scrollIntoView({ block: 'center', inline: 'nearest' }); } catch (e) {}
 		if (typeof window.tulaiClick === 'function') {
 			try { if (await window.tulaiClick(el)) return true; } catch (e) {}
 		}
@@ -146,28 +161,71 @@ const jimengEnsureConfigJS = `(async (cfg) => {
 			return true;
 		} catch (e) { return false; }
 	}
+	function findGen() {
+		return document.querySelector('[data-testid="dreamina.generator"]');
+	}
+	function isToolbarPopup(el) {
+		if (!shown(el)) return false;
+		var cls = classStr(el);
+		var role = el.getAttribute ? el.getAttribute('role') : '';
+		if (/\blv-select-popup\b/.test(cls) || role === 'listbox') return true;
+		if (/\blv-popover-inner-content\b/.test(cls) || role === 'dialog') {
+			if (el.querySelector && el.querySelector('input[type="radio"]')) return true;
+			var txt = norm(el.innerText || el.textContent);
+			return /画面比例|选择生成数量|生成数量/.test(txt);
+		}
+		return false;
+	}
 	function openPopups() {
-		return Array.from(document.querySelectorAll('.lv-select-popup,.lv-popover-inner-content,[role="listbox"]')).filter(shown);
+		return Array.from(document.querySelectorAll('.lv-select-popup,.lv-popover-inner-content,[role="listbox"],[role="dialog"]')).filter(isToolbarPopup);
 	}
 	async function closePopups() {
 		if (!openPopups().length) return;
 		try { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); } catch (e) {}
-		for (var i = 0; i < 8 && openPopups().length; i++) await sleep(25);
+		for (var i = 0; i < 2 && openPopups().length; i++) await sleep(25);
 		if (openPopups().length) {
-			var gen = document.querySelector('[data-testid="dreamina.generator"]');
-			var neutral = (gen && gen.querySelector('[role="textbox"][aria-label="提示词"]')) || document.body;
+			var gen = findGen();
+			var neutral = (gen && gen.querySelector && gen.querySelector('[role="textbox"][aria-label="提示词"]')) || document.body;
 			if (neutral) {
 				try {
-					neutral.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
-					neutral.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true }));
-					neutral.click();
+					var r = neutral.getBoundingClientRect ? neutral.getBoundingClientRect() : { left: 0, top: 0, width: 0, height: 0 };
+					var opts = { bubbles: true, cancelable: true, button: 0, buttons: 1, clientX: r.left + Math.min(20, r.width / 2), clientY: r.top + Math.min(20, r.height / 2) };
+					if (typeof PointerEvent === 'function') {
+						neutral.dispatchEvent(new PointerEvent('pointerdown', Object.assign({ pointerId: 1, pointerType: 'mouse', isPrimary: true }, opts)));
+					}
+					if (typeof MouseEvent === 'function') neutral.dispatchEvent(new MouseEvent('mousedown', opts));
+					if (typeof PointerEvent === 'function') {
+						neutral.dispatchEvent(new PointerEvent('pointerup', Object.assign({ pointerId: 1, pointerType: 'mouse', isPrimary: true }, opts)));
+					}
+					if (typeof MouseEvent === 'function') neutral.dispatchEvent(new MouseEvent('mouseup', opts));
+					if (typeof neutral.click === 'function') neutral.click();
 				} catch (e) {}
-				for (var j = 0; j < 8 && openPopups().length; j++) await sleep(25);
+				for (var j = 0; j < 10 && openPopups().length; j++) await sleep(25);
 			}
 		}
 	}
-	function findGen() {
-		return document.querySelector('[data-testid="dreamina.generator"]');
+	async function dismissPromoModals() {
+		var wrappers = Array.from(document.querySelectorAll('.lv-modal-wrapper,.lv-modal')).filter(shown);
+		for (var i = wrappers.length - 1; i >= 0; i--) {
+			var modal = wrappers[i];
+			if (!modal || !modal.isConnected) continue;
+			if (modal.querySelector && modal.querySelector('input[type="tel"],input[type="password"]')) continue;
+			var txt = norm(modal.innerText || modal.textContent);
+			if (/验证码|安全验证|人机验证|拖动滑块|完成拼图|captcha|扫码登录|手机号登录|验证码登录|账号登录|立即登录|请先登录|sign in|log in/i.test(txt)) continue;
+			var closeBtn = modal.querySelector && modal.querySelector('.lv-modal-close-icon,button[aria-label="关闭"],[role="button"][aria-label="关闭"],button[aria-label="Close" i],[role="button"][aria-label="Close" i]');
+			if (!closeBtn && modal.querySelector) {
+				var svg = modal.querySelector('svg[aria-label="关闭"],svg[aria-label="Close" i]');
+				closeBtn = svg ? ((svg.closest && svg.closest('button,[role="button"],.lv-modal-close-icon,span,div')) || svg) : null;
+			}
+			if (closeBtn && shown(closeBtn)) {
+				await press(closeBtn);
+				for (var w = 0; w < 12 && shown(modal); w++) await sleep(25);
+			}
+			if (shown(modal)) {
+				try { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true, cancelable: true })); } catch (e) {}
+				for (var w2 = 0; w2 < 10 && shown(modal); w2++) await sleep(25);
+			}
+		}
 	}
 	function findCombobox(gen, ariaLabel) {
 		if (!gen) return null;
@@ -214,9 +272,35 @@ const jimengEnsureConfigJS = `(async (cfg) => {
 	function ratioMatches(btn, wantRatio, wantRes) {
 		if (!btn) return false;
 		var t = norm(btn.innerText || btn.textContent);
-		var hasRatio = isAutoRatio(wantRatio) ? /智能比例|智能/.test(t) : t.indexOf(wantRatio) >= 0;
-		var hasRes = !wantRes || new RegExp('\\b' + wantRes.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\b', 'i').test(t);
+		var hasRatio = false;
+		if (isAutoRatio(wantRatio)) {
+			hasRatio = /智能比例|智能/.test(t);
+		} else {
+			var er = escapeRe(norm(wantRatio));
+			hasRatio = new RegExp('(?:^|[^\\d:])' + er + '(?:$|[^\\d:])').test(t);
+		}
+		var hasRes = !wantRes || new RegExp('(?:^|[^a-z0-9.])' + escapeRe(norm(wantRes)) + '(?:$|[^a-z0-9.])', 'i').test(t);
 		return hasRatio && hasRes;
+	}
+	function optionLabelOf(opt) {
+		if (!opt) return '';
+		if (opt.querySelector) {
+			var mainLbl = opt.querySelector('[class*="option-main-"] [class*="option-label-"]');
+			if (mainLbl) {
+				var mt = norm(mainLbl.innerText || mainLbl.textContent);
+				if (mt) return mt;
+			}
+		}
+		if (opt.querySelectorAll) {
+			var cands = Array.from(opt.querySelectorAll('[class*="option-label-"]'));
+			for (var i = 0; i < cands.length; i++) {
+				if (/(?:^|\s)option-label-/.test(classStr(cands[i]))) {
+					var ct = norm(cands[i].innerText || cands[i].textContent);
+					if (ct) return ct;
+				}
+			}
+		}
+		return norm(opt.innerText || opt.textContent);
 	}
 	function findSelectOption(wantText) {
 		var wantLower = norm(wantText).toLowerCase();
@@ -224,34 +308,46 @@ const jimengEnsureConfigJS = `(async (cfg) => {
 		for (var p = popups.length - 1; p >= 0; p--) {
 			var opts = Array.from(popups[p].querySelectorAll('li[role="option"],[role="option"]')).filter(visible);
 			var exact = opts.find(function (opt) {
-				var lblEl = opt.querySelector && opt.querySelector('[class*="option-label-"]');
-				var lbl = norm(lblEl ? lblEl.textContent : '');
+				var lbl = optionLabelOf(opt);
 				var full = norm(opt.innerText || opt.textContent);
 				return lbl.toLowerCase() === wantLower || full.toLowerCase() === wantLower;
 			});
 			if (exact) return exact;
+			var token = opts.find(function (opt) {
+				return textMatchesToken(optionLabelOf(opt), wantText);
+			});
+			if (token) return token;
 			var partial = opts.find(function (opt) {
-				var lblEl = opt.querySelector && opt.querySelector('[class*="option-label-"]');
-				var lbl = norm(lblEl ? lblEl.textContent : (opt.innerText || opt.textContent));
-				return lbl.toLowerCase().indexOf(wantLower) === 0 || lbl.toLowerCase().indexOf(wantLower) >= 0;
+				var lbl = optionLabelOf(opt).toLowerCase();
+				var full = norm(opt.innerText || opt.textContent).toLowerCase();
+				return lbl.indexOf(wantLower) >= 0 || full.indexOf(wantLower) >= 0;
 			});
 			if (partial) return partial;
 		}
 		return null;
 	}
-	async function ensureCombobox(gen, ariaLabel, wantText, deadline) {
-		var box = findCombobox(gen, ariaLabel);
+	async function waitForControl(getter, deadline, maxMs) {
+		var until = Math.min(deadline, Date.now() + (maxMs || 3500));
+		while (Date.now() < until) {
+			var ctrl = getter();
+			if (ctrl) return ctrl;
+			await sleep(40);
+		}
+		return getter();
+	}
+	async function ensureCombobox(ariaLabel, wantText, deadline) {
+		var box = findCombobox(findGen(), ariaLabel);
 		if (!box) return { ok: false, error: '未找到即梦「' + ariaLabel + '」下拉框' };
 		var cur = norm(box.innerText || box.textContent);
-		if (cur.toLowerCase().indexOf(norm(wantText).toLowerCase()) >= 0) {
+		if (textMatchesToken(cur, wantText)) {
 			return { ok: true, already: true };
 		}
 		await closePopups();
 		for (var round = 0; round < 3 && Date.now() < deadline; round++) {
-			box = findCombobox(gen, ariaLabel);
+			box = findCombobox(findGen(), ariaLabel);
 			if (!box) return { ok: false, error: '未找到即梦「' + ariaLabel + '」下拉框' };
 			cur = norm(box.innerText || box.textContent);
-			if (cur.toLowerCase().indexOf(norm(wantText).toLowerCase()) >= 0) {
+			if (textMatchesToken(cur, wantText)) {
 				await closePopups();
 				return { ok: true };
 			}
@@ -270,8 +366,8 @@ const jimengEnsureConfigJS = `(async (cfg) => {
 			await press(opt);
 			var confirmUntil = Math.min(deadline, Date.now() + 1800);
 			while (Date.now() < confirmUntil) {
-				var again = findCombobox(gen, ariaLabel);
-				if (again && norm(again.innerText || again.textContent).toLowerCase().indexOf(norm(wantText).toLowerCase()) >= 0) {
+				var again = findCombobox(findGen(), ariaLabel);
+				if (again && textMatchesToken(again.innerText || again.textContent, wantText)) {
 					await closePopups();
 					return { ok: true };
 				}
@@ -288,8 +384,10 @@ const jimengEnsureConfigJS = `(async (cfg) => {
 		var wantLblLow = norm(wantLabel).toLowerCase();
 		for (var i = 0; i < inputs.length; i++) {
 			var inp = inputs[i];
-			var val = String(inp.value || inp.getAttribute('value') || '').toLowerCase();
+			if (inp.disabled || (inp.getAttribute && inp.getAttribute('aria-disabled') === 'true')) continue;
 			var labelEl = (inp.closest && inp.closest('label')) || inp.parentElement;
+			if (labelEl && labelEl.getAttribute && labelEl.getAttribute('aria-disabled') === 'true') continue;
+			var val = String(inp.value || (inp.getAttribute && inp.getAttribute('value')) || '').toLowerCase();
 			var lbl = norm(labelEl ? (labelEl.innerText || labelEl.textContent) : '').toLowerCase();
 			if (val === wantValLow || (wantLblLow && lbl === wantLblLow)) {
 				return { input: inp, target: labelEl || inp };
@@ -297,13 +395,20 @@ const jimengEnsureConfigJS = `(async (cfg) => {
 		}
 		return null;
 	}
-	async function ensureRatioAndRes(gen, wantRatio, wantRes, deadline) {
-		var btn = findRatioButton(gen);
+	function findRatioPopover() {
+		return Array.from(document.querySelectorAll('.lv-popover-inner-content,[role="dialog"]')).find(function (p) {
+			if (!shown(p)) return false;
+			var txt = norm(p.innerText || p.textContent);
+			return /画面比例|分辨率|1:1|3:4|2K/i.test(txt) && p.querySelector && p.querySelector('input[type="radio"]');
+		}) || null;
+	}
+	async function ensureRatioAndRes(wantRatio, wantRes, deadline) {
+		var btn = findRatioButton(findGen());
 		if (!btn) return { ok: false, error: '未找到即梦比例与分辨率入口' };
 		if (ratioMatches(btn, wantRatio, wantRes)) return { ok: true, already: true };
 		await closePopups();
 		for (var round = 0; round < 3 && Date.now() < deadline; round++) {
-			btn = findRatioButton(gen);
+			btn = findRatioButton(findGen());
 			if (!btn) return { ok: false, error: '未找到即梦比例与分辨率入口' };
 			if (ratioMatches(btn, wantRatio, wantRes)) {
 				await closePopups();
@@ -313,11 +418,7 @@ const jimengEnsureConfigJS = `(async (cfg) => {
 			var popover = null;
 			var openUntil = Math.min(deadline, Date.now() + 2000);
 			while (Date.now() < openUntil) {
-				popover = Array.from(document.querySelectorAll('.lv-popover-inner-content,[role="dialog"]')).find(function (p) {
-					if (!shown(p)) return false;
-					var txt = norm(p.innerText || p.textContent);
-					return /画面比例|分辨率|1:1|3:4|2K/i.test(txt) && p.querySelector('input[type="radio"]');
-				}) || null;
+				popover = findRatioPopover();
 				if (popover) break;
 				await sleep(30);
 			}
@@ -331,8 +432,10 @@ const jimengEnsureConfigJS = `(async (cfg) => {
 				var inputs = Array.from(popover.querySelectorAll('input[type="radio"]'));
 				for (var ai = 0; ai < inputs.length; ai++) {
 					var ainp = inputs[ai];
-					var aval = norm(ainp.value || ainp.getAttribute('value') || '').toLowerCase();
+					if (ainp.disabled || (ainp.getAttribute && ainp.getAttribute('aria-disabled') === 'true')) continue;
 					var alblEl = (ainp.closest && ainp.closest('label')) || ainp.parentElement;
+					if (alblEl && alblEl.getAttribute && alblEl.getAttribute('aria-disabled') === 'true') continue;
+					var aval = norm(ainp.value || (ainp.getAttribute && ainp.getAttribute('value')) || '').toLowerCase();
 					var albl = norm(alblEl ? (alblEl.innerText || alblEl.textContent) : '');
 					if (/^智能(?:比例)?$/i.test(albl) || aval === '智能' || aval === '智能比例' || aval === 'smart' || aval === 'auto' || (aval === '' && /智能/.test(albl))) {
 						ratioPick = { input: ainp, target: alblEl || ainp };
@@ -349,21 +452,38 @@ const jimengEnsureConfigJS = `(async (cfg) => {
 			if (!ratioPick.input.checked) {
 				await press(ratioPick.target);
 				await sleep(60);
+				if (!popover.isConnected) {
+					popover = findRatioPopover();
+				}
 			}
 			if (wantRes) {
-				var resPick = findRadioByValueOrLabel(popover, wantRes, wantRes.toUpperCase());
-				if (!resPick) {
-					await closePopups();
-					return { ok: false, error: '即梦分辨率面板未找到 ' + wantRes.toUpperCase() };
+				if (!popover && !ratioMatches(findRatioButton(findGen()), wantRatio, wantRes)) {
+					btn = findRatioButton(findGen());
+					if (btn) {
+						await press(btn);
+						var reopenUntil = Math.min(deadline, Date.now() + 1500);
+						while (Date.now() < reopenUntil) {
+							popover = findRatioPopover();
+							if (popover) break;
+							await sleep(30);
+						}
+					}
 				}
-				if (!resPick.input.checked) {
-					await press(resPick.target);
-					await sleep(60);
+				if (popover) {
+					var resPick = findRadioByValueOrLabel(popover, wantRes, wantRes.toUpperCase());
+					if (!resPick) {
+						await closePopups();
+						return { ok: false, error: '即梦分辨率面板未找到 ' + wantRes.toUpperCase() };
+					}
+					if (!resPick.input.checked) {
+						await press(resPick.target);
+						await sleep(60);
+					}
 				}
 			}
 			var confirmUntil = Math.min(deadline, Date.now() + 1500);
 			while (Date.now() < confirmUntil) {
-				var again = findRatioButton(gen);
+				var again = findRatioButton(findGen());
 				if (again && ratioMatches(again, wantRatio, wantRes)) {
 					await closePopups();
 					return { ok: true };
@@ -374,14 +494,14 @@ const jimengEnsureConfigJS = `(async (cfg) => {
 		}
 		return { ok: false, error: '设置即梦比例 ' + wantRatio + ' · ' + String(wantRes || '').toUpperCase() + ' 未生效' };
 	}
-	async function ensureCount(gen, wantCount, deadline) {
+	async function ensureCount(wantCount, deadline) {
 		if (!wantCount || wantCount < 1) return { ok: true, already: true };
-		var btn = findCountButton(gen);
+		var btn = findCountButton(findGen());
 		if (!btn) return { ok: false, error: '未找到即梦生成数量入口' };
 		if (currentCountOf(btn) === wantCount) return { ok: true, already: true };
 		await closePopups();
 		for (var round = 0; round < 3 && Date.now() < deadline; round++) {
-			btn = findCountButton(gen);
+			btn = findCountButton(findGen());
 			if (!btn) return { ok: false, error: '未找到即梦生成数量入口' };
 			if (currentCountOf(btn) === wantCount) {
 				await closePopups();
@@ -414,7 +534,7 @@ const jimengEnsureConfigJS = `(async (cfg) => {
 			}
 			var confirmUntil = Math.min(deadline, Date.now() + 1500);
 			while (Date.now() < confirmUntil) {
-				var again = findCountButton(gen);
+				var again = findCountButton(findGen());
 				if (again && currentCountOf(again) === wantCount) {
 					await closePopups();
 					return { ok: true };
@@ -430,22 +550,31 @@ const jimengEnsureConfigJS = `(async (cfg) => {
 	var gen = null;
 	while (Date.now() < deadline) {
 		gen = findGen();
-		if (gen && findCombobox(gen, '创作类型') && findCombobox(gen, '模型')) break;
+		if (gen && (findCombobox(gen, '创作类型') || findCombobox(gen, '模型'))) break;
 		await sleep(40);
 	}
 	if (!gen) return JSON.stringify({ ok: false, error: '未找到即梦生图工具栏' });
+	await dismissPromoModals();
 
-	var r1 = await ensureCombobox(gen, '创作类型', cfg.mode || '图片生成', deadline);
-	if (!r1.ok) return JSON.stringify(r1);
+	if (findCombobox(findGen(), '创作类型')) {
+		var r1 = await ensureCombobox('创作类型', cfg.mode || '图片生成', deadline);
+		if (!r1.ok) return JSON.stringify(r1);
+	}
 
-	var r2 = await ensureCombobox(gen, '模型', cfg.model || 'Seedream 4.7', deadline);
+	var modelBox = await waitForControl(function () { return findCombobox(findGen(), '模型'); }, deadline, 3500);
+	if (!modelBox) return JSON.stringify({ ok: false, error: '未找到即梦「模型」下拉框' });
+	var r2 = await ensureCombobox('模型', cfg.model || 'Seedream 4.7', deadline);
 	if (!r2.ok) return JSON.stringify(r2);
 
+	var ratioBtn = await waitForControl(function () { return findRatioButton(findGen()); }, deadline, 3500);
+	if (!ratioBtn) return JSON.stringify({ ok: false, error: '未找到即梦比例与分辨率入口' });
 	var targetRatio = (cfg.ratio === undefined || cfg.ratio === null) ? '3:4' : String(cfg.ratio);
-	var r3 = await ensureRatioAndRes(gen, targetRatio, cfg.resolution || '2k', deadline);
+	var r3 = await ensureRatioAndRes(targetRatio, cfg.resolution || '2k', deadline);
 	if (!r3.ok) return JSON.stringify(r3);
 
-	var r4 = await ensureCount(gen, cfg.count || 6, deadline);
+	var countBtn = await waitForControl(function () { return findCountButton(findGen()); }, deadline, 3500);
+	if (!countBtn) return JSON.stringify({ ok: false, error: '未找到即梦生成数量入口' });
+	var r4 = await ensureCount(cfg.count || 6, deadline);
 	if (!r4.ok) return JSON.stringify(r4);
 
 	window.__tulaiJimengExpectedCount = cfg.count || 6;
@@ -454,6 +583,15 @@ const jimengEnsureConfigJS = `(async (cfg) => {
 
 const jimengConfigActiveJS = `((cfg) => {
 	function norm(v) { return String(v || '').replace(/\s+/g, ' ').trim(); }
+	function escapeRe(s) { return String(s || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
+	function textMatchesToken(text, want) {
+		var clean = norm(text).toLowerCase();
+		var target = norm(want).toLowerCase();
+		if (!clean || !target) return false;
+		if (clean === target) return true;
+		var pat = escapeRe(target).replace(/\s+/g, '\\s+');
+		return new RegExp('(?:^|[^a-z0-9.])' + pat + '(?:$|[^a-z0-9.])', 'i').test(clean);
+	}
 	function shown(el) {
 		if (!el || !el.isConnected) return false;
 		if (el.closest && el.closest('[aria-hidden="true"],[data-generator-preview-ignore="true"],[class*="prompt-editor-sizer"]')) return false;
@@ -467,8 +605,8 @@ const jimengConfigActiveJS = `((cfg) => {
 	var boxes = Array.from(gen.querySelectorAll('[role="combobox"]')).filter(shown);
 	var modeBox = boxes.find(function (el) { return norm(el.getAttribute('aria-label')) === '创作类型'; });
 	var modelBox = boxes.find(function (el) { return norm(el.getAttribute('aria-label')) === '模型'; });
-	if (!modeBox || norm(modeBox.innerText || modeBox.textContent).indexOf(cfg.mode || '图片生成') === -1) return false;
-	if (!modelBox || norm(modelBox.innerText || modelBox.textContent).toLowerCase().indexOf(norm(cfg.model || 'Seedream 4.7').toLowerCase()) === -1) return false;
+	if (!modeBox || !textMatchesToken(modeBox.innerText || modeBox.textContent, cfg.mode || '图片生成')) return false;
+	if (!modelBox || !textMatchesToken(modelBox.innerText || modelBox.textContent, cfg.model || 'Seedream 4.7')) return false;
 	var btns = Array.from(gen.querySelectorAll('button,[role="button"]')).filter(shown);
 	var ratioBtn = btns.find(function (el) {
 		if (el.getAttribute('data-testid') === 'dreamina.generator.submit' || el.getAttribute('role') === 'combobox') return false;
@@ -482,10 +620,10 @@ const jimengConfigActiveJS = `((cfg) => {
 	var wantAuto = cfg.ratio === '' || /^智能(?:比例)?$/i.test(norm(cfg.ratio)) || /^(?:smart|auto)$/i.test(norm(cfg.ratio));
 	if (wantAuto) {
 		if (!/智能比例|智能/.test(rt)) return false;
-	} else if (cfg.ratio && rt.indexOf(cfg.ratio) === -1) {
+	} else if (cfg.ratio && !new RegExp('(?:^|[^\\d:])' + escapeRe(norm(cfg.ratio)) + '(?:$|[^\\d:])').test(rt)) {
 		return false;
 	}
-	if (cfg.resolution && !new RegExp('\\b' + cfg.resolution.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\b', 'i').test(rt)) return false;
+	if (cfg.resolution && !new RegExp('(?:^|[^a-z0-9.])' + escapeRe(norm(cfg.resolution)) + '(?:$|[^a-z0-9.])', 'i').test(rt)) return false;
 	if (cfg.count > 0) {
 		var countBtn = btns.find(function (el) {
 			var aria = norm(el.getAttribute('aria-label'));
@@ -538,7 +676,26 @@ func (j *Jimeng) ensureConfig(s *cdp.Session, timeoutMs int) error {
 		}
 		return fmt.Errorf("设置即梦参数: %s", res.Error)
 	}
+	j.ensureWatermarkSetting(s)
 	return nil
+}
+
+func (j *Jimeng) ensureWatermarkSetting(s *cdp.Session) {
+	if s == nil {
+		return
+	}
+	res, err := s.EnsureJimengWatermarkSetting()
+	if err != nil {
+		logging.Log.Debugf("即梦发图前检查官方去水印设置失败（将使用本地去水印兜底）: %v", err)
+		return
+	}
+	if res.Updated {
+		logging.Log.Info("已自动开启即梦官方去除「AI生成」水印设置")
+		return
+	}
+	if !res.OK && !res.Skipped && res.Error != "" {
+		logging.Log.Debugf("即梦发图前开启官方去水印设置未生效（%s，将使用本地去水印兜底）", res.Error)
+	}
 }
 
 func (j *Jimeng) configActive(s *cdp.Session) (bool, error) {

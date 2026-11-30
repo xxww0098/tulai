@@ -10,7 +10,7 @@ import {
   toThumbUrl,
 } from "@/lib/assets";
 import { dispatchTopEscape, pushEscapeHandler } from "@/lib/shortcuts";
-import { Core } from "@/lib/ipc";
+import { Browser, Core } from "@/lib/ipc";
 import { useSyncedDraft } from "@/lib/useSyncedDraft";
 import {
   TAB_BROWSER,
@@ -474,6 +474,39 @@ describe("App shell contracts", () => {
       expect(spy).toHaveBeenCalledWith("https://github.com/xxww0098/tulai");
     } finally {
       spy.mockRestore();
+    }
+  });
+
+  it("renders wrapping error banner and retry button in BrowserDrawer when launch fails", () => {
+    const openSpy = vi.spyOn(Browser, "openBrowserDrawer").mockResolvedValue(undefined);
+    try {
+      act(() => {
+        useAppStore.setState((st) => ({
+          browserDrawer: {
+            ...st.browserDrawer,
+            open: true,
+            accountId: 42,
+            name: "Lim",
+            platform: "豆包",
+            loading: false,
+            err: "无法打开内置页面：该账号资料正被另一个运行中的图来进程占用",
+          },
+        }));
+      });
+
+      render(<App />);
+      const msg = screen.getByText(
+        "无法打开内置页面：该账号资料正被另一个运行中的图来进程占用",
+      );
+      expect(msg).toBeInTheDocument();
+      expect(msg.className).toContain("break-words");
+
+      const retryBtn = screen.getByTestId("browser-drawer-retry");
+      expect(retryBtn).toHaveTextContent("重试");
+      fireEvent.click(retryBtn);
+      expect(openSpy).toHaveBeenCalledWith(42);
+    } finally {
+      openSpy.mockRestore();
     }
   });
 });

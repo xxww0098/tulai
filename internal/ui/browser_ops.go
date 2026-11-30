@@ -61,6 +61,7 @@ type browserMgrState struct {
 	doubaoStatusProbe        func(context.Context, string) (cdp.DoubaoStatus, error)
 	geminiStatusProbe        func(context.Context, string) (cdp.GeminiStatus, error)
 	jimengStatusProbe        func(context.Context, string) (cdp.JimengStatus, error)
+	jimengWatermarkEnsure    func(context.Context, string) (cdp.JimengWatermarkResult, error)
 	outputCapsProbe          func(context.Context, string, string) (store.ProviderOutputCaps, error)
 	syncOutputCapsFn         func(context.Context, string, store.Browser) (store.ProviderOutputCaps, error)
 	qwenLiveProbing          atomic.Bool
@@ -1191,7 +1192,7 @@ func (a *App) launchBrowserInstance(b store.Browser, batch *browserBatchRun) {
 				cleanupFresh = a.noteClosedLoginBrowser(b, fresh)
 				return
 			}
-			logging.Log.Errorf("启动失败: %v", err)
+			logging.Log.Errorf("启动失败: %s", fingerprint.DiagnosticError(err))
 			operationErr, cleanupFresh = err, true
 			return
 		}
@@ -1241,10 +1242,15 @@ func (a *App) noteClosedLoginBrowser(b store.Browser, fresh bool) bool {
 }
 
 func isClosedBrowserError(err error) bool {
-	if err == nil {
+	if err == nil || errors.Is(err, fingerprint.ErrProfileInUse) || fingerprint.IsProfileInUseError(err) {
 		return false
 	}
 	lower := strings.ToLower(err.Error())
+	if strings.Contains(lower, "launchpersistentcontext") &&
+		strings.Contains(lower, "exitcode=") &&
+		!strings.Contains(lower, "exitcode=0") {
+		return false
+	}
 	return strings.Contains(lower, "target page, context or browser has been closed") ||
 		strings.Contains(lower, "browser has been closed") ||
 		strings.Contains(lower, "target closed") ||

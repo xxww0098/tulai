@@ -36,7 +36,6 @@ type SettingsStateDTO struct {
 	DownloadConc       int                           `json:"downloadConc"`
 	DownloadRetries    int                           `json:"downloadRetries"`
 	DownloadRateKB     int                           `json:"downloadRateKb"`
-	RemoveWatermark    bool                          `json:"removeWatermark"`
 	AutoDeleteHistory  bool                          `json:"autoDeleteHistory"`
 	Providers          map[string]ProviderSettingDTO `json:"providers"`
 	SendStrategy       string                        `json:"sendStrategy"`
@@ -110,7 +109,6 @@ func (s *SettingsService) GetSettingsState(ctx context.Context) SettingsStateDTO
 			DownloadConc:       int(a.downloadConc),
 			DownloadRetries:    int(a.downloadRetries),
 			DownloadRateKB:     int(a.downloadRateKB),
-			RemoveWatermark:    a.removeWatermark,
 			AutoDeleteHistory:  a.autoDeleteHistory,
 			Providers:          a.buildProviderSettingsDTO(),
 			SendStrategy:       a.sendStrategy,
@@ -196,8 +194,6 @@ func (a *App) setSettingFieldInternal(field, value string) {
 		a.downloadRetries = float64(clampInt(parseIntDefault(value, 1), 0, 10))
 	case "downloadRateKb":
 		a.downloadRateKB = float64(clampInt(parseIntDefault(value, 0), 0, 102400))
-	case "removeWatermark":
-		a.removeWatermark = value == "true" || value == "1"
 	case "autoDeleteHistory":
 		a.autoDeleteHistory = value == "true" || value == "1"
 	case "sendStrategy":
