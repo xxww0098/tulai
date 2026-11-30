@@ -1,7 +1,7 @@
 # Tulai Architecture Governance Progress
 
 > Living governance ledger tracking quantitative health metrics, refactor waves, completed batches, bugs found/fixed, and deferred items.
-> Baseline: `f001c4f` (`v0.1.44`) | Updated through: **Wave 6** (`10ce5cf` + Batch 6D) on branch `refactor/arch-governance`.
+> The [current task pool, commits and verification](#wave-7) cover Wave 7 on `refactor/architecture-governance-20261201`, based on `v0.1.45` (`83b6f99`). Sections 1–6 preserve the earlier work starting at `f001c4f`.
 
 ## 1. Quantitative Metrics: Before (`f001c4f`) → After Wave 6 (`10ce5cf`)
 
@@ -147,10 +147,31 @@ Base `83b6f99` (`v0.1.45`). Baseline `go test -count=1 -short -race ./...`, fron
 | SQLite session reads | Active-page and ID lookups now share one read transaction. A late source-write failure preserves the previous header, tasks and active pointer for both replacement and insertion. | Closed by rollback and concurrent-snapshot tests |
 | Provider settings defaults | Browser, settings and workbench read one generated provider catalog, including sparse DTOs and optimistic updates. | Closed by fresh-host, generation-drift and frontend tests |
 | Wash retry source state | The preparation screen marked every outstanding source as washing, including the items batch retry had skipped. | Closed by successful/failed initial-write tests and linear queue-to-source updates |
-| Stale result action | An old wash card could act on a generation task with the same ordinal after navigation. | Closed by stale single/group action, same-page replacement and valid-click tests |
+| Stale result action | An old wash card could act on a generation task with the same ordinal after navigation. A repeat click or an open context menu could outlive the run. | Closed by cross-workspace, same-page replacement, repeated-run, menu and valid-click tests |
 | Unreadable active session | A failed startup read previously allowed the next save to displace the active session. The affected page now preserves the session and its settings while healthy pages keep saving. | Closed by a corrupt-row, repair, shutdown and reopen test |
-| Saved task timestamps and order | Reopening and saving discards historical timestamps. The first two emitted ordinals collide. | Closed by two-provider resave, duplicate historical ordinals, and output-change checks |
+| Saved task timestamps and order | Reopening and saving discarded historical timestamps. The first two emitted ordinals collided. Queue removal, rewash undo and retry rollback could also replace a saved time. | Closed by independent reproduction and SQLite tests of all three operations, multi-provider resave, duplicate historical ordinals and output changes |
 | Modal/stage surface styling | The existing design review needs a product choice about overlay legibility. | Awaiting design decision |
+| Recover a damaged workspace without restarting | Reopening the app after database repair restores the original active session. Merging a live draft with repaired data requires a choice about which edits to keep. | Awaiting a product policy if in-process recovery is requested |
 | Broad downloader/updater reorganization | Site-specific extraction and per-OS installation have independent failure modes. File length alone identifies no shared rule. | Reopen on a concrete cross-site/platform change |
 
 The historical Jimeng changes are in the starting release. Browser account automation and per-site behavior have separate integration suites. Re-evaluate them against a specific changed contract. Historical dialog-based session activation tests apply to the retired UI. Current session and retry entry points are the acceptance surface.
+
+### Batch history
+
+| Area | Commits in implementation order | Ownership after migration |
+|---|---|---|
+| Intake | `173dfcb` | Baseline tests, dependency map and task pool at `v0.1.45` |
+| UI dependencies and data flow | `de30edb`, `22a1a3e`, `ece731b` | Production imports are acyclic, one page dispatcher starts refreshes and React owns workbench card presentation. |
+| Provider settings | `227edc0` | Go owns shared defaults, the regular test suite guards the generated TypeScript catalog and React owns visual presentation. |
+| Workspace persistence | `4796c05`, `6ed4551`, `6689f85`, `612274b`, `e975aa7` | One queue selector feeds the view and SQLite. One reader assembles both lookups. The workspace owns its read outcome, row order and saved timestamps. |
+| Submission and retry | `d374f8f`, `64a7878`, `2f5573c`, `ca650ac` | The task domain classifies review and group retry. The actor validates the displayed result action and starts only eligible work. Existing single and group IPC calls still operate on the current workspace. |
+
+### Verification at `e975aa7`
+
+- `go vet ./...`, the native command build and the Windows amd64 cross-build passed. The uncached short race suite covered 24 packages with 2,789 passed test and subtest events and 356 skips. Four packages contained no tests.
+- TypeScript typechecking, all 152 Vitest cases and the Vite production build passed. At intake, 146 Vitest cases passed and Vite reported five static-cycle diagnostics. The final build still reports its existing chunk-size advisory.
+- Regenerating the MyGo bindings and provider catalog reproduced both committed files byte for byte in the worktree. The SQLite schema and dependency manifests match the release base.
+- The fingerprint kernel race suite, 20 Node driver tests, all four extension test scripts, the release gate shell tests and nine Python tests passed. Live provider login and submission, native Windows execution and signed installer runs are outside this verification.
+- Independent review reproduced stale menu/run actions and three historical timestamp failures on earlier revisions. The same scenarios passed after the fixes, including deletion of the first result, rewash undo and retry failure before execution.
+
+Across the batches, handwritten non-test Go and TypeScript changed by 664 inserted and 965 deleted lines, a net reduction of 301 lines. This count excludes generated bindings, the generated provider catalog, tests and documentation.
