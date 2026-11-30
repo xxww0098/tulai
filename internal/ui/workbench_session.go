@@ -322,7 +322,11 @@ func (a *App) tasksForSession(page int, items []tasks.Task) []store.SessionTask 
 	for ord, t := range items {
 		outputs := joinPaths(t.Results)
 		source := taskSource(t)
-		key := stampKey(page, ord, string(t.Status), source, outputs)
+		stored := t.Status
+		if t.Status == tasks.StatusNeedsReview && t.InterruptedFrom != nil {
+			stored = *t.InterruptedFrom
+		}
+		key := stampKey(page, ord, string(stored), source, outputs)
 		finishedAt := a.stampAt(key)
 		acct := a.sessionAccountName(t)
 		out = append(out, store.SessionTask{
@@ -332,7 +336,7 @@ func (a *App) tasksForSession(page int, items []tasks.Task) []store.SessionTask 
 			AccountName:  acct,
 			Prompt:       t.Prompt,
 			Source:       source,
-			Status:       string(t.Status),
+			Status:       string(stored),
 			Outputs:      outputs,
 			Error:        t.Error,
 			ElapsedMS:    t.Elapsed.Milliseconds(),
@@ -379,6 +383,8 @@ func queueFromSession(items []store.SessionTask) []tasks.Task {
 		switch t.Status {
 		case tasks.StatusSuccess, tasks.StatusFailed, tasks.StatusSkipped, tasks.StatusNeedsUser, tasks.StatusNeedsReview:
 		default:
+			prior := t.Status
+			t.InterruptedFrom = &prior
 			t.Status = tasks.StatusNeedsReview
 		}
 		if item.Source != "" {

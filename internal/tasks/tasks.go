@@ -40,6 +40,7 @@ const (
 type Task struct {
 	Index        int      // 序号（从 1 起）
 	RetryOf      int      // 显式重试对应的原任务序号，仅在本次运行中使用。
+	InterruptedFrom *Status // 恢复时保留中断前的持久化状态，供再次打开时区分已完成的裂变质检。
 	Platform     string   // 服务商名称
 	BrowserID    int64    // 执行用的浏览器（构建后分配）
 	Prompt       string   // 提示词（已拼后缀）

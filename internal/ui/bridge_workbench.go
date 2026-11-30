@@ -678,7 +678,7 @@ func (s *WorkbenchService) RetryTask(ctx context.Context, taskIndex int) {
 			if t.Index != taskIndex {
 				continue
 			}
-			if tasks.ClassifyFailure(t.Status, t.Error).Class == tasks.FailUnmatched {
+			if t.FailureHint().Class == tasks.FailUnmatched {
 				dir, _ := tasks.UnmatchedResultDirectory(t.Error)
 				if dir == "" {
 					a.pushToast("error", "任务记录中缺少待核对目录")

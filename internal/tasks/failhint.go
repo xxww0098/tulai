@@ -67,11 +67,19 @@ func UnmatchedResultDirectory(message string) (string, bool) {
 	return strings.TrimSpace(path), ok
 }
 
+// FailureHint also considers whether the stored row had a confirmed terminal state.
+func (t Task) FailureHint() FailHint {
+	if t.Status == StatusNeedsReview && t.InterruptedFrom != nil {
+		return ClassifyFailure(StatusNeedsReview, "")
+	}
+	return ClassifyFailure(t.Status, t.Error)
+}
+
 func (t Task) RequiresIndividualReview() bool {
 	if t.Status != StatusFailed && t.Status != StatusNeedsReview {
 		return false
 	}
-	class := ClassifyFailure(t.Status, t.Error).Class
+	class := t.FailureHint().Class
 	return class == FailReview || class == FailUnmatched
 }
 

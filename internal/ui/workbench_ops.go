@@ -587,7 +587,7 @@ func (a *App) washSoloPaths() []string {
 	lastModeration := make(map[string]bool, len(st.queue))
 	for _, item := range st.queue {
 		if len(item.Images) == 1 {
-			lastModeration[filepath.Clean(item.Images[0])] = tasks.ClassifyFailure(item.Status, item.Error).Class == tasks.FailModeration
+			lastModeration[filepath.Clean(item.Images[0])] = item.FailureHint().Class == tasks.FailModeration
 		}
 	}
 	var paths []string
@@ -609,52 +609,53 @@ func (a *App) washPendingPaths() []string {
 	return paths
 }
 
-func (a *App) beginWashRun() {
-	for i := range a.sources {
-		if !a.sources[i].Washed {
-			a.sources[i].Washing = true
+func (a *App) beginWashRun(paths []string, retry []tasks.Task) {
+	selected := make(map[string]bool, len(paths)+len(retry))
+	for _, path := range paths {
+		selected[filepath.Clean(path)] = true
+	}
+	for _, t := range retry {
+		for _, path := range t.Images {
+			selected[filepath.Clean(path)] = true
+		}
+	}
+	for i, src := range a.sources {
+		a.sources[i].Washing = selected[filepath.Clean(src.Path)] && !src.Washed
+	}
+}
+
+func (src *sourceImage) applyWashTask(t tasks.Task) {
+	src.Washing = isTaskActiveStatus(t.Status)
+	if t.Status == tasks.StatusSuccess {
+		src.Washed = true
+		if len(t.Results) > 0 {
+			src.WashOutput = t.Results[0]
 		}
 	}
 }
 
 func (a *App) applyWashTask(task tasks.Task) {
-	src := taskSource(task)
-	if src == "" {
+	path := taskSource(task)
+	if path == "" {
 		return
 	}
+	path = filepath.Clean(path)
 	for i := range a.sources {
-		if filepath.Clean(a.sources[i].Path) != filepath.Clean(src) {
-			continue
-		}
-		switch {
-		case isTaskActiveStatus(task.Status):
-			a.sources[i].Washing = true
-		case task.Status == tasks.StatusSuccess:
-			a.sources[i].Washing = false
-			a.sources[i].Washed = true
-			if len(task.Results) > 0 {
-				a.sources[i].WashOutput = task.Results[0]
-			}
-		default:
-			a.sources[i].Washing = false
+		if filepath.Clean(a.sources[i].Path) == path {
+			a.sources[i].applyWashTask(task)
 		}
 	}
 }
 
 func (a *App) applyWashQueue(queue []tasks.Task) {
-	byPath := map[string]tasks.Task{}
+	byPath := make(map[string]tasks.Task, len(queue))
 	for _, t := range queue {
 		if src := taskSource(t); src != "" {
 			byPath[filepath.Clean(src)] = t
 		}
 	}
 	for i := range a.sources {
-		t, ok := byPath[filepath.Clean(a.sources[i].Path)]
-		if !ok {
-			a.sources[i].Washing = false
-			continue
-		}
-		a.applyWashTask(t)
+		a.sources[i].applyWashTask(byPath[filepath.Clean(a.sources[i].Path)])
 	}
 }
 
@@ -1076,11 +1077,10 @@ func (a *App) runQueue(platforms, promptList, paths []string, retry []tasks.Task
 	a.useRunView = false
 	a.resultsDoneOpen = true
 	a.rewashUndo = nil
-	if page == pageWash {
-		a.onPage(page, func() { a.beginWashRun() })
-	}
+	var rebuilt []tasks.Task
 	if retry != nil {
-		pending := mergeRetryQueue(retryBase, tasks.RebuildRetry(retry))
+		rebuilt = tasks.RebuildRetry(retry)
+		pending := mergeRetryQueue(retryBase, rebuilt)
 		a.onPage(page, func() {
 			a.queue = pending
 			a.progress = 0
@@ -1103,6 +1103,9 @@ func (a *App) runQueue(platforms, promptList, paths []string, retry []tasks.Task
 		a.retryBase = nil
 		a.runPage, a.runPlatform, a.useRunView = previousRunPage, previousRunPlatform, previousUseRunView
 		return
+	}
+	if page == pageWash {
+		a.beginWashRun(paths, rebuilt)
 	}
 	a.engine.SetSolver(captcha.Build(a.captchaConfig()))
 	a.emit("workbench", "shell")
@@ -1470,7 +1473,7 @@ func tileStatus(task tasks.Task) string {
 func tileFailure(task tasks.Task) (reason, action string) {
 	switch task.Status {
 	case tasks.StatusFailed, tasks.StatusSkipped, tasks.StatusNeedsUser, tasks.StatusNeedsReview:
-		hint := tasks.ClassifyFailure(task.Status, task.Error)
+		hint := task.FailureHint()
 		label := hint.Button
 		if label == "" {
 			label = "重试"

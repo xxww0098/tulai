@@ -328,3 +328,53 @@ func TestUnreadableWorkspaceSurvivesUnrelatedSaveAndShutdown(t *testing.T) {
 		t.Fatalf("健康工作区未单独保存: %q", got)
 	}
 }
+
+func TestInterruptedQualityTextRemainsIndividualAcrossSaves(t *testing.T) {
+	for _, status := range []string{"执行中", "", "旧版状态"} {
+		rows := []store.SessionTask{{Platform: "豆包", Status: status, Error: "裂变相似度 95%", Prompt: "相同"}}
+		for i := 0; i < 2; i++ {
+			queue := queueFromSession(rows)
+			task := queue[0]
+			if task.Status != tasks.StatusNeedsReview || task.Error != rows[0].Error || task.CanRetryInBatch() || task.FailureHint().Button != "核对后重新生成" {
+				t.Fatalf("restored %q as confirmed quality review: %+v", status, task)
+			}
+			rows = (&App{}).tasksForSession(pageFission, queue)
+		}
+	}
+}
+
+func TestWashRetryMarksOnlyScheduledSourcesAfterSave(t *testing.T) {
+	for _, failSave := range []bool{false, true} {
+		t.Run(fmt.Sprint(failSave), func(t *testing.T) {
+			st, err := store.Open(filepath.Join(t.TempDir(), "config.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer st.Close()
+			a := &App{store: st, engine: tasks.NewEngine(st, nil, nil, ""), tab: pageWash, statePage: pageWash, outputPath: t.TempDir(),
+				sources: []sourceImage{{Path: "A"}, {Path: "B"}},
+				queue: []tasks.Task{
+					{Index: 1, Platform: "无账号", Status: tasks.StatusNeedsReview, Images: []string{"A"}},
+					{Index: 2, Platform: "无账号", Status: tasks.StatusFailed, Images: []string{"B"}},
+				}}
+			if failSave {
+				db, err := sql.Open("sqlite", st.File())
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer db.Close()
+				if _, err := db.Exec("CREATE TRIGGER reject_insert BEFORE INSERT ON sessions BEGIN SELECT RAISE(FAIL, 'reject'); END"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			(&WorkbenchService{app: a}).RetryAllFailed(context.Background())
+			if a.sources[0].Washing || a.sources[1].Washing == failSave || a.running == failSave {
+				t.Fatalf("on start: sources=%+v running=%v", a.sources, a.running)
+			}
+			finishRecoveryRun(t, a)
+			if a.sources[0].Washing || a.sources[1].Washing {
+				t.Fatalf("after failure: %+v", a.sources)
+			}
+		})
+	}
+}
