@@ -141,7 +141,7 @@ Base `83b6f99` (`v0.1.45`). Baseline `go test -count=1 -short -race ./...`, fron
 |---|---|---|
 | Runtime frontend import cycles | Five Vite/Rolldown cycle diagnostics shared the store → result grid test reset edge. Test teardown now owns that dependency. | Closed by the production build gate |
 | Page refresh dispatch | Navigation/initialization and topic invalidation have separate tab-to-fetcher branches. | Open |
-| Queue snapshot ownership | Persistence and UI have distinct live-queue selection rules during run preparation. | Open |
+| Queue snapshot ownership | The initial SQLite write used the previous engine queue during both a new start and a retry. The same workspace queue now feeds persistence and the UI. | Closed by the preparation/recovery test |
 | Restart and retry contract | Session decode copies in-flight statuses directly. The batch action selects review items despite the documented confirmation boundary. | Open |
 | SQLite session reads | Both lookup paths repeat the same read transaction and row assembly. Check missing-row and rollback semantics. | Open |
 | Provider settings defaults | Browser/settings fallback builders and missing-map lookup disagree for Doubao. | Open |

@@ -92,7 +92,12 @@ func TestRunPreparationFailureKeepsCurrentRecords(t *testing.T) {
 				failed = original
 			}
 			a.runQueue([]string{"无账号"}, []string{"新生成"}, nil, failed)
-			for _, task := range a.queueItems() {
+			// The engine still holds the previous run until it accepts the new queue.
+			_, preparing, err := st.Session(a.genSession)
+			if err != nil || len(preparing) != 1 || len(a.queue) != 1 || preparing[0].Prompt != original[0].Prompt || preparing[0].Status != string(a.queue[0].Status) {
+				t.Fatalf("启动准备期间落库的队列与当前任务不符: items=%+v queue=%+v err=%v", preparing, a.queue, err)
+			}
+			for _, task := range a.workspaceQueue(a.selectedPlatform(), a.statePage) {
 				if task.Prompt == "旧任务" {
 					t.Fatalf("启动确认前显示了上一次引擎队列: %+v", task)
 				}

@@ -39,8 +39,8 @@ flowchart TD
 | 发送已尝试但未确认 | 仅结束当前任务，保留错误与已保存结果；错误同时包含网络、验证码、额度等信息时也不能进入自动重发 | `tasks.execute`（[`internal/tasks/engine.go`](../internal/tasks/engine.go)） |
 | 已确认发送后出现账号故障 | 更新账号健康，保留本任务的账号及提交状态；后续未提交任务可选其他账号 | `tasks.maybeRotate`（[`internal/tasks/rotate.go`](../internal/tasks/rotate.go)） |
 | 平台明确返回回复异常或审核拒绝 | 按各平台已有次数限制处理。已提交任务不能仅凭普通错误文本清空提交状态 | `tasks.execute` 与 `softenModeration`（[`internal/tasks/engine.go`](../internal/tasks/engine.go)、[`internal/tasks/failhint.go`](../internal/tasks/failhint.go)） |
-| 保存失败 | 中止本次启动，保留当前草稿、队列、会话 ID 和错误日志 | `ui.persistWorkspace`（[`internal/ui/workbench_ops.go`](../internal/ui/workbench_ops.go)） |
-| 重启后恢复当前会话 | 将活动态、空值和未知状态改为“需核对”，保留原账号、结果、错误和终态；批量失败重试跳过这些任务，单项需主动选择“核对后重新生成” | `ui.queueFromSession`、`applySession`、`tasks.RebuildRetry`（[`internal/ui/workbench_ops.go`](../internal/ui/workbench_ops.go)、[`internal/tasks/tasks.go`](../internal/tasks/tasks.go)） |
+| 保存失败 | 中止本次启动，保留当前草稿、队列、会话 ID 和错误日志 | `ui.persistWorkspaceFor`（[`internal/ui/workbench_session.go`](../internal/ui/workbench_session.go)） |
+| 重启后恢复当前会话 | 将活动态、空值和未知状态改为“需核对”，保留原账号、结果、错误和终态；批量失败重试跳过这些任务，单项需主动选择“核对后重新生成” | `ui.queueFromSession`、`applySessionFor`、`tasks.RebuildRetry`（[`internal/ui/workbench_session.go`](../internal/ui/workbench_session.go)、[`internal/tasks/tasks.go`](../internal/tasks/tasks.go)） |
 | 启动或重试尚未建立新队列就失败 | 保留原队列、结果和进度，不把上一批的引擎快照写入当前工作区；初始保存失败时中止启动 | `ui.runQueue`（[`internal/ui/workbench_ops.go`](../internal/ui/workbench_ops.go)） |
 | 等待同账号启动、启动请求或初始导航时停止 | 使用调用方 context 结束等待；正常登录入口仍由自身超时控制 | `browser.Manager.start`（[`internal/browser/browser.go`](../internal/browser/browser.go)） |
 

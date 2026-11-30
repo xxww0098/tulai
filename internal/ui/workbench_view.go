@@ -154,7 +154,7 @@ func (a *App) buildWorkbenchState() WorkbenchStateDTO {
 	case pageFission:
 		mode = "fission"
 	}
-	items := a.currentQueueItems()
+	items := a.workspaceQueue(a.selectedPlatform(), a.statePage)
 	tally := TallyTasks(items)
 	accounts := a.configuredBrowsers()
 	activeRows, issueRows, doneTiles, doneTasks := a.classifyResultRowsWithBrowsers(items, 4, accounts)

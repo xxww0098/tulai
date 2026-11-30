@@ -30,10 +30,6 @@ func workspacePageKeyFor(platform string, page int) string {
 	return provider.MustByID(provider.Doubao).SessionPagePrefix() + base
 }
 
-func (a *App) sessionID(page int) int64 {
-	return a.sessionIDFor(a.selectedPlatform(), page)
-}
-
 func (a *App) sessionIDFor(platform string, page int) int64 {
 	if platform != a.selectedPlatform() {
 		ws := a.platformSpaces[platform]
@@ -52,10 +48,6 @@ func (a *App) sessionIDFor(platform string, page int) int64 {
 		return a.washSession
 	}
 	return a.genSession
-}
-
-func (a *App) setSessionID(page int, id int64) {
-	a.setSessionIDFor(a.selectedPlatform(), page, id)
 }
 
 func (a *App) setSessionIDFor(platform string, page int, id int64) {
@@ -218,10 +210,6 @@ func (a *App) cancelRunWorkspaceUpdate() {
 	a.runEmitPending = false
 }
 
-func (a *App) writeWorkspace(page int) bool {
-	return a.writeWorkspaceFor(a.selectedPlatform(), page)
-}
-
 func (a *App) writeWorkspaceFor(platform string, page int) bool {
 	a.workspaceWrites++
 	st := a.stateOfFor(platform, page)
@@ -234,7 +222,7 @@ func (a *App) writeWorkspaceFor(platform string, page int) bool {
 		ProgText: st.progText,
 		Updated:  time.Now().Unix(),
 	}
-	items := a.tasksForSession(page, a.tasksToSaveFor(platform, page))
+	items := a.tasksForSession(page, a.workspaceQueue(platform, page))
 	id, err := a.store.SaveActive(sess, items)
 	if err != nil {
 		logging.Log.Warning("保存工作区失败: %v", err)
@@ -263,10 +251,6 @@ func (a *App) washSourcesForSave(page int, st pageState) []store.SessionSource {
 	return out
 }
 
-func (a *App) restoreWorkspace(page int) {
-	a.restoreWorkspaceFor(a.selectedPlatform(), page)
-}
-
 func (a *App) restoreWorkspaceFor(platform string, page int) {
 	if a == nil || a.store == nil {
 		return
@@ -276,10 +260,6 @@ func (a *App) restoreWorkspaceFor(platform string, page int) {
 		return
 	}
 	a.applySessionFor(platform, page, sess, items)
-}
-
-func (a *App) applySession(page int, sess store.Session, items []store.SessionTask) {
-	a.applySessionFor(a.selectedPlatform(), page, sess, items)
 }
 
 func (a *App) applySessionFor(platform string, page int, sess store.Session, items []store.SessionTask) {
@@ -339,12 +319,8 @@ func (a *App) applyWashSession(sess store.Session, items []store.SessionTask) {
 	a.progText = sess.ProgText
 }
 
-func (a *App) tasksToSave(page int) []tasks.Task {
-	return a.tasksToSaveFor(a.selectedPlatform(), page)
-}
-
-func (a *App) tasksToSaveFor(platform string, page int) []tasks.Task {
-	if a.running && a.runPage == page && (a.runPlatform == "" || a.runPlatform == platform) && a.engine != nil {
+func (a *App) workspaceQueue(platform string, page int) []tasks.Task {
+	if a.running && a.useRunView && a.runPage == page && (a.runPlatform == "" || a.runPlatform == platform) && a.engine != nil {
 		if view := a.engine.View(); view != nil {
 			items := view.Snapshot()
 			if page == pageFission && len(a.fissionRetryBase) > 0 {

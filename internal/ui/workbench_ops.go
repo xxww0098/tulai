@@ -1256,23 +1256,6 @@ type resultAccountBucket struct {
 	tiles     []resultTile
 }
 
-func (a *App) currentQueueItems() []tasks.Task {
-	if a.running && a.runPage == a.statePage && (a.runPlatform == "" || a.runPlatform == a.selectedPlatform()) && a.useRunView && a.engine != nil {
-		if view := a.engine.View(); view != nil {
-			items := view.Snapshot()
-			if a.statePage == pageFission && len(a.fissionRetryBase) > 0 {
-				return mergeFissionRetry(a.fissionRetryBase, items)
-			}
-			return items
-		}
-	}
-	return a.queue
-}
-
-func (a *App) queueItems() []tasks.Task {
-	return a.currentQueueItems()
-}
-
 func (a *App) classifyResultRows(items []tasks.Task, cols int) (activeRows, issueRows []resultRow, doneTiles []resultTile, doneTasks int) {
 	return a.classifyResultRowsWithBrowsers(items, cols, a.configuredBrowsers())
 }
