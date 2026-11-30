@@ -102,7 +102,6 @@ type pageState struct {
 	progText    string
 	stageTab    int
 	stagePicked bool
-	flowPin     int
 	skipImages  bool
 }
 
@@ -239,7 +238,6 @@ type App struct {
 	stageTab         int
 	stagePicked      bool
 	outputNote       string
-	flowPin          int
 	skipImages       bool
 	galleryOn        bool
 	galleryTitle     string

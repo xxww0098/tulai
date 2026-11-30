@@ -109,14 +109,14 @@ func (a *App) capturePage() pageState {
 	return pageState{
 		sources: a.sources, srcSel: a.srcSel, prompts: a.prompts, queue: a.queue,
 		progress: a.progress, progText: a.progText, stageTab: a.stageTab, stagePicked: a.stagePicked,
-		flowPin: a.flowPin, skipImages: a.skipImages,
+		skipImages: a.skipImages,
 	}
 }
 
 func (a *App) restorePage(s pageState) {
 	a.sources, a.srcSel, a.prompts, a.queue = s.sources, s.srcSel, s.prompts, s.queue
 	a.progress, a.progText, a.stageTab, a.stagePicked = s.progress, s.progText, s.stageTab, s.stagePicked
-	a.flowPin, a.skipImages = s.flowPin, s.skipImages
+	a.skipImages = s.skipImages
 }
 
 func (a *App) capturePlatformWorkspace() platformWorkspace {

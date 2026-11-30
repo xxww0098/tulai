@@ -140,6 +140,7 @@ Base `83b6f99` (`v0.1.45`). Baseline `go test -count=1 -short -race ./...`, fron
 | Item | Evidence at intake | State |
 |---|---|---|
 | Runtime frontend import cycles | Five Vite/Rolldown cycle diagnostics shared the store → result grid test reset edge. Test teardown now owns that dependency. | Closed by the production build gate |
+| Legacy workbench presentation | Old card grouping, flow layout, captions, associated state and failure selection had no caller in production, tests or bindings. React and the MyGo result-row DTO form the current path. | Removed after source and call-graph review |
 | Page refresh dispatch | Navigation, initialization and topic invalidation now start reads through the same page dispatcher. | Closed by topic filtering, deferred-shell and conditional-parts tests |
 | Queue snapshot ownership | The initial SQLite write used the previous engine queue during both a new start and a retry. The same workspace queue now feeds persistence and the UI. | Closed by the preparation/recovery test |
 | Restart and retry contract | Session decode copies in-flight statuses directly. The batch action selects review items despite the documented confirmation boundary. | Open |
