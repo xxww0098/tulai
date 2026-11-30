@@ -6,6 +6,8 @@ import doubaoMark from "@/assets/providers/doubao-avatar.png";
 import qwenMark from "@/assets/providers/qwen-color.svg";
 import { HoverPreviewHost, clearHoverPreview } from "@/components/HoverPreview";
 import { TooltipProvider } from "@/components/ui";
+import { DEFAULT_SETTINGS_STATE } from "@/components/settings/SyncedSettingInput";
+import { DEFAULT_BROWSER_STATE } from "@/lib/browserRuntime";
 import { Browser, Core, ImageEdit, Prompts, Settings, Workbench, events } from "@/lib/ipc";
 import { buildDefaultProviderSettings, getProviderMeta } from "@/lib/providers";
 import { dispatchTopEscape } from "@/lib/shortcuts";
@@ -16,7 +18,9 @@ import {
   TAB_GEN,
   TAB_IMAGE_EDIT,
   TAB_PROMPTS,
+  TAB_SETTINGS,
   TAB_WASH,
+  refreshActiveTabPage,
   refreshTopics,
   useAppStore,
   type AccountLaneDTO,
@@ -2113,35 +2117,7 @@ describe("WorkbenchDialogs & Upgraded Lightbox", () => {
       const getWbSpy = vi
         .spyOn(Workbench, "getWorkbenchState")
         .mockResolvedValue(makeWorkbench({ mode: "wash" }));
-      const getBrowserSpy = vi.spyOn(Browser, "getBrowserState").mockResolvedValue({
-        backend: "fingerprint",
-        backendLabel: "Fingerprint",
-        engines: ["fingerprint"],
-        ready: true,
-        busy: false,
-        badgeLabel: "就绪",
-        badgeTone: "ok",
-        status: "已就绪",
-        detail: "",
-        percent: 0,
-        done: 0,
-        total: 0,
-        speed: 0,
-        supported: true,
-        running: false,
-        rows: [],
-        selectedId: 0,
-        checkedCount: 0,
-        batchActive: false,
-        batchKind: "",
-        batchText: "",
-        missingHint: "",
-        sharedExitHints: [],
-        dlBrowserBusy: false,
-        dlBrowserOpen: false,
-        dlBrowserUrl: "",
-        providers: buildDefaultProviderSettings(),
-      });
+      const getBrowserSpy = vi.spyOn(Browser, "getBrowserState").mockResolvedValue(DEFAULT_BROWSER_STATE);
 
       const inflight = refreshTopics("shell,workbench");
       // Workbench fetch must start before getShellState resolves (no serial waterfall)
@@ -2155,6 +2131,45 @@ describe("WorkbenchDialogs & Upgraded Lightbox", () => {
     } finally {
       mockMyGoActive = false;
     }
+  });
+
+  it("shares the browser read across a shell tab change and filters settings invalidations", async () => {
+    mockMyGoActive = true;
+    const shell = { ...useAppStore.getState().shell, tab: TAB_BROWSER };
+    useAppStore.setState({ shell });
+    const browser = vi.spyOn(Browser, "getBrowserState").mockResolvedValue(DEFAULT_BROWSER_STATE);
+    const settings = vi.spyOn(Settings, "getSettingsState").mockResolvedValue(DEFAULT_SETTINGS_STATE);
+    vi.mocked(Core.getShellState).mockResolvedValueOnce({ ...shell, tab: TAB_SETTINGS });
+
+    const pending = refreshTopics("browsers");
+    expect(browser).toHaveBeenCalledTimes(1);
+    expect(settings).not.toHaveBeenCalled();
+    await pending;
+    expect(browser).toHaveBeenCalledTimes(1);
+    expect(settings).toHaveBeenCalledTimes(1);
+
+    await refreshTopics("browser,browsers");
+    expect(browser).toHaveBeenCalledTimes(2);
+    expect(settings).toHaveBeenCalledTimes(1);
+    await refreshActiveTabPage(TAB_SETTINGS);
+    expect(browser).toHaveBeenCalledTimes(3);
+    expect(settings).toHaveBeenCalledTimes(2);
+  });
+
+  it("loads structured parts from the returned workbench snapshot on entry and invalidation", async () => {
+    mockMyGoActive = true;
+    vi.mocked(Workbench.getWorkbenchState)
+      .mockResolvedValueOnce(makeWorkbench({ structuredOpen: true }))
+      .mockResolvedValueOnce(makeWorkbench({ structuredOpen: false }));
+    const parts = vi.spyOn(Workbench, "getPromptPartsState")
+      .mockResolvedValue({ open: true, page: TAB_WASH, items: [] });
+
+    const opening = refreshActiveTabPage(TAB_WASH);
+    expect(parts).not.toHaveBeenCalled();
+    await opening;
+    expect(parts).toHaveBeenCalledTimes(1);
+    await refreshTopics("workbench");
+    expect(parts).toHaveBeenCalledTimes(1);
   });
 
   it("resets prompt draft and done multi-select state cleanly when switching between Doubao and Qwen workspaces", () => {

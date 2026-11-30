@@ -140,7 +140,7 @@ Base `83b6f99` (`v0.1.45`). Baseline `go test -count=1 -short -race ./...`, fron
 | Item | Evidence at intake | State |
 |---|---|---|
 | Runtime frontend import cycles | Five Vite/Rolldown cycle diagnostics shared the store → result grid test reset edge. Test teardown now owns that dependency. | Closed by the production build gate |
-| Page refresh dispatch | Navigation/initialization and topic invalidation have separate tab-to-fetcher branches. | Open |
+| Page refresh dispatch | Navigation, initialization and topic invalidation now start reads through the same page dispatcher. | Closed by topic filtering, deferred-shell and conditional-parts tests |
 | Queue snapshot ownership | The initial SQLite write used the previous engine queue during both a new start and a retry. The same workspace queue now feeds persistence and the UI. | Closed by the preparation/recovery test |
 | Restart and retry contract | Session decode copies in-flight statuses directly. The batch action selects review items despite the documented confirmation boundary. | Open |
 | SQLite session reads | Active-page and ID lookups now share one read transaction. A late source-write failure preserves the previous header, tasks and active pointer for both replacement and insertion. | Closed by rollback and concurrent-snapshot tests |

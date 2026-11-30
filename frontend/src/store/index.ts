@@ -121,7 +121,7 @@ function applyShellSnapshot(s: ShellStateDTO): void {
   useDotMatrixStore.getState().setEffect(s.dotMatrixEffect);
 
   const prev = useAppStore.getState();
-  const nextLastWb = s.tab <= TAB_FISSION ? s.tab : prev.lastWorkbenchTab;
+  const nextLastWb = isWorkbenchTab(s.tab) ? s.tab : prev.lastWorkbenchTab;
   useAppStore.setState({
     shell: s,
     lastWorkbenchTab: nextLastWb,
@@ -274,24 +274,7 @@ export async function refreshWizard(): Promise<WizardStateDTO> {
 }
 
 export async function refreshActiveTabPage(tab: number): Promise<void> {
-  if (isWorkbenchTab(tab)) {
-    const wb = await refreshWorkbench();
-    if (wb?.structuredOpen) await refreshPromptParts();
-  } else if (tab === TAB_BROWSER) {
-    await refreshBrowser();
-  } else if (tab === TAB_PROMPTS) {
-    await refreshPrompts();
-  } else if (tab === TAB_DEDUP) {
-    await refreshDedup();
-  } else if (tab === TAB_DOWNLOAD) {
-    await refreshDownload();
-  } else if (tab === TAB_RENAME) {
-    await refreshRename();
-  } else if (tab === TAB_IMAGE_EDIT) {
-    await refreshImageEdit();
-  } else if (tab === TAB_SETTINGS) {
-    await Promise.all([refreshSettings(), refreshBrowser()]);
-  }
+  await Promise.all(startTabRefreshes(tab));
 }
 
 // ---- Coalesced topic invalidation router ----
@@ -315,53 +298,40 @@ const KNOWN_TOPICS = new Set([
   "wizard",
 ]);
 
-function enqueueTabRefreshTasks(
+function startTabRefreshes(
   tab: number,
-  force: boolean,
-  has: (...names: string[]) => boolean,
-  tasks: Promise<unknown>[],
-  queued: Set<string>,
-): void {
-  const needs = (...names: string[]) => force || has(...names);
-  if (
-    isWorkbenchTab(tab) &&
-    !queued.has("workbench") &&
-    needs("workbench", "browser", "browsers", "prompts", "settings")
-  ) {
-    queued.add("workbench");
-    tasks.push(
-      refreshWorkbench().then((wb) => {
-        if (wb?.structuredOpen) return refreshPromptParts();
-      }),
-    );
-  } else if (tab === TAB_BROWSER && !queued.has("browser") && needs("browser", "browsers", "wizard")) {
-    queued.add("browser");
-    tasks.push(refreshBrowser());
-  } else if (tab === TAB_PROMPTS && !queued.has("prompts") && needs("prompts")) {
-    queued.add("prompts");
-    tasks.push(refreshPrompts());
-  } else if (tab === TAB_DEDUP && !queued.has("dedup") && needs("dedup")) {
-    queued.add("dedup");
-    tasks.push(refreshDedup());
-  } else if (tab === TAB_DOWNLOAD && !queued.has("download") && needs("download")) {
-    queued.add("download");
-    tasks.push(refreshDownload());
-  } else if (tab === TAB_RENAME && !queued.has("rename") && needs("rename")) {
-    queued.add("rename");
-    tasks.push(refreshRename());
-  } else if (tab === TAB_IMAGE_EDIT && !queued.has("imageedit") && needs("imageedit")) {
-    queued.add("imageedit");
-    tasks.push(refreshImageEdit());
-  } else if (tab === TAB_SETTINGS && needs("settings", "browser", "browsers")) {
-    if (!queued.has("settings") && needs("settings")) {
-      queued.add("settings");
-      tasks.push(refreshSettings());
-    }
-    if (!queued.has("browser") && needs("browser", "browsers", "settings")) {
-      queued.add("browser");
-      tasks.push(refreshBrowser());
-    }
+  queued = new Set<string>(),
+  matches: (...topics: string[]) => boolean = () => true,
+): Promise<unknown>[] {
+  const tasks: Promise<unknown>[] = [];
+  function start(topic: string, fetch: () => Promise<unknown>, ...alsoOn: string[]) {
+    if (queued.has(topic) || !matches(topic, ...alsoOn)) return;
+    queued.add(topic);
+    tasks.push(fetch());
   }
+
+  if (isWorkbenchTab(tab)) {
+    start("workbench", async () => {
+      const wb = await refreshWorkbench();
+      if (wb?.structuredOpen) await refreshPromptParts();
+    }, "browser", "browsers", "prompts", "settings");
+  } else if (tab === TAB_BROWSER) {
+    start("browser", refreshBrowser, "browsers", "wizard");
+  } else if (tab === TAB_PROMPTS) {
+    start("prompts", refreshPrompts);
+  } else if (tab === TAB_DEDUP) {
+    start("dedup", refreshDedup);
+  } else if (tab === TAB_DOWNLOAD) {
+    start("download", refreshDownload);
+  } else if (tab === TAB_RENAME) {
+    start("rename", refreshRename);
+  } else if (tab === TAB_IMAGE_EDIT) {
+    start("imageedit", refreshImageEdit);
+  } else if (tab === TAB_SETTINGS) {
+    start("settings", refreshSettings);
+    start("browser", refreshBrowser, "browsers", "settings");
+  }
+  return tasks;
 }
 
 export async function refreshTopics(raw: string): Promise<void> {
@@ -390,11 +360,10 @@ export async function refreshTopics(raw: string): Promise<void> {
   );
 
   // Run shell refresh and known active-tab/drawer refreshes in parallel to halve IPC round-trips.
-  const tasks: Promise<unknown>[] = [];
   const queued = new Set<string>();
   const shellPromise = needShell ? refreshShell() : null;
 
-  enqueueTabRefreshTasks(previousTab, false, has, tasks, queued);
+  const tasks = startTabRefreshes(previousTab, queued, has);
 
   if (has("browserDrawer") || (has("browser", "browsers") && initialState.browserDrawer.open)) {
     queued.add("browserDrawer");
@@ -414,7 +383,7 @@ export async function refreshTopics(raw: string): Promise<void> {
     const updatedState = useAppStore.getState();
     const activeTab = updatedState.shell.tab;
     if (activeTab !== previousTab) {
-      enqueueTabRefreshTasks(activeTab, true, has, tasks, queued);
+      tasks.push(...startTabRefreshes(activeTab, queued));
     }
     if (has("logs") && !queued.has("logs") && (updatedState.logs.open || updatedState.shell.logOpen)) {
       queued.add("logs");
@@ -520,7 +489,7 @@ export async function goTab(tab: number): Promise<void> {
   // Optimistic local tab switch for instant perceived navigation
   useAppStore.setState((st) => ({
     shell: { ...st.shell, tab },
-    lastWorkbenchTab: tab <= TAB_FISSION ? tab : st.lastWorkbenchTab,
+    lastWorkbenchTab: isWorkbenchTab(tab) ? tab : st.lastWorkbenchTab,
   }));
   if (!isMyGoRuntime()) return;
   await Core.setTab(tab);
