@@ -1,7 +1,7 @@
 # Tulai Architecture Map
 
 > Living architectural reference for `tulai` (界面标题「图来」).
-> Baseline: `f001c4f` (`v0.1.44`) | Updated through: **Wave 6** (`10ce5cf` + Batch 6D) on `refactor/arch-governance`.
+> Sections 1–7 record Waves 1–6 from `f001c4f`. Section 8 tracks decisions and ownership reviewed against `v0.1.45` (`83b6f99`).
 
 ## 1. Module & Package Map
 
@@ -244,3 +244,18 @@ All **24** non-test `os.Getenv` call sites across `cmd/` and `internal/` (explic
 | 10 | **Intra-package Coupling (`cdp`)** | Shadowed package aliases & high cross-file coupling in `internal/cdp` | **Partially Cleaned**: `client.go` import aliases cleaned; deeper per-status split in `internal/cdp` deferred while `main` Jimeng WIP is active |
 | 11 | **Site Extractor Routing (`crawl.go`)** | 132-case `switch` monolith + 1,906 LOC `rendered.go` | **Resolved**: Declarative `siteRoutes` table (`site_routes.go`) + cohesive `rendered_{session,capture,assistant,transport}.go` |
 | 12 | **Recovery Test Parity (`CORE_FLOW.md`)** | SQLite fault-injection session recovery tests noted as pending migration | **Deferred**: Documented in `GOVERNANCE_PROGRESS.md` §6 for dedicated fault-injection harness wave |
+
+## 8. Wave 7 ownership and dependency review
+
+The baseline contains 24 Go packages (`go list ./...`). The production Vite entry reaches five circular-import diagnostics, each passing through the test reset import from the Zustand store to `ResultGrid`. The [task pool](GOVERNANCE_PROGRESS.md#wave-7) tracks changes from this baseline.
+
+| Concern | Owner and interface | Constraint checked in this review |
+|---|---|---|
+| UI and design system | Pages compose domain components and shared primitives. Semantic colors live in `styles/tokens.css`. | Keep existing interactions, presets, overlays and keyboard behavior. |
+| Frontend state and IPC | The Go actor publishes invalidations. Zustand fetches typed snapshots through `lib/ipc.ts`. | Navigation and event refresh must agree on dependencies. Only the newest response may update a slice. |
+| Runtime task state | `tasks.Engine` owns the live queue. The controller owns each provider/page workspace and the association with its running queue. | During preparation the engine can still expose the previous run's queue. |
+| Storage and cache | `store.Store` writes and reads the session header, tasks and sources in SQLite transactions. `MediaHandler` owns local token and thumbnail caches. | Reads by active page and by ID must return a single consistent snapshot. |
+| Retry and recovery | Tasks classify execution failures. The workbench chooses which records an operator may retry. | A restart loses live submission context. Stored outputs and account identity must survive. |
+| Settings and environment | Provider metadata, SQLite settings and `netproxy` own their respective configuration. | A missing frontend settings snapshot must have the same provider defaults as a fresh backend. |
+| Logs and local identity | `logging` owns redaction and sinks. The browser manager owns account profiles and process lifetimes. | Database tests use temporary stores. Browser/profile changes require managed-runtime verification. |
+| Build and test | CI runs package boundaries, race tests, binding generation, frontend tests/build, driver, extension and release-script suites. | Build-time runtime-import checks must see actual resolved modules, including aliases and barrels. |

@@ -131,3 +131,21 @@ All post-Wave-6 checks passed with 0 failures:
 - **`main` Branch Jimeng WIP Files:** `internal/strategy/jimeng.go`, `internal/cdp/jimeng_status.go`, `internal/strategy/js/composer.js`, `internal/strategy/js/hook.js`, and `internal/store/output_caps.go` retain active upstream WIP on `main`; deeper `internal/cdp` per-provider splitting and `jimeng` refactors remain deferred until `main` WIP merges.
 - **SQLite Fault-Injection Recovery Tests (`CORE_FLOW.md` §回归依据):** Re-introducing automated SQLite fault-injection session recovery tests (removed during v0.1.34 UI migration) remains deferred to a dedicated persistence fault-injection harness task.
 - **`backdrop-blur` Design Audit (`DESIGN.md` / `PRODUCT.md`):** 12 `backdrop-blur` classes across 5 UI files (`Dialog.tsx`, `DropZoneOverlay.tsx`, `ImageEditStage.tsx`, `ImageEditBatchQueue.tsx`, `DotMatrixImageBox.tsx`) remain deferred for design confirmation (subtle modal/HUD legibility vs flat tonal surfaces).
+
+<a id="wave-7"></a>
+## 7. Wave 7 task pool and evidence
+
+Base `83b6f99` (`v0.1.45`). Baseline `go test -count=1 -short -race ./...`, frontend typecheck and all 146 Vitest cases passed in the isolated worktree.
+
+| Item | Evidence at intake | State |
+|---|---|---|
+| Runtime frontend import cycles | Five Vite/Rolldown cycles share the store → result grid test reset edge. | Open |
+| Page refresh dispatch | Navigation/initialization and topic invalidation have separate tab-to-fetcher branches. | Open |
+| Queue snapshot ownership | Persistence and UI have distinct live-queue selection rules during run preparation. | Open |
+| Restart and retry contract | Session decode copies in-flight statuses directly. The batch action selects review items despite the documented confirmation boundary. | Open |
+| SQLite session reads | Both lookup paths repeat the same read transaction and row assembly. Check missing-row and rollback semantics. | Open |
+| Provider settings defaults | Browser/settings fallback builders and missing-map lookup disagree for Doubao. | Open |
+| Modal/stage surface styling | The existing design review needs a product choice about overlay legibility. | Awaiting design decision |
+| Broad downloader/updater reorganization | Site-specific extraction and per-OS installation have independent failure modes. File length alone identifies no shared rule. | Reopen on a concrete cross-site/platform change |
+
+The historical Jimeng changes are in the starting release. Browser account automation and per-site behavior have separate integration suites. Re-evaluate them against a specific changed contract. Historical dialog-based session activation tests apply to the retired UI. Current session and retry entry points are the acceptance surface.
