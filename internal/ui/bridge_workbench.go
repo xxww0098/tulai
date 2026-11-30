@@ -713,7 +713,7 @@ func (s *WorkbenchService) applyResultAction(ctx context.Context, taskIndex int,
 			if t.Index != taskIndex {
 				continue
 			}
-			if key != "" && key != taskActionKey(scope, t) {
+			if key != "" && (!t.Worked() || key != taskActionKey(scope, t)) {
 				a.emit("workbench")
 				return ""
 			}

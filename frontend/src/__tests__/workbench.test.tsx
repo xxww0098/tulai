@@ -1279,6 +1279,11 @@ describe("GenerationStageCard (DotMatrix) & ResultGrid pipeline, density, Shift+
     expect(retry).toHaveBeenCalledWith(6, "review-key");
 
     act(() => { useAppStore.setState({ workbench: makeWorkbench({ issueRows, batchRetryKey: "bulk-key" }) }); });
+    fireEvent.contextMenu(screen.getByTestId("result-tile-card-6"));
+    expect(screen.getByRole("menuitem", { name: "核对后重新生成" })).toBeInTheDocument();
+    const replacement = { ...issueRows[0], tiles: [{ ...tile, actionKey: "replacement" }] };
+    act(() => { useAppStore.setState({ workbench: makeWorkbench({ issueRows: [replacement], batchRetryKey: "bulk-key" }) }); });
+    expect(screen.queryByRole("menuitem", { name: "核对后重新生成" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "重试失败" }));
     expect(retry).toHaveBeenCalledWith(0, "bulk-key");
   });

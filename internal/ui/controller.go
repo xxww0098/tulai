@@ -248,6 +248,7 @@ type App struct {
 	parked           map[int]pageState
 	platformSpaces   map[string]platformWorkspace
 	retryBase       []tasks.Task
+	resultRunSerial uint64
 	runPage          int
 	runPlatform      string
 

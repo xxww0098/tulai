@@ -1104,6 +1104,7 @@ func (a *App) runQueue(platforms, promptList, paths []string, retry []tasks.Task
 		a.runPage, a.runPlatform, a.useRunView = previousRunPage, previousRunPlatform, previousUseRunView
 		return
 	}
+	a.resultRunSerial++
 	if page == pageWash {
 		a.beginWashRun(paths, rebuilt)
 	}

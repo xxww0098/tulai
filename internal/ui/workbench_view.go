@@ -153,20 +153,23 @@ var resultActionSeed = maphash.MakeSeed()
 
 func (a *App) resultActionScope() string {
 	platform, page := a.selectedPlatform(), a.statePage
-	return fmt.Sprintf("%s/%d", workspacePageKeyFor(platform, page), a.sessionIDFor(platform, page))
+	return fmt.Sprintf("%s/%d/%d", workspacePageKeyFor(platform, page), a.sessionIDFor(platform, page), a.resultRunSerial)
 }
 
 func taskActionKey(scope string, t tasks.Task) string {
 	target := struct {
-		Scope, Platform, Prompt, Error, Inputs, Outputs string
-		Index                                           int
-		Account                                         int64
-		Status                                          tasks.Status
-		Interrupted                                     bool
+		Scope, Platform, Prompt, Error, Inputs, Outputs, Quality string
+		Index                                                    int
+		Account                                                  int64
+		Status                                                   tasks.Status
+		Started                                                  time.Time
+		Elapsed                                                  time.Duration
+		Interrupted, Undispatched                                bool
 	}{
 		Scope: scope, Platform: t.Platform, Prompt: t.Prompt, Error: t.Error,
-		Inputs: strings.Join(t.Images, "\x00"), Outputs: strings.Join(t.Results, "\x00"),
-		Index: t.Index, Account: t.BrowserID, Status: t.Status, Interrupted: t.InterruptedFrom != nil,
+		Inputs: strings.Join(t.Images, "\x00"), Outputs: strings.Join(t.Results, "\x00"), Quality: t.QualityNote,
+		Index: t.Index, Account: t.BrowserID, Status: t.Status, Started: t.StartedAt, Elapsed: t.Elapsed,
+		Interrupted: t.InterruptedFrom != nil, Undispatched: t.Undispatched,
 	}
 	return strconv.FormatUint(maphash.Comparable(resultActionSeed, target), 36)
 }

@@ -428,11 +428,19 @@ func TestResultActionUsesDisplayedWorkspaceAndRecords(t *testing.T) {
 	if a.running || len(host.opened) != 1 {
 		t.Fatal("stale or missing key operated on a changed queue")
 	}
-	wb.ApplyResultAction(ctx, 0, wb.GetWorkbenchState(ctx).BatchRetryKey)
+	freshKey := wb.GetWorkbenchState(ctx).BatchRetryKey
+	wb.ApplyResultAction(ctx, 0, freshKey)
 	if !a.running {
 		t.Fatal("valid group retry did not start")
 	}
 	finishRecoveryRun(t, a)
+	if wb.GetWorkbenchState(ctx).BatchRetryKey == freshKey {
+		t.Fatal("a second run reused an old button even after the same failure")
+	}
+	wb.ApplyResultAction(ctx, 0, freshKey)
+	if a.running {
+		t.Fatal("a delayed duplicate click started another run")
+	}
 }
 
 func TestWorkspaceResavePreservesStoredTimesAndOrder(t *testing.T) {

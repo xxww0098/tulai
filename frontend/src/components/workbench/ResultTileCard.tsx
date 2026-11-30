@@ -416,7 +416,7 @@ export const ResultTileCard = memo(
 
     return (
       <div className="min-w-0" data-testid={`result-slot-${tile.taskIndex}`}>
-        <ContextMenu disabled={!hasContextActions} items={menuItems}>
+        <ContextMenu key={tile.actionKey || tile.key} disabled={!hasContextActions} items={menuItems}>
           {cardBody}
         </ContextMenu>
       </div>
