@@ -2,6 +2,8 @@
 // 本地工具，不含授权激活。
 package main
 
+//go:generate go test -count=1 -run=^TestFrontendProviderCatalog$ -write-provider-catalog
+
 import (
 	"log"
 	"os"

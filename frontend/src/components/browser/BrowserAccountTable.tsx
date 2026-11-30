@@ -48,7 +48,7 @@ import {
 } from "@/lib/accountQuota";
 import { cn } from "@/lib/cn";
 import {
-  PROVIDER_MARKS,
+  getProviderMark,
   PROVIDER_OPTIONS,
   findProvider,
   getProviderSetting,
@@ -126,7 +126,7 @@ function AccountTableRows({
 }) {
   const showErrorRow = Boolean(row.lastError);
   const hasSubRows = showErrorRow;
-  const platMark = PROVIDER_MARKS[row.platform];
+  const platMark = getProviderMark(row.platform);
   const isQwen = isQwenAccount(row);
   const isDoubao = isDoubaoAccount(row);
   const isGemini = isGeminiAccount(row);
@@ -867,7 +867,6 @@ export function BrowserAccountTable({
                   filters={filters}
                   allRows={allRows}
                   basePlatforms={BASE_PLATFORMS}
-                  providerMarks={PROVIDER_MARKS}
                   openCol={openFilterCol}
                   onOpenColChange={onOpenColChange}
                   onCycleSort={onCycleSort}

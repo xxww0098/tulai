@@ -11,6 +11,7 @@ import {
 } from "@/lib/accountQuota";
 import { cn } from "@/lib/cn";
 import { Settings, fireIpc } from "@/lib/ipc";
+import { MAX_CONCURRENCY_MAX, MIN_CONCURRENCY_MAX } from "@/lib/providerCatalog.generated";
 import { getProviderMeta, resolveWorkbenchPlatform } from "@/lib/providers";
 import {
   TAB_BROWSER,
@@ -27,8 +28,6 @@ import {
   LANE_ROW_ERR_HEIGHT,
   LANE_ROW_HEIGHT,
   LANE_ROW_QWEN_HEIGHT,
-  MAX_CONCURRENCY_MAX,
-  MIN_CONCURRENCY_MAX,
 } from "./AccountLaneRow";
 import { AccountPoolHeader } from "./AccountPoolHeader";
 
@@ -112,7 +111,7 @@ export function AccountLanes({ wb: propWb }: { wb?: WorkbenchStateDTO } = {}) {
               ...(cur.settings.providers?.[providerMeta.id] ?? {
                 concurrencyAuto,
                 concurrencyMax,
-                dailyCap: 100,
+                dailyCap: providerMeta.defaultDailyCap,
               }),
               ...patch,
             },

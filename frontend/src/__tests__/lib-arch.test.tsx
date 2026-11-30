@@ -2,6 +2,8 @@ import "@testing-library/jest-dom/vitest";
 import { render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Toaster, clearAllToasts } from "@/components/ui/Toaster";
+import { DEFAULT_SETTINGS_STATE } from "@/components/settings/SyncedSettingInput";
+import { DEFAULT_BROWSER_STATE } from "@/lib/browserRuntime";
 import * as ipc from "@/lib/ipc";
 
 let mockMyGoActive = false;
@@ -105,6 +107,23 @@ describe("ipc.invokeIpc", () => {
 });
 
 describe("providers SSOT", () => {
+  it("uses fresh provider settings for pre-host views and sparse snapshots", () => {
+    const defaults = buildDefaultProviderSettings();
+    expect(DEFAULT_SETTINGS_STATE.providers).toEqual(defaults);
+    expect(DEFAULT_BROWSER_STATE.providers).toEqual(defaults);
+    for (const p of PROVIDERS) {
+      expect(getProviderSetting({}, p.name)).toEqual(defaults[p.id]);
+    }
+    expect(getProviderSetting(undefined).dailyCap).toBe(0);
+    expect(getProviderSetting({}, "custom").dailyCap).toBe(100);
+    for (const name of ["constructor", "__proto__"]) {
+      expect(getProviderSetting({}, name).dailyCap).toBe(100);
+      expect(getProviderMark(name)).toBeUndefined();
+    }
+    const custom = { concurrencyAuto: false, concurrencyMax: 4, dailyCap: 0 };
+    expect(getProviderSetting({ custom }, "custom")).toEqual(custom);
+  });
+
   it("exposes ordered provider metadata and DEFAULT_PLATFORMS", () => {
     expect(PROVIDERS.map((p) => p.id)).toEqual([
       "doubao",

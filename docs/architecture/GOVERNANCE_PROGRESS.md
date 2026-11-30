@@ -145,7 +145,7 @@ Base `83b6f99` (`v0.1.45`). Baseline `go test -count=1 -short -race ./...`, fron
 | Queue snapshot ownership | The initial SQLite write used the previous engine queue during both a new start and a retry. The same workspace queue now feeds persistence and the UI. | Closed by the preparation/recovery test |
 | Restart and retry contract | Session decode copies in-flight statuses directly. The batch action selects review items despite the documented confirmation boundary. | Open |
 | SQLite session reads | Active-page and ID lookups now share one read transaction. A late source-write failure preserves the previous header, tasks and active pointer for both replacement and insertion. | Closed by rollback and concurrent-snapshot tests |
-| Provider settings defaults | Browser/settings fallback builders and missing-map lookup disagree for Doubao. | Open |
+| Provider settings defaults | Browser, settings and workbench read one generated provider catalog, including sparse DTOs and optimistic updates. | Closed by fresh-host, generation-drift and frontend tests |
 | Modal/stage surface styling | The existing design review needs a product choice about overlay legibility. | Awaiting design decision |
 | Broad downloader/updater reorganization | Site-specific extraction and per-OS installation have independent failure modes. File length alone identifies no shared rule. | Reopen on a concrete cross-site/platform change |
 

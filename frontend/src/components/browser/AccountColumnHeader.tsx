@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { StatusBadge } from "@/components/primitives";
 import { Button, Checkbox, Icon, Input, Tooltip, TooltipGroup } from "@/components/ui";
 import { cn } from "@/lib/cn";
+import { getProviderMark } from "@/lib/providers";
 import { useEscapeHandler } from "@/lib/shortcuts";
 import type { BrowserRowDTO } from "@/store";
 import {
@@ -27,7 +28,6 @@ export interface AccountColumnHeaderProps {
   filters: AccountFiltersState;
   allRows: BrowserRowDTO[];
   basePlatforms: string[];
-  providerMarks: Record<string, string>;
   openCol: AccountColumnKey | null;
   onOpenColChange: (col: AccountColumnKey | null) => void;
   onCycleSort: (col: AccountColumnKey) => void;
@@ -86,7 +86,6 @@ export function AccountColumnHeader({
   filters,
   allRows,
   basePlatforms,
-  providerMarks,
   openCol,
   onOpenColChange,
   onCycleSort,
@@ -259,7 +258,7 @@ export function AccountColumnHeader({
               const checked =
                 filters.platforms.length === 0 ||
                 filters.platforms.includes(opt.value);
-              const mark = providerMarks[opt.value];
+              const mark = getProviderMark(opt.value);
               return (
                 <label
                   key={opt.value}

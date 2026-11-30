@@ -59,3 +59,5 @@ Three test suites now enforce structural boundaries on every `go test` and `bun 
 
 - Adding a 6th AI provider in the future cannot partially drift: forgetting `strategy.Factory`, `store` defaults, `ui` settings dispatch (`"browsers"` emit), or `frontend/src/lib/providers.ts` parity will fail `cmd/tulai/arch_contract_test.go`, `internal/ui/arch_contract_test.go`, and `frontend/src/__tests__/architecture.test.ts`.
 - Adding an ad-hoc environment variable, production test shim, local IPC wrapper, or out-of-token hex color in UI views requires an explicit architectural decision rather than silent accumulation.
+
+Wave 7 moved the shared TypeScript metadata and scheduling defaults to a generated projection. See [ADR-0006](ADR-0006-provider-catalog.md) for the current ownership and regeneration command.

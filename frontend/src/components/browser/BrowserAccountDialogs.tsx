@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import { FingerprintDialog } from "@/components/browser/FingerprintDialog";
 import { Button, Dialog, Icon, Input, Switch } from "@/components/ui";
 import { cn } from "@/lib/cn";
-import { PROVIDER_MARKS, PROVIDER_OPTIONS } from "@/lib/providers";
+import { getProviderMark, PROVIDER_OPTIONS } from "@/lib/providers";
 import { useSyncedDraft } from "@/lib/useSyncedDraft";
 import type { BrowserRowDTO } from "@/store";
 
@@ -359,7 +359,7 @@ export function BrowserAccountDialogs({
             >
               {PROVIDER_OPTIONS.map((opt) => {
                 const active = newPlatform === opt.value;
-                const mark = PROVIDER_MARKS[opt.value];
+                const mark = getProviderMark(opt.value);
                 return (
                   <button
                     key={opt.value}

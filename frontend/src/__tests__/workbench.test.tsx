@@ -842,6 +842,7 @@ describe("AccountLanes", () => {
   });
 
   it("toggles independent Doubao/Qwen auto-concurrency and adjusts per-platform max inside lane header", () => {
+    useAppStore.setState({ settings: { ...DEFAULT_SETTINGS_STATE, providers: {} } });
     renderWorkbench(
       makeWorkbench({
         platform: "豆包",
@@ -862,6 +863,9 @@ describe("AccountLanes", () => {
     // Doubao increment 2 -> 3 -> 4 uses provider-scoped IPC
     fireEvent.click(within(ctrl).getByTestId("lanes-concurrency-inc"));
     expect(Settings.setProviderSetting).toHaveBeenCalledWith("doubao", "concurrencyMax", "3");
+    expect(useAppStore.getState().settings?.providers.doubao).toEqual({
+      concurrencyAuto: true, concurrencyMax: 3, dailyCap: 0,
+    });
     expect(within(ctrl).getByTestId("lanes-concurrency-max")).toHaveTextContent("3");
     expect(within(ctrl).getByTestId("lanes-concurrency-dec")).not.toBeDisabled();
 

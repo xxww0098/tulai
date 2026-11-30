@@ -6,62 +6,32 @@ import qwenMark from "@/assets/providers/qwen-color.svg";
 import qwenIntlMark from "@/assets/providers/qwen-intl-color.svg";
 import type { PlatformNavDTO, ProviderSettingDTO, WorkbenchStateDTO } from "@/mygo";
 
-export type ProviderId = "doubao" | "qianwen" | "qwen_intl" | "gemini" | "jimeng";
-export type ProviderName = "豆包" | "千问" | "千问国际" | "Gemini" | "即梦";
+import { DEFAULT_DAILY_CAP, MIN_CONCURRENCY_MAX, PROVIDER_CATALOG } from "./providerCatalog.generated";
 
-export interface ProviderMeta {
-  readonly id: ProviderId;
-  readonly name: ProviderName;
+type CatalogEntry = (typeof PROVIDER_CATALOG)[number];
+export type ProviderId = CatalogEntry["id"];
+export type ProviderName = CatalogEntry["name"];
+
+interface ProviderPresentation {
   readonly mark: string;
-  readonly quotaTracked: boolean;
-  readonly dailyCapLabel: string;
   readonly dailyCapHint?: string;
 }
 
-/**
- * Canonical ordered provider metadata (Frontend Provider SSOT).
- * Order matches backend `internal/provider` and `PRODUCT.md`.
- */
-export const PROVIDERS: readonly ProviderMeta[] = [
-  {
-    id: "doubao",
-    name: "豆包",
-    mark: doubaoMark,
-    quotaTracked: true,
-    dailyCapLabel: "豆包单日上限",
-    dailyCapHint: "免费动态限额",
-  },
-  {
-    id: "qianwen",
-    name: "千问",
-    mark: qwenMark,
-    quotaTracked: true,
-    dailyCapLabel: "千问单日上限",
-    dailyCapHint: "免费 40 积分/周期",
-  },
-  {
-    id: "qwen_intl",
-    name: "千问国际",
-    mark: qwenIntlMark,
-    quotaTracked: false,
-    dailyCapLabel: "千问国际单日上限",
-  },
-  {
-    id: "gemini",
-    name: "Gemini",
-    mark: geminiMark,
-    quotaTracked: true,
-    dailyCapLabel: "Gemini单日上限",
-  },
-  {
-    id: "jimeng",
-    name: "即梦",
-    mark: jimengMark,
-    quotaTracked: true,
-    dailyCapLabel: "即梦单日上限",
-    dailyCapHint: "单批≤6张",
-  },
-] as const;
+export type ProviderMeta = CatalogEntry & ProviderPresentation & { readonly dailyCapLabel: string };
+
+const presentation: Record<ProviderId, ProviderPresentation> = {
+  doubao: { mark: doubaoMark, dailyCapHint: "免费动态限额" },
+  qianwen: { mark: qwenMark, dailyCapHint: "免费 40 积分/周期" },
+  qwen_intl: { mark: qwenIntlMark },
+  gemini: { mark: geminiMark },
+  jimeng: { mark: jimengMark, dailyCapHint: "单批≤6张" },
+};
+
+export const PROVIDERS: readonly ProviderMeta[] = PROVIDER_CATALOG.map((entry) => ({
+  ...entry,
+  ...presentation[entry.id],
+  dailyCapLabel: `${entry.name}单日上限`,
+}));
 
 export const DEFAULT_PROVIDER: ProviderMeta = PROVIDERS[0];
 
@@ -69,13 +39,6 @@ export const PROVIDER_NAMES: readonly ProviderName[] = PROVIDERS.map((p) => p.na
 
 export const PROVIDER_OPTIONS: { value: ProviderName; label: ProviderName }[] =
   PROVIDERS.map((p) => ({ value: p.name, label: p.name }));
-
-export const PROVIDER_MARKS: Record<string, string> = Object.fromEntries(
-  PROVIDERS.flatMap((p) => [
-    [p.id, p.mark],
-    [p.name, p.mark],
-  ]),
-);
 
 export const DEFAULT_PLATFORMS: PlatformNavDTO[] = PROVIDERS.map((p) => ({
   id: p.id,
@@ -106,19 +69,20 @@ export function resolveProviderName(idOrName?: string | null): ProviderName {
 }
 
 export function getProviderMark(idOrName?: string | null): string | undefined {
-  if (!idOrName) return undefined;
-  return PROVIDER_MARKS[idOrName];
+  return findProvider(idOrName)?.mark;
 }
 
 export function isQuotaTrackedPlatform(idOrName?: string | null): boolean {
   return findProvider(idOrName)?.quotaTracked ?? false;
 }
 
-export const DEFAULT_PROVIDER_SETTING: ProviderSettingDTO = {
-  concurrencyAuto: true,
-  concurrencyMax: 2,
-  dailyCap: 100,
-};
+function defaultProviderSetting(provider?: ProviderMeta): ProviderSettingDTO {
+  return {
+    concurrencyAuto: true,
+    concurrencyMax: MIN_CONCURRENCY_MAX,
+    dailyCap: provider?.defaultDailyCap ?? DEFAULT_DAILY_CAP,
+  };
+}
 
 export function buildDefaultProviderSettings(
   overrides: Partial<Record<ProviderId, Partial<ProviderSettingDTO>>> = {},
@@ -127,8 +91,7 @@ export function buildDefaultProviderSettings(
     PROVIDERS.map((p) => [
       p.id,
       {
-        ...DEFAULT_PROVIDER_SETTING,
-        ...(p.id === "doubao" ? { dailyCap: 0 } : undefined),
+        ...defaultProviderSetting(p),
         ...overrides[p.id],
       },
     ]),
@@ -139,8 +102,11 @@ export function getProviderSetting(
   providers: Record<string, ProviderSettingDTO> | undefined,
   idOrName?: string | null,
 ): ProviderSettingDTO {
-  const id = findProvider(idOrName)?.id ?? idOrName ?? DEFAULT_PROVIDER.id;
-  return providers?.[id] ?? DEFAULT_PROVIDER_SETTING;
+  const key = idOrName ?? DEFAULT_PROVIDER.id;
+  const provider = findProvider(key);
+  const id = provider?.id ?? key;
+  if (providers && Object.hasOwn(providers, id) && providers[id]) return providers[id];
+  return defaultProviderSetting(provider);
 }
 
 export function resolveWorkbenchPlatform(

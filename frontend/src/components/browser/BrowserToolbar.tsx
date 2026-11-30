@@ -7,7 +7,7 @@ import {
 } from "@/lib/accountQuota";
 import { cn } from "@/lib/cn";
 import { Browser, invokeIpc } from "@/lib/ipc";
-import { PROVIDER_MARKS, PROVIDER_OPTIONS } from "@/lib/providers";
+import { getProviderMark, PROVIDER_OPTIONS } from "@/lib/providers";
 import { refreshBrowser, type BrowserRowDTO, type BrowserStateDTO } from "@/store";
 
 export type PlatformSyncKind = "doubao" | "gemini" | "jimeng" | "qwen";
@@ -120,7 +120,7 @@ export function BrowserToolbar({
                 )}
               >
                 <img
-                  src={PROVIDER_MARKS[opt.value]}
+                  src={getProviderMark(opt.value)}
                   alt=""
                   aria-hidden="true"
                   className="size-3.5 object-contain"

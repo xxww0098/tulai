@@ -7,12 +7,11 @@ import {
 } from "@/lib/accountQuota";
 import { cn } from "@/lib/cn";
 import { Browser, Workbench, fireIpc } from "@/lib/ipc";
-import { PROVIDER_MARKS } from "@/lib/providers";
+import { MAX_CONCURRENCY_MAX, MIN_CONCURRENCY_MAX } from "@/lib/providerCatalog.generated";
+import { getProviderMark } from "@/lib/providers";
 import { TAB_BROWSER, goTab, type AccountLaneDTO } from "@/store";
 import {
   CollapsedLanePill,
-  MAX_CONCURRENCY_MAX,
-  MIN_CONCURRENCY_MAX,
   triggerAccountStatusSync,
 } from "./AccountLaneRow";
 
@@ -45,7 +44,7 @@ export function AccountPoolHeader({
   onToggleConcurrency: (checked: boolean) => void;
   onSetConcurrencyMax: (nextRaw: number) => void;
 }) {
-  const platformMark = PROVIDER_MARKS[platform];
+  const platformMark = getProviderMark(platform);
   const isDoubaoPlatform = platform === "豆包";
   const isQwenPlatform = platform === "千问";
   const isGeminiPlatform = platform === "Gemini";
@@ -261,8 +260,8 @@ export function AccountPoolHeader({
               <Tooltip
                 content={
                   isQwenPlatform
-                    ? "千问调度并发上限（2–8）；免费单号突发上限 6（建议 1–2），创作会员不限并发"
-                    : `${platform}并发上限（2–8，与其他平台独立，运行中也可实时调整）`
+                    ? `千问调度并发上限（${MIN_CONCURRENCY_MAX}–${MAX_CONCURRENCY_MAX}）；免费单号突发上限 6（建议 1–2），创作会员不限并发`
+                    : `${platform}并发上限（${MIN_CONCURRENCY_MAX}–${MAX_CONCURRENCY_MAX}，与其他平台独立，运行中也可实时调整）`
                 }
                 side="bottom"
               >

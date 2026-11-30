@@ -5,7 +5,7 @@ import { BrandLogo } from "@/components/primitives";
 import { Icon, IconButton, Tooltip, TooltipGroup } from "@/components/ui";
 import { cn } from "@/lib/cn";
 import { openExternalUrl } from "@/lib/ipc";
-import { PROVIDER_MARKS } from "@/lib/providers";
+import { getProviderMark } from "@/lib/providers";
 import { modKeyLabel } from "@/lib/shortcuts";
 import {
   DEFAULT_PLATFORMS,
@@ -440,7 +440,7 @@ export function SidebarRail({
                 >
                   {navPlatforms.map((p) => {
                     const name = p.name || "";
-                    const markSrc = PROVIDER_MARKS[p.id ?? ""] || PROVIDER_MARKS[name];
+                    const markSrc = getProviderMark(p.id) ?? getProviderMark(name);
                     const isSelected = activePlatform === name;
                     const isActive = isWorkbenchTab(tab) && isSelected;
                     const locked = Boolean(s.running) && !isSelected;

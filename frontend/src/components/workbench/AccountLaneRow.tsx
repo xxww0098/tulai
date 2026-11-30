@@ -36,8 +36,6 @@ import { cn } from "@/lib/cn";
 import { Browser, fireIpc, formatCallError, isMyGoRuntime } from "@/lib/ipc";
 import { refreshWorkbench, showToast, type AccountLaneDTO } from "@/store";
 
-export const MIN_CONCURRENCY_MAX = 2;
-export const MAX_CONCURRENCY_MAX = 8;
 export const LANE_ROW_HEIGHT = 41;
 export const LANE_ROW_QWEN_HEIGHT = 56;
 export const LANE_ROW_ERR_HEIGHT = 68;
