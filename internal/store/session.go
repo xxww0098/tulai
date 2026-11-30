@@ -188,6 +188,26 @@ func (s *Store) ActiveSession(page string) (Session, []SessionTask, bool, error)
 	if !validSessionPage(page) {
 		return Session{}, nil, false, fmt.Errorf("任务页无效")
 	}
+	return s.readSession("page=? AND active=1 ORDER BY updated_at DESC LIMIT 1", page)
+}
+
+// Session 按 id 读取会话和任务。
+func (s *Store) Session(id int64) (Session, []SessionTask, error) {
+	if s == nil {
+		return Session{}, nil, fmt.Errorf("配置库未打开")
+	}
+	if id <= 0 {
+		return Session{}, nil, fmt.Errorf("任务记录不存在")
+	}
+	sess, items, found, err := s.readSession("id=?", id)
+	if err == nil && !found {
+		return Session{}, nil, fmt.Errorf("任务记录不存在")
+	}
+	return sess, items, err
+}
+
+// The header, sources and tasks belong to the same SQLite read snapshot.
+func (s *Store) readSession(predicate string, key any) (Session, []SessionTask, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	tx, err := s.db.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
@@ -195,19 +215,21 @@ func (s *Store) ActiveSession(page string) (Session, []SessionTask, bool, error)
 		return Session{}, nil, false, fmt.Errorf("读取任务记录失败: %w", err)
 	}
 	defer tx.Rollback()
-	sess, err := scanOne(tx, `SELECT id, page, created_at, updated_at, prompts, images, progress, prog_text, active
-		FROM sessions WHERE page=? AND active=1 ORDER BY updated_at DESC LIMIT 1`, page)
+	var sess Session
+	var active int
+	err = tx.QueryRow(`SELECT id, page, created_at, updated_at, prompts, images, progress, prog_text, active
+		FROM sessions WHERE `+predicate, key).Scan(&sess.ID, &sess.Page, &sess.Created, &sess.Updated, &sess.Prompts, &sess.Images, &sess.Progress, &sess.ProgText, &active)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Session{}, nil, false, nil
 	}
 	if err != nil {
 		return Session{}, nil, false, fmt.Errorf("读取任务记录失败: %w", err)
 	}
-	sources, err := loadSources(tx, sess.ID)
+	sess.Active = active != 0
+	sess.Sources, err = loadSources(tx, sess.ID)
 	if err != nil {
 		return Session{}, nil, false, err
 	}
-	sess.Sources = sources
 	items, err := loadTasks(tx, sess.ID)
 	if err != nil {
 		return Session{}, nil, false, err
@@ -219,60 +241,8 @@ func (s *Store) ActiveSession(page string) (Session, []SessionTask, bool, error)
 	return sess, items, true, nil
 }
 
-// Session 按 id 读取会话和任务。
-func (s *Store) Session(id int64) (Session, []SessionTask, error) {
-	if s == nil {
-		return Session{}, nil, fmt.Errorf("配置库未打开")
-	}
-	if id <= 0 {
-		return Session{}, nil, fmt.Errorf("任务记录不存在")
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	tx, err := s.db.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return Session{}, nil, fmt.Errorf("读取任务记录失败: %w", err)
-	}
-	defer tx.Rollback()
-	sess, err := scanOne(tx, `SELECT id, page, created_at, updated_at, prompts, images, progress, prog_text, active
-		FROM sessions WHERE id=?`, id)
-	if errors.Is(err, sql.ErrNoRows) {
-		return Session{}, nil, fmt.Errorf("任务记录不存在")
-	}
-	if err != nil {
-		return Session{}, nil, fmt.Errorf("读取任务记录失败: %w", err)
-	}
-	sources, err := loadSources(tx, sess.ID)
-	if err != nil {
-		return Session{}, nil, err
-	}
-	sess.Sources = sources
-	items, err := loadTasks(tx, sess.ID)
-	if err != nil {
-		return Session{}, nil, err
-	}
-	sess.Tasks = len(items)
-	if err := tx.Commit(); err != nil {
-		return Session{}, nil, fmt.Errorf("读取任务记录失败: %w", err)
-	}
-	return sess, items, nil
-}
-
-type rowQuery interface {
-	Query(query string, args ...any) (*sql.Rows, error)
-	QueryRow(query string, args ...any) *sql.Row
-}
-
-func scanOne(q rowQuery, query string, args ...any) (Session, error) {
-	var sess Session
-	var active int
-	err := q.QueryRow(query, args...).Scan(&sess.ID, &sess.Page, &sess.Created, &sess.Updated, &sess.Prompts, &sess.Images, &sess.Progress, &sess.ProgText, &active)
-	sess.Active = active != 0
-	return sess, err
-}
-
-func loadTasks(q rowQuery, sessionID int64) ([]SessionTask, error) {
-	rows, err := q.Query(`SELECT id, session_id, ord, prompt, source, platform, account_id, account_name, status, outputs, error, at_unix, COALESCE(elapsed_ms,0), COALESCE(undispatched,0), COALESCE(quality_note,'')
+func loadTasks(tx *sql.Tx, sessionID int64) ([]SessionTask, error) {
+	rows, err := tx.Query(`SELECT id, session_id, ord, prompt, source, platform, account_id, account_name, status, outputs, error, at_unix, COALESCE(elapsed_ms,0), COALESCE(undispatched,0), COALESCE(quality_note,'')
 		FROM session_tasks WHERE session_id=? ORDER BY ord, id`, sessionID)
 	if err != nil {
 		return nil, fmt.Errorf("读取任务记录失败: %w", err)
@@ -294,8 +264,8 @@ func loadTasks(q rowQuery, sessionID int64) ([]SessionTask, error) {
 	return out, nil
 }
 
-func loadSources(q rowQuery, sessionID int64) ([]SessionSource, error) {
-	rows, err := q.Query(`SELECT path, washed, output FROM session_sources WHERE session_id=? ORDER BY path`, sessionID)
+func loadSources(tx *sql.Tx, sessionID int64) ([]SessionSource, error) {
+	rows, err := tx.Query(`SELECT path, washed, output FROM session_sources WHERE session_id=? ORDER BY path`, sessionID)
 	if err != nil {
 		return nil, fmt.Errorf("读取洗图进度失败: %w", err)
 	}

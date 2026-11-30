@@ -3,6 +3,7 @@ package store
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 )
@@ -105,5 +106,46 @@ func TestSessionSourceProgressRoundTrip(t *testing.T) {
 	loaded, _, err := st.Session(id)
 	if err != nil || len(loaded.Sources) != 2 || !loaded.Sources[0].Washed {
 		t.Fatalf("session source load=%+v err=%v", loaded.Sources, err)
+	}
+}
+
+func TestFailedSessionReplacementKeepsActiveSnapshot(t *testing.T) {
+	stores := openConcurrentStores(t, 2)
+	writer, reader := stores[0], stores[1]
+	page := PageWash
+	id, err := writer.SaveActive(Session{Page: page, Prompts: "原草稿", Sources: []SessionSource{{Path: "原图", Washed: true, Output: "成图"}}},
+		[]SessionTask{{Prompt: "原任务", Status: "需核对", Outputs: "成图"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, tasksBefore, err := reader.Session(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Source writes are last, after replacing the header, active pointer and task rows.
+	if _, err := writer.db.Exec(`CREATE TRIGGER fail_source BEFORE INSERT ON session_sources
+		WHEN NEW.path='故障' BEGIN SELECT RAISE(FAIL, 'source write failed'); END`); err != nil {
+		t.Fatal(err)
+	}
+	for _, targetID := range []int64{id, 0} {
+		savedID, err := writer.SaveActive(Session{ID: targetID, Page: page, Prompts: "新草稿", Sources: []SessionSource{{Path: "故障"}}},
+			[]SessionTask{{Prompt: "新任务"}})
+		if err == nil || savedID != 0 {
+			t.Fatalf("expected write failure for ID %d, got %d, %v", targetID, savedID, err)
+		}
+		got, tasks, found, err := reader.ActiveSession(page)
+		if err != nil || !found || !reflect.DeepEqual(got, before) || !reflect.DeepEqual(tasks, tasksBefore) {
+			t.Fatalf("partial write for ID %d: session=%+v tasks=%+v found=%v err=%v", targetID, got, tasks, found, err)
+		}
+	}
+}
+
+func TestMissingSessionLookupContracts(t *testing.T) {
+	s := openConcurrentStores(t, 1)[0]
+	if _, items, found, err := s.ActiveSession(PageGen); err != nil || found || items != nil {
+		t.Fatalf("empty active page: found=%v tasks=%v err=%v", found, items, err)
+	}
+	if _, items, err := s.Session(99); err == nil || err.Error() != "任务记录不存在" || items != nil {
+		t.Fatalf("missing history ID: tasks=%v err=%v", items, err)
 	}
 }
