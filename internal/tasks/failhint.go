@@ -26,6 +26,7 @@ const (
 	FailNetwork
 	FailUpload
 	FailUnmatched
+	FailReview
 )
 
 // FailHint 是卡片上的一句话和一个按钮。
@@ -59,6 +60,33 @@ func ParseWords(raw string) []string {
 	return out
 }
 
+// UnmatchedResultDirectory reads the saved output location from an existing task record.
+func UnmatchedResultDirectory(message string) (string, bool) {
+	_, path, ok := strings.Cut(message, "未匹配结果保存在 ")
+	path, _, _ = strings.Cut(path, "\n")
+	return strings.TrimSpace(path), ok
+}
+
+func (t Task) RequiresIndividualReview() bool {
+	if t.Status != StatusFailed && t.Status != StatusNeedsReview {
+		return false
+	}
+	class := ClassifyFailure(t.Status, t.Error).Class
+	return class == FailReview || class == FailUnmatched
+}
+
+func (t Task) CanRetryInBatch() bool {
+	switch t.Status {
+	case StatusNeedsUser:
+		return true
+	case StatusSkipped:
+		return t.Worked()
+	case StatusFailed, StatusNeedsReview:
+		return !t.RequiresIndividualReview()
+	}
+	return false
+}
+
 // ClassifyFailure 给一条失败任务一句话和一个按钮。
 // 额度、限流、验证码、登录沿用 classifyFault，不另写一套探测。
 // 超时、额度不足、需登录、已停止要写出类别，不能收成一句「出图失败」。
@@ -67,7 +95,7 @@ func ClassifyFailure(status Status, raw string) FailHint {
 		if strings.HasPrefix(raw, "裂变相似度") {
 			return FailHint{FailUnknown, raw, "重新生成"}
 		}
-		return FailHint{FailUnknown, "上次任务已中断，请先核对原账号网页和已保存图片", "核对后重新生成"}
+		return FailHint{FailReview, "上次任务已中断，请先核对原账号网页和已保存图片", "核对后重新生成"}
 	}
 	if status == StatusNeedsUser {
 		return FailHint{FailCaptcha, "需要在网页里完成验证", "重试"}
@@ -76,11 +104,11 @@ func ClassifyFailure(status Status, raw string) FailHint {
 	if status == StatusSkipped {
 		return FailHint{FailUnknown, "已停止", "重试"}
 	}
-	if strings.Contains(text, "发送状态未确认") {
-		return FailHint{FailUnknown, "发送状态未确认，请先检查原账号网页", "核对后重试"}
-	}
-	if strings.Contains(text, "未匹配结果保存在 ") {
+	if _, ok := UnmatchedResultDirectory(raw); ok {
 		return FailHint{FailUnmatched, "结果已放入待核对，请检查", "查看待核对"}
+	}
+	if strings.Contains(text, "发送状态未确认") || strings.Contains(text, "E_SEND_UNCERTAIN") {
+		return FailHint{FailReview, "发送状态未确认，请先检查原账号网页", "核对后重试"}
 	}
 	if strings.Contains(text, "未按源图保存") {
 		return FailHint{FailUnknown, "无法确认图片对应关系，请检查豆包页面", "重试"}

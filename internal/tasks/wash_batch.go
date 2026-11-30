@@ -107,7 +107,7 @@ func (e *Engine) bundleWashTasksWithRow(pending []Task, index int, first Task, r
 // Keep the submission state of an unsent batch when it moves to an account
 // that has room for only some of its sources.
 func washBatchOf(first Task, batch []Task) Task {
-	first.Index = batch[0].Index
+	first.Index, first.RetryOf = batch[0].Index, batch[0].RetryOf
 	if len(batch) == 1 {
 		first.Images, first.batch = batch[0].Images, nil
 		return first

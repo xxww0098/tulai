@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -149,7 +150,7 @@ func (a *App) capturePlatformWorkspace() platformWorkspace {
 		rewashUndo:          a.rewashUndo,
 		resultsDoneOpen:     a.resultsDoneOpen,
 		gallerySelected:     a.gallerySelected,
-		fissionRetryBase:    a.fissionRetryBase,
+		retryBase:           a.retryBase,
 	}
 }
 
@@ -184,7 +185,7 @@ func (a *App) restorePlatformWorkspace(ws platformWorkspace, platform string) {
 	a.rewashUndo = ws.rewashUndo
 	a.resultsDoneOpen = ws.resultsDoneOpen
 	a.gallerySelected = ws.gallerySelected
-	a.fissionRetryBase = ws.fissionRetryBase
+	a.retryBase = ws.retryBase
 }
 
 func clampRepeat(n int) int {
@@ -657,15 +658,19 @@ func (a *App) applyWashQueue(queue []tasks.Task) {
 	}
 }
 
-func mergeFissionRetry(base, retry []tasks.Task) []tasks.Task {
-	out := append([]tasks.Task(nil), base...)
+func mergeRetryQueue(base, retry []tasks.Task) []tasks.Task {
+	if len(base) == 0 {
+		return retry
+	}
+	out := slices.Clone(base)
+	positions := make(map[int]int, len(base))
+	for i, task := range base {
+		positions[task.Index] = i
+	}
 	for _, next := range retry {
-		for i := range out {
-			if out[i].Platform == next.Platform && out[i].Prompt == next.Prompt {
-				next.Index = out[i].Index
-				out[i] = next
-				break
-			}
+		if i, ok := positions[next.RetryOf]; ok {
+			next.Index, next.RetryOf = next.RetryOf, 0
+			out[i] = next
 		}
 	}
 	return out
@@ -1047,15 +1052,18 @@ func (a *App) runQueue(platforms, promptList, paths []string, retry []tasks.Task
 	page := a.statePage
 	previousView := a.engine.View()
 	previous := a.stateOf(page)
-	a.fissionRetryBase = nil
+	var retryBase []tasks.Task
+	if retry != nil && (page == pageFission || slices.ContainsFunc(previous.queue, tasks.Task.RequiresIndividualReview)) {
+		retryBase = slices.Clone(previous.queue)
+	}
+	a.retryBase = retryBase
 	if page == pageFission && retry != nil {
-		a.fissionRetryBase = append([]tasks.Task(nil), previous.queue...)
-		retrying := make(map[string]bool, len(retry))
+		retrying := make(map[int]bool, len(retry))
 		for _, item := range retry {
-			retrying[item.Platform+"\x00"+item.Prompt] = true
+			retrying[item.Index] = true
 		}
 		for _, item := range previous.queue {
-			if item.Status == tasks.StatusSuccess && len(item.Results) == 1 && !retrying[item.Platform+"\x00"+item.Prompt] {
+			if item.Status == tasks.StatusSuccess && len(item.Results) == 1 && !retrying[item.Index] {
 				opts.FissionKeepPaths = append(opts.FissionKeepPaths, item.Results[0])
 			}
 		}
@@ -1072,10 +1080,7 @@ func (a *App) runQueue(platforms, promptList, paths []string, retry []tasks.Task
 		a.onPage(page, func() { a.beginWashRun() })
 	}
 	if retry != nil {
-		pending := tasks.RebuildRetry(retry)
-		if page == pageFission {
-			pending = mergeFissionRetry(previous.queue, pending)
-		}
+		pending := mergeRetryQueue(retryBase, tasks.RebuildRetry(retry))
 		a.onPage(page, func() {
 			a.queue = pending
 			a.progress = 0
@@ -1095,7 +1100,7 @@ func (a *App) runQueue(platforms, promptList, paths []string, retry []tasks.Task
 			a.progText = "保存任务记录失败，未开始任务，请检查配置数据库"
 		})
 		a.running = false
-		a.fissionRetryBase = nil
+		a.retryBase = nil
 		a.runPage, a.runPlatform, a.useRunView = previousRunPage, previousRunPlatform, previousUseRunView
 		return
 	}
@@ -1129,20 +1134,17 @@ func (a *App) runQueue(platforms, promptList, paths []string, retry []tasks.Task
 		} else {
 			runErr = a.engine.Run(context.Background(), opts, onTask, onProgress)
 		}
-		var checked []tasks.Task
-		if page == pageFission {
-			if view := a.engine.View(); view != nil && view != previousView {
-				checked = view.Snapshot()
-				if retry != nil {
-					checked = mergeFissionRetry(previous.queue, checked)
-				}
-				checked = tasks.ReviewFissionResults(checked, retry)
+		var finished []tasks.Task
+		if view := a.engine.View(); view != nil && view != previousView {
+			finished = mergeRetryQueue(retryBase, view.Snapshot())
+			if page == pageFission {
+				finished = tasks.ReviewFissionResults(finished, retry)
 			}
 		}
 		a.postUI(func() {
 			a.running = false
 			a.useRunView = false
-			a.fissionRetryBase = nil
+			a.retryBase = nil
 			if a.browserDrawer != nil && a.manager != nil && !a.manager.IsRunning(a.browserDrawer.row.ID) {
 				a.closeBrowserDrawer()
 			}
@@ -1152,10 +1154,8 @@ func (a *App) runQueue(platforms, promptList, paths []string, retry []tasks.Task
 				}
 			}
 			a.onWorkspace(runPlatform, page, func() {
-				if page == pageFission && checked != nil {
-					a.queue = checked
-				} else if view := a.engine.View(); view != nil && view != previousView {
-					a.queue = view.Snapshot()
+				if finished != nil {
+					a.queue = finished
 				} else {
 					a.queue, a.progress = previous.queue, previous.progress
 				}
@@ -1467,7 +1467,7 @@ func tileStatus(task tasks.Task) string {
 	}
 }
 
-func tileFailure(task tasks.Task) (reason, action string, retry []tasks.Task) {
+func tileFailure(task tasks.Task) (reason, action string) {
 	switch task.Status {
 	case tasks.StatusFailed, tasks.StatusSkipped, tasks.StatusNeedsUser, tasks.StatusNeedsReview:
 		hint := tasks.ClassifyFailure(task.Status, task.Error)
@@ -1475,11 +1475,11 @@ func tileFailure(task tasks.Task) (reason, action string, retry []tasks.Task) {
 		if label == "" {
 			label = "重试"
 		}
-		return hint.Sentence, label, []tasks.Task{task}
+		return hint.Sentence, label
 	case tasks.StatusAwaitUser:
-		return "点击「去验证」在内置浏览器中完成验证", "", nil
+		return "点击「去验证」在内置浏览器中完成验证", ""
 	default:
-		return "", "", nil
+		return "", ""
 	}
 }
 

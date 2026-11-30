@@ -17,20 +17,20 @@ func fissionTooSimilar(a, b uint64) bool {
 // pHash 只衡量低频视觉结构，并不代表语义相似度。
 func ReviewFissionResults(items, fresh []Task) []Task {
 	out := append([]Task(nil), items...)
-	newPrompts := make(map[string]bool, len(fresh))
+	retried := make(map[int]bool, len(fresh))
 	for _, task := range fresh {
-		newPrompts[task.Platform+"\x00"+task.Prompt] = true
+		retried[task.Index] = true
 	}
 	var order []int
 	if len(fresh) > 0 {
 		for i, task := range out {
-			if !newPrompts[task.Platform+"\x00"+task.Prompt] {
+			if !retried[task.Index] {
 				order = append(order, i)
 			}
 		}
 	}
 	for i, task := range out {
-		if len(fresh) == 0 || newPrompts[task.Platform+"\x00"+task.Prompt] {
+		if len(fresh) == 0 || retried[task.Index] {
 			order = append(order, i)
 		}
 	}

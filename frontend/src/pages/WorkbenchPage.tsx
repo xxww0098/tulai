@@ -102,6 +102,7 @@ function buildFallbackWorkbench(shell: ShellStateDTO): WorkbenchStateDTO {
     pendingCount: 0,
     doneCount: 0,
     doneTasks: 0,
+    canRetryFailed: false,
     failedCount: 0,
     needsCount: 0,
     activeCount: 0,

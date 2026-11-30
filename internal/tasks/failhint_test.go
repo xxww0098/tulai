@@ -28,8 +28,8 @@ func TestClassifyFailure(t *testing.T) {
 		{StatusFailed, "平台回复异常：本次生成使用了会员专属功能，开通后立即可用", FailQuota, "换账号重试"},
 		{StatusFailed, "今日已达上限", FailQuota, "换账号重试"},
 		{StatusFailed, "请求过于频繁", FailQuota, "换账号重试"},
-		{StatusFailed, strategy.ErrSubmissionUncertain.Error(), FailUnknown, "核对后重试"},
-		{StatusFailed, strategy.ErrSubmissionUncertain.Error() + ": 网络中断，额度不足，审核不通过", FailUnknown, "核对后重试"},
+		{StatusFailed, strategy.ErrSubmissionUncertain.Error(), FailReview, "核对后重试"},
+		{StatusFailed, strategy.ErrSubmissionUncertain.Error() + ": 网络中断，额度不足，审核不通过", FailReview, "核对后重试"},
 		{StatusNeedsUser, "", FailCaptcha, "重试"},
 		{StatusFailed, captcha.ErrVerificationRequired.Error(), FailCaptcha, "重试"},
 		{StatusFailed, "需要安全验证", FailCaptcha, "重试"},
@@ -39,6 +39,8 @@ func TestClassifyFailure(t *testing.T) {
 		{StatusFailed, "E_UPLOAD_FAIL: 源图是空文件", FailUpload, "换图"},
 		{StatusFailed, "出图超时；2 张未匹配结果保存在 /tmp/待核对", FailUnmatched, "查看待核对"},
 		{StatusFailed, "来源不明；2 张未匹配结果保存在 /tmp/已停止/待核对", FailUnmatched, "查看待核对"},
+		{StatusFailed, "1 张未匹配结果保存在 /目录/E_SEND_UNCERTAIN/待核对", FailUnmatched, "查看待核对"},
+		{StatusFailed, "未匹配结果保存在 ", FailUnmatched, "查看待核对"},
 		{StatusFailed, "豆包未提供完整的源图关联，未按源图保存", FailUnknown, "重试"},
 		{StatusFailed, "something broke", FailUnknown, "重试"},
 		{StatusFailed, "", FailUnknown, "重试"},
@@ -61,7 +63,7 @@ func TestClassifyFailureNamesTheCategory(t *testing.T) {
 		{StatusFailed, "失败: 出图超时", "出图超时，请重试", FailUnknown},
 		{StatusFailed, "额度不足", "额度不足，请重试", FailQuota},
 		{StatusFailed, "需登录", "需登录，请重试", FailAuth},
-		{StatusFailed, strategy.ErrSubmissionUncertain.Error(), "发送状态未确认，请先检查原账号网页", FailUnknown},
+		{StatusFailed, strategy.ErrSubmissionUncertain.Error(), "发送状态未确认，请先检查原账号网页", FailReview},
 		{StatusSkipped, "已停止", "已停止", FailUnknown},
 		{StatusSkipped, "", "已停止", FailUnknown},
 		{StatusFailed, "账号额度已用尽", "账号额度已用完", FailQuota},
@@ -138,5 +140,28 @@ func TestClassifyUnmatchedFailureHint(t *testing.T) {
 	unmatched := ClassifyFailure(StatusFailed, "返回 1 张结果（期望 2 张）；1 张未匹配结果保存在 /tmp/待核对")
 	if unmatched.Class != FailUnmatched || unmatched.Button != "查看待核对" {
 		t.Fatalf("unexpected unmatched hint: %+v", unmatched)
+	}
+}
+
+func TestBatchRetryEligibility(t *testing.T) {
+	for _, tc := range []struct {
+		task Task
+		want bool
+	}{
+		{Task{Status: StatusFailed, Error: "网络中断"}, true},
+		{Task{Status: StatusNeedsUser}, true},
+		{Task{Status: StatusSkipped}, true},
+		{Task{Status: StatusSkipped, Undispatched: true}, false},
+		{Task{Status: StatusNeedsReview, Error: "裂变相似度 99%"}, true},
+		{Task{Status: StatusNeedsReview}, false},
+		{Task{Status: StatusFailed, Error: "E_SEND_UNCERTAIN: 网络中断"}, false},
+		{Task{Status: StatusFailed, Error: "发送状态未确认：需登录"}, false},
+		{Task{Status: StatusFailed, Error: "图片未匹配结果保存在 /tmp/待核对"}, false},
+		{Task{Status: StatusPending}, false},
+		{Task{Status: StatusSuccess}, false},
+	} {
+		if got := tc.task.CanRetryInBatch(); got != tc.want {
+			t.Errorf("%+v: CanRetryInBatch() = %v, want %v", tc.task, got, tc.want)
+		}
 	}
 }

@@ -23,11 +23,11 @@ func workspacePageKey(page int) string {
 }
 
 func workspacePageKeyFor(platform string, page int) string {
-	base := workspacePageKey(page)
+	id := provider.Doubao
 	if spec, ok := provider.ByName(platform); ok {
-		return spec.SessionPagePrefix() + base
+		id = spec.ID
 	}
-	return provider.MustByID(provider.Doubao).SessionPagePrefix() + base
+	return store.SessionPageKey(id, workspacePageKey(page))
 }
 
 func (a *App) sessionIDFor(platform string, page int) int64 {
@@ -264,14 +264,26 @@ func (a *App) restoreWorkspaceFor(platform string, page int) {
 
 func (a *App) applySessionFor(platform string, page int, sess store.Session, items []store.SessionTask) {
 	a.setSessionIDFor(platform, page, sess.ID)
-	if page == pageWash {
-		a.onWorkspace(platform, page, func() { a.applyWashSession(sess, items) })
-		return
+	queue := queueFromSession(items)
+	interrupted := 0
+	for _, task := range queue {
+		if task.Status == tasks.StatusNeedsReview && task.RequiresIndividualReview() {
+			interrupted++
+		}
 	}
-	q := queueFromSession(items)
+	if interrupted > 0 {
+		sess.Progress = float64(len(queue)-interrupted) / float64(len(queue))
+		sess.ProgText = taskResultSummary(queue)
+	}
 	a.onWorkspace(platform, page, func() {
 		a.prompts = sess.Prompts
-		if page == pageFission {
+		switch page {
+		case pageWash:
+			if strings.TrimSpace(a.prompts) == "" {
+				a.prompts = a.defaultWashPrompt()
+			}
+			a.washPromptChoice = choosePromptLabel
+		case pageFission:
 			a.fissionPromptChoice = choosePromptLabel
 			if !a.skipImages && strings.TrimSpace(a.prompts) == "" {
 				a.prompts = DefaultFissionPrompt
@@ -280,53 +292,29 @@ func (a *App) applySessionFor(platform string, page int, sess store.Session, ite
 		if len(sess.Sources) > 0 {
 			a.sources = make([]sourceImage, 0, len(sess.Sources))
 			for _, src := range sess.Sources {
-				if page == pageHome {
-					if hash, ok := hashImageFile(src.Path); ok {
-						a.sources = append(a.sources, sourceImage{Path: src.Path, Hash: hash})
-						continue
-					}
+				image := sourceImage{Path: src.Path}
+				switch page {
+				case pageHome:
+					image.Hash, _ = hashImageFile(src.Path)
+				case pageWash:
+					image.Washed, image.WashOutput = src.Washed, src.Output
 				}
-				a.sources = append(a.sources, sourceImage{Path: src.Path})
+				a.sources = append(a.sources, image)
 			}
 		}
 		a.srcSel = -1
-		a.queue = q
-		a.progress = sess.Progress
-		a.progText = sess.ProgText
-	})
-}
-
-func (a *App) applyWashSession(sess store.Session, items []store.SessionTask) {
-	a.prompts = sess.Prompts
-	if strings.TrimSpace(a.prompts) == "" {
-		a.prompts = a.defaultWashPrompt()
-	}
-	a.washPromptChoice = choosePromptLabel
-	if len(sess.Sources) > 0 {
-		a.sources = make([]sourceImage, 0, len(sess.Sources))
-		for _, src := range sess.Sources {
-			a.sources = append(a.sources, sourceImage{
-				Path:       src.Path,
-				Washed:     src.Washed,
-				WashOutput: src.Output,
-			})
+		a.queue = queue
+		if page == pageWash {
+			a.applyWashQueue(queue)
 		}
-	}
-	a.srcSel = -1
-	a.queue = queueFromSession(items)
-	a.applyWashQueue(a.queue)
-	a.progress = sess.Progress
-	a.progText = sess.ProgText
+		a.progress, a.progText = sess.Progress, sess.ProgText
+	})
 }
 
 func (a *App) workspaceQueue(platform string, page int) []tasks.Task {
 	if a.running && a.useRunView && a.runPage == page && (a.runPlatform == "" || a.runPlatform == platform) && a.engine != nil {
 		if view := a.engine.View(); view != nil {
-			items := view.Snapshot()
-			if page == pageFission && len(a.fissionRetryBase) > 0 {
-				return mergeFissionRetry(a.fissionRetryBase, items)
-			}
-			return items
+			return mergeRetryQueue(a.retryBase, view.Snapshot())
 		}
 	}
 	return a.stateOfFor(platform, page).queue
@@ -389,6 +377,12 @@ func queueFromSession(items []store.SessionTask) []tasks.Task {
 			Elapsed:      time.Duration(item.ElapsedMS) * time.Millisecond,
 			Undispatched: item.Undispatched,
 			QualityNote:  item.QualityNote,
+		}
+		// A stored row has no live submission context after restart.
+		switch t.Status {
+		case tasks.StatusSuccess, tasks.StatusFailed, tasks.StatusSkipped, tasks.StatusNeedsUser, tasks.StatusNeedsReview:
+		default:
+			t.Status = tasks.StatusNeedsReview
 		}
 		if item.Source != "" {
 			t.Images = []string{item.Source}

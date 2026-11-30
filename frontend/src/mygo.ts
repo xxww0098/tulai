@@ -872,6 +872,7 @@ export interface WorkbenchStateDTO {
   pendingCount: number;
   doneCount: number;
   doneTasks: number;
+  canRetryFailed: boolean;
   failedCount: number;
   needsCount: number;
   activeCount: number;
@@ -998,9 +999,9 @@ export const Workbench = {
   replaceResultImage: bind<[number], void>("Workbench.ReplaceResultImage", (taskIndex: number) => [taskIndex]),
   /** RequeueDoneTasks sends completed tasks back to pending for a second wash pass, pushing an undo snapshot. */
   requeueDoneTasks: bind<[number[]], void>("Workbench.RequeueDoneTasks", (taskIndices: number[]) => [taskIndices]),
-  /** RetryAllFailed retries all failed, needs-user, needs-review, or worked-skipped tasks. */
+  /** RetryAllFailed submits only records eligible for a group retry. */
   retryAllFailed: bind<[], void>("Workbench.RetryAllFailed", () => []),
-  /** RetryTask retries a single task by its task index. */
+  /** RetryTask applies the recorded action to one result after an explicit user choice. */
   retryTask: bind<[number], void>("Workbench.RetryTask", (taskIndex: number) => [taskIndex]),
   /** SelectWorkbenchSource highlights a source image by index. */
   selectWorkbenchSource: bind<[number], void>("Workbench.SelectWorkbenchSource", (idx: number) => [idx]),

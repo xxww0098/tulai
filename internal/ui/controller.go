@@ -143,7 +143,7 @@ type platformWorkspace struct {
 	rewashUndo          *rewashSnapshot
 	resultsDoneOpen     bool
 	gallerySelected     map[string]bool
-	fissionRetryBase    []tasks.Task
+	retryBase           []tasks.Task
 }
 
 type runtimeState struct {
@@ -247,7 +247,7 @@ type App struct {
 	statePage        int
 	parked           map[int]pageState
 	platformSpaces   map[string]platformWorkspace
-	fissionRetryBase []tasks.Task
+	retryBase       []tasks.Task
 	runPage          int
 	runPlatform      string
 

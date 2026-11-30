@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/xxww0098/tulai/internal/provider"
 	"github.com/xxww0098/tulai/internal/store"
 	"github.com/xxww0098/tulai/internal/tasks"
 )
@@ -146,5 +147,119 @@ func TestInitialWorkspaceSaveFailureDoesNotStartRun(t *testing.T) {
 				t.Fatalf("保存失败后仍启动或改变任务: running=%v view=%v runPage=%d queue=%+v progress=%v error=%q", a.running, a.useRunView, a.runPage, a.queue, a.progress, a.progText)
 			}
 		})
+	}
+}
+
+func TestReopeningInterruptedWorkspacesRequiresReview(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.db")
+	st, err := store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	statuses := []tasks.Status{tasks.StatusPending, tasks.StatusRunning, tasks.StatusRetry, tasks.StatusAwaitUser, "", "未知", tasks.StatusNeedsReview,
+		tasks.StatusSuccess, tasks.StatusFailed, tasks.StatusSkipped, tasks.StatusNeedsUser}
+	var records []store.SessionTask
+	for i, status := range statuses {
+		records = append(records, store.SessionTask{Ord: i + 1, Status: string(status), Prompt: "提示词", Source: "原图.png", Platform: "Gemini",
+			AccountID: 42, AccountName: "原账号", Outputs: "结果.png", Error: "原始记录", QualityNote: "质量记录", ElapsedMS: 1350})
+	}
+	for _, page := range []string{store.PageGen, store.PageWash, store.PageFission} {
+		if _, err := st.SaveActive(store.Session{Page: store.SessionPageKey(provider.Gemini, page), Progress: 0.9, ProgText: "正在执行"}, records); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := st.SaveActive(store.Session{Page: store.SessionPageKey(provider.Doubao, store.PageFission), Progress: 1, ProgText: "裂变完成"},
+		[]store.SessionTask{{Status: string(tasks.StatusNeedsReview), Error: "裂变相似度 99%"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	st, err = store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	a := NewApp(st, nil, nil, dir)
+	for _, page := range []int{pageHome, pageWash, pageFission} {
+		state := a.stateOfFor(provider.NameGemini, page)
+		if a.running || len(state.queue) != len(records) || state.progress != 4.0/11 || !strings.Contains(state.progText, "需核对 7") {
+			t.Fatalf("page %d: running=%v count=%d progress=%v text=%q", page, a.running, len(state.queue), state.progress, state.progText)
+		}
+		for i, task := range state.queue {
+			want := statuses[i]
+			if i < 7 {
+				want = tasks.StatusNeedsReview
+			}
+			if task.Index != i+1 || task.Status != want || task.BrowserID != 42 || task.AccountName != "原账号" || task.Prompt != "提示词" ||
+				!reflect.DeepEqual(task.Images, []string{"原图.png"}) || !reflect.DeepEqual(task.Results, []string{"结果.png"}) ||
+				task.Error != "原始记录" || task.QualityNote != "质量记录" || task.Elapsed != 1350*time.Millisecond {
+				t.Fatalf("page %d task %d lost recovery metadata: %+v", page, i, task)
+			}
+		}
+	}
+	if state := a.stateOfFor(provider.NameDoubao, pageFission); state.progress != 1 || state.progText != "裂变完成" {
+		t.Fatalf("completed fission inspection changed on reopen: %v %q", state.progress, state.progText)
+	}
+}
+
+func TestReviewAndRetryActionsPreserveOtherRecords(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(filepath.Join(dir, "config.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	a := &App{store: st, engine: tasks.NewEngine(st, nil, nil, ""), outputPath: dir}
+	host := &recordingDownloadHost{}
+	a.BindHost(host)
+	service := &WorkbenchService{app: a}
+	original := []tasks.Task{
+		{Index: 1, Platform: "无账号", Prompt: "相同提示词", Status: tasks.StatusNeedsReview, BrowserID: 42, Results: []string{"已保存.png"}},
+		{Index: 2, Platform: "无账号", Prompt: "相同提示词", Status: tasks.StatusFailed, Error: "2 张未匹配结果保存在 " + dir + "\n保存待核对结果: 其他错误"},
+	}
+	a.queue = original
+	if service.GetWorkbenchState(context.Background()).CanRetryFailed {
+		t.Fatal("仅有需人工核对项时仍可批量重试")
+	}
+	service.RetryAllFailed(context.Background())
+	service.RetryTask(context.Background(), 2)
+	if !reflect.DeepEqual(host.opened, []string{dir}) || a.running || !reflect.DeepEqual(a.queue, original) || a.genSession != 0 {
+		t.Fatalf("查看待核对意外重发或修改会话: opened=%v running=%v queue=%+v", host.opened, a.running, a.queue)
+	}
+	a.queue[1].Error = "未匹配结果保存在 "
+	service.RetryTask(context.Background(), 2)
+	if len(host.opened) != 1 || a.running || !strings.Contains(a.toastText, "缺少待核对目录") {
+		t.Fatalf("空目录导致意外重试: %v %v %q", host.opened, a.running, a.toastText)
+	}
+	a.queue[1].Error = "未匹配结果保存在 " + st.File()
+	service.RetryTask(context.Background(), 2)
+	if len(host.opened) != 1 || a.running || !strings.Contains(a.toastText, "无法打开待核对目录") {
+		t.Fatalf("待核对路径错误时未保留任务: %v %v %q", host.opened, a.running, a.toastText)
+	}
+
+	a.queue = append(a.queue, tasks.Task{Index: 3, Platform: "无账号", Prompt: "相同提示词", Status: tasks.StatusFailed, Error: "超时"})
+	before := append([]tasks.Task(nil), a.queue...)
+	if !service.GetWorkbenchState(context.Background()).CanRetryFailed {
+		t.Fatal("混合队列中普通失败项应可批量重试")
+	}
+	service.RetryAllFailed(context.Background())
+	_, preparing, err := st.Session(a.genSession)
+	if err != nil || !a.running || len(preparing) != 3 || preparing[0].AccountID != 42 || preparing[0].Outputs != "已保存.png" ||
+		preparing[0].Status != string(tasks.StatusNeedsReview) || preparing[1].Status != string(tasks.StatusFailed) || preparing[2].Status != string(tasks.StatusPending) {
+		t.Fatalf("重试准备时丢失原任务或误投: %+v %v", preparing, err)
+	}
+	finishRecoveryRun(t, a)
+	if !reflect.DeepEqual(a.queue, before) {
+		t.Fatalf("准备失败后未恢复混合队列: %+v", a.queue)
+	}
+	// The engine uses dense indexes. A completed retry maps back to its original slot.
+	result := tasks.RebuildRetry(before[2:])
+	result[0].Status, result[0].Results = tasks.StatusSuccess, []string{"重试结果.png"}
+	merged := mergeRetryQueue(before, result)
+	if result[0].Index != 1 || merged[2].Index != 3 || merged[2].Status != tasks.StatusSuccess || merged[2].RetryOf != 0 ||
+		!reflect.DeepEqual(merged[:2], before[:2]) || before[2].Status != tasks.StatusFailed {
+		t.Fatalf("相同提示词被合并到错误的槽: %+v", merged)
 	}
 }

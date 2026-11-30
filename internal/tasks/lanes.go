@@ -26,6 +26,7 @@ const (
 // LaneJob 是这个账号正在出的那一单。
 type LaneJob struct {
 	Index   int
+	RetryOf int
 	Prompt  string
 	Image   string
 	Started time.Time
@@ -373,7 +374,7 @@ func jobOf(t Task, started time.Time) LaneJob {
 	if len(t.Images) > 0 {
 		img = t.Images[0]
 	}
-	return LaneJob{Index: t.Index, Prompt: t.Prompt, Image: img, Started: started}
+	return LaneJob{Index: t.Index, RetryOf: t.RetryOf, Prompt: t.Prompt, Image: img, Started: started}
 }
 
 func (e *Engine) beginLanes() {

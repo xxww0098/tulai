@@ -182,6 +182,7 @@ type WorkbenchStateDTO struct {
 	PendingCount     int              `json:"pendingCount"`
 	DoneCount        int              `json:"doneCount"`
 	DoneTasks        int              `json:"doneTasks"`
+	CanRetryFailed        bool              `json:"canRetryFailed"`
 	FailedCount      int              `json:"failedCount"`
 	NeedsCount       int              `json:"needsCount"`
 	ActiveCount      int              `json:"activeCount"`
@@ -649,26 +650,49 @@ func (s *WorkbenchService) StopTasks(ctx context.Context) {
 	})
 }
 
-// RetryTask retries a single task by its task index.
+// RetryTask applies the recorded action to one result after an explicit user choice.
 func (s *WorkbenchService) RetryTask(ctx context.Context, taskIndex int) {
-	if s.app == nil {
+	a := s.app
+	if a == nil {
 		return
 	}
-	_ = s.app.call(ctx, func() {
-		a := s.app
+	dir, err := callValue(a, ctx, func() string {
 		if a.running {
-			return
+			return ""
 		}
 		for _, t := range a.queue {
-			if t.Index == taskIndex {
-				a.retryTasks([]tasks.Task{t})
-				return
+			if t.Index != taskIndex {
+				continue
+			}
+			if tasks.ClassifyFailure(t.Status, t.Error).Class == tasks.FailUnmatched {
+				dir, _ := tasks.UnmatchedResultDirectory(t.Error)
+				if dir == "" {
+					a.pushToast("error", "任务记录中缺少待核对目录")
+				}
+				return dir
+			}
+			a.retryTasks([]tasks.Task{t})
+			break
+		}
+		return ""
+	})
+	if err != nil || dir == "" {
+			return
+		}
+	info, err := os.Stat(dir)
+	if err == nil {
+		if info.IsDir() {
+			err = a.openPath(dir)
+		} else {
+			err = fmt.Errorf("%s 不是目录", dir)
 			}
 		}
-	})
+	if err != nil {
+		_ = a.call(ctx, func() { a.pushToast("error", "无法打开待核对目录："+err.Error()) })
+	}
 }
 
-// RetryAllFailed retries all failed, needs-user, needs-review, or worked-skipped tasks.
+// RetryAllFailed submits only records eligible for a group retry.
 func (s *WorkbenchService) RetryAllFailed(ctx context.Context) {
 	if s.app == nil {
 		return
@@ -680,7 +704,7 @@ func (s *WorkbenchService) RetryAllFailed(ctx context.Context) {
 		}
 		var failed []tasks.Task
 		for _, t := range a.queue {
-			if t.Status == tasks.StatusFailed || t.Status == tasks.StatusNeedsUser || t.Status == tasks.StatusNeedsReview || (t.Status == tasks.StatusSkipped && t.Worked()) {
+			if t.CanRetryInBatch() {
 				failed = append(failed, t)
 			}
 		}
@@ -1039,7 +1063,7 @@ func (s *WorkbenchService) ClearWorkbenchResults(ctx context.Context) {
 		a.progText = ""
 		a.resultsDoneOpen = false
 		if a.statePage == pageFission {
-			a.fissionRetryBase = nil
+			a.retryBase = nil
 		}
 		if hadUndo {
 			a.rewashUndo = nil
@@ -1198,7 +1222,7 @@ func (s *WorkbenchService) DeleteWorkbenchResult(ctx context.Context, taskIndex 
 				a.progText = ""
 				a.resultsDoneOpen = false
 				if target.page == pageFission {
-					a.fissionRetryBase = nil
+					a.retryBase = nil
 				}
 			} else {
 				tally := TallyTasks(a.queue)

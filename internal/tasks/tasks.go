@@ -39,6 +39,7 @@ const (
 // Task 一条批量任务：一个平台 × 一条提示词。图生图另带一张源图；文生图 Images 为空。
 type Task struct {
 	Index        int      // 序号（从 1 起）
+	RetryOf      int      // 显式重试对应的原任务序号，仅在本次运行中使用。
 	Platform     string   // 服务商名称
 	BrowserID    int64    // 执行用的浏览器（构建后分配）
 	Prompt       string   // 提示词（已拼后缀）
@@ -284,6 +285,7 @@ func RebuildRetry(items []Task) []Task {
 		}
 		next := Task{
 			Index:     len(out) + 1,
+			RetryOf:   task.Index,
 			Platform:  task.Platform,
 			Prompt:    task.Prompt,
 			Rewritten: task.Rewritten,

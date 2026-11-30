@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -129,8 +130,12 @@ func (a *App) buildAccountLaneDTOs(accounts []store.Browser, now time.Time, medi
 		}
 		if ln.Job != nil {
 			dto.HasJob = true
+			index := ln.Job.Index
+			if len(a.retryBase) > 0 && ln.Job.RetryOf > 0 {
+				index = ln.Job.RetryOf
+			}
 			dto.Job = LaneJobDTO{
-				TaskIndex: ln.Job.Index,
+				TaskIndex: index,
 				Prompt:    ln.Job.Prompt,
 				SourceURL: mediaURLCached(ln.Job.Image),
 				Status:    string(ln.State),
@@ -184,7 +189,7 @@ func (a *App) buildWorkbenchState() WorkbenchStateDTO {
 	}
 
 	mapTile := func(t resultTile) ResultTileDTO {
-		reason, act, _ := tileFailure(t.task)
+		reason, act := tileFailure(t.task)
 		src := taskSource(t.task)
 		acctName := strings.TrimSpace(t.task.AccountName)
 		if acctName == "" && t.task.BrowserID > 0 {
@@ -422,6 +427,7 @@ func (a *App) buildWorkbenchState() WorkbenchStateDTO {
 		PendingCount:          len(pendingTiles),
 		DoneCount:             len(mappedDone),
 		DoneTasks:             doneTasks,
+		CanRetryFailed:        !a.running && slices.ContainsFunc(items, tasks.Task.CanRetryInBatch),
 		FailedCount:           tally.Failed,
 		NeedsCount:            tally.Needs,
 		ActiveCount:           tally.Running,

@@ -198,6 +198,7 @@ function makeWorkbench(overrides: Partial<WorkbenchStateDTO> = {}): WorkbenchSta
     pendingCount: 0,
     doneCount: 0,
     doneTasks: 0,
+    canRetryFailed: false,
     failedCount: 0,
     needsCount: 0,
     activeCount: 0,
@@ -1257,6 +1258,21 @@ describe("AccountLanes", () => {
 });
 
 describe("GenerationStageCard (DotMatrix) & ResultGrid pipeline, density, Shift+Click multi-select & rewash", () => {
+  it("keeps individual review actions available when batch retry is ineligible", () => {
+    const retry = vi.spyOn(Workbench, "retryTask").mockResolvedValue(undefined);
+    const retryAll = vi.spyOn(Workbench, "retryAllFailed").mockResolvedValue(undefined);
+    const tile = makeTile({ taskIndex: 6, status: "需核对", actionText: "核对后重新生成" });
+    const issueRows = [{ key: "review", header: false, issue: true, title: "需核对", summary: "", tiles: [tile] }];
+    renderWorkbench(makeWorkbench({ issueRows, needsCount: 1, totalCount: 1 }));
+    expect(screen.queryByRole("button", { name: "重试失败" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getAllByRole("button", { name: "核对后重新生成" })[0]);
+    expect(retry).toHaveBeenCalledWith(6);
+
+    act(() => { useAppStore.setState({ workbench: makeWorkbench({ issueRows, canRetryFailed: true }) }); });
+    fireEvent.click(screen.getByRole("button", { name: "重试失败" }));
+    expect(retryAll).toHaveBeenCalledOnce();
+  });
+
   it("renders procedural dot-matrix generation stage, moving-sheen status progression, issue frozen dots, and pending queue without animation pause toggle", () => {
     vi.useFakeTimers();
     const activeTile = makeTile({

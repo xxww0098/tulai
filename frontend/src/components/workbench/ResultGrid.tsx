@@ -333,7 +333,7 @@ export function ResultGrid({ wb: propWb, starting = false }: { wb?: WorkbenchSta
                 onClick={() => void undoWorkbenchRequeue()}
               />
             ) : null}
-            {issueTiles.length === 0 && wb.failedCount + wb.needsCount > 0 ? (
+            {issueTiles.length === 0 && wb.canRetryFailed ? (
               <Button
                 text="重试失败"
                 size="small"
@@ -691,13 +691,15 @@ export function ResultGrid({ wb: propWb, starting = false }: { wb?: WorkbenchSta
                         {`需处理 (${issueTiles.length})`}
                       </span>
                     </div>
-                    <Button
-                      text="重试失败"
-                      size="small"
-                      icon="refresh-cw"
-                      variant="outline"
-                      onClick={() => fireIpc(() => Workbench.retryAllFailed())}
-                    />
+                    {wb.canRetryFailed ? (
+                      <Button
+                        text="重试失败"
+                        size="small"
+                        icon="refresh-cw"
+                        variant="outline"
+                        onClick={() => fireIpc(() => Workbench.retryAllFailed())}
+                      />
+                    ) : null}
                   </div>
                   <div style={ISSUE_GRID_STYLE}>
                     {issueTiles.map((tile) => (

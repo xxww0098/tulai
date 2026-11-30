@@ -1025,3 +1025,16 @@ func TestJimengWashDispatchesSixThenTwoAndRespectsCredits(t *testing.T) {
 		}
 	})
 }
+
+func TestSplitWashRetryKeepsOriginalSlot(t *testing.T) {
+	pending := RebuildRetry([]Task{
+		{Index: 4, Status: StatusFailed, Platform: "豆包", Images: []string{"A"}},
+		{Index: 7, Status: StatusFailed, Platform: "豆包", Images: []string{"B"}},
+		{Index: 9, Status: StatusFailed, Platform: "豆包", Images: []string{"C"}},
+	})
+	batch := washBatchOf(pending[0], pending)
+	tail := washBatchOf(batch, pending[2:])
+	if tail.Index != 3 || tail.RetryOf != 9 || len(tail.Images) != 1 || tail.Images[0] != "C" {
+		t.Fatalf("single-item retry split lost the original result slot: %+v", tail)
+	}
+}

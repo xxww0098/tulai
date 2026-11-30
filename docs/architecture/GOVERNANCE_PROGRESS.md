@@ -143,9 +143,10 @@ Base `83b6f99` (`v0.1.45`). Baseline `go test -count=1 -short -race ./...`, fron
 | Legacy workbench presentation | Old card grouping, flow layout, captions, associated state and failure selection had no caller in production, tests or bindings. React and the MyGo result-row DTO form the current path. | Removed after source and call-graph review |
 | Page refresh dispatch | Navigation, initialization and topic invalidation now start reads through the same page dispatcher. | Closed by topic filtering, deferred-shell and conditional-parts tests |
 | Queue snapshot ownership | The initial SQLite write used the previous engine queue during both a new start and a retry. The same workspace queue now feeds persistence and the UI. | Closed by the preparation/recovery test |
-| Restart and retry contract | Session decode copies in-flight statuses directly. The batch action selects review items despite the documented confirmation boundary. | Open |
+| Restart and retry contract | Real SQLite reopen exercises all three modes. Interrupted submissions and unmatched results stay out of group retries. The same eligibility drives the bridge and both buttons. | Closed by recovery, mixed-queue, split-batch and UI tests |
 | SQLite session reads | Active-page and ID lookups now share one read transaction. A late source-write failure preserves the previous header, tasks and active pointer for both replacement and insertion. | Closed by rollback and concurrent-snapshot tests |
 | Provider settings defaults | Browser, settings and workbench read one generated provider catalog, including sparse DTOs and optimistic updates. | Closed by fresh-host, generation-drift and frontend tests |
+| Unreadable active session | A failed startup read is treated as an empty workspace. An unrelated save can replace its active pointer. | Reproducing with one corrupt SQLite task row |
 | Modal/stage surface styling | The existing design review needs a product choice about overlay legibility. | Awaiting design decision |
 | Broad downloader/updater reorganization | Site-specific extraction and per-OS installation have independent failure modes. File length alone identifies no shared rule. | Reopen on a concrete cross-site/platform change |
 

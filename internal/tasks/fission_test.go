@@ -152,7 +152,8 @@ func TestFissionReviewRejectsSimilarAndUnreadableResultsAndProtectsPriorSuccess(
 	if got[0].Status != StatusSuccess || got[1].Status != StatusNeedsReview || !strings.Contains(got[1].Error, "100.0%") || got[2].Status != StatusSuccess || got[3].Status != StatusNeedsReview {
 		t.Fatalf("检测结果错误: %+v", got)
 	}
-	// 第一个方向重试后撞上此前已经通过的第二个，必须保留第二个。
+	// 同名方向重试后撞上此前已经通过的第二个，必须保留第二个。
+	items[1].Prompt = items[0].Prompt
 	retry := []Task{items[0]}
 	got = ReviewFissionResults(items[:2], retry)
 	if got[0].Status != StatusNeedsReview || got[1].Status != StatusSuccess {
