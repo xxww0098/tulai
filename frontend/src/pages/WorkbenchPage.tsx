@@ -102,6 +102,7 @@ function buildFallbackWorkbench(shell: ShellStateDTO): WorkbenchStateDTO {
     pendingCount: 0,
     doneCount: 0,
     doneTasks: 0,
+    workspaceReadError: "",
     canRetryFailed: false,
     failedCount: 0,
     needsCount: 0,
@@ -228,7 +229,7 @@ export function WorkbenchPage() {
   }, [promptDraft, suffixDraft]);
 
   const { isDragging } = useFileDrop({
-    enabled: Boolean(!loading && !wb.running),
+    enabled: Boolean(!loading && !wb.running && !wb.workspaceReadError),
     onDrop: (paths) => {
       if (paths.length > 0) {
         promptDraft.flush();
@@ -433,6 +434,13 @@ export function WorkbenchPage() {
   );
 
   if (!rawWb && loading) return <WorkbenchSkeleton />;
+  if (wb.workspaceReadError) {
+    return (
+      <BentoCard className="m-4">
+        <p role="alert">{wb.workspaceReadError}</p>
+      </BentoCard>
+    );
+  }
 
   const washStyleList = (wb.washStyleOptions ?? []).map((s) => ({ value: s, label: s }));
   const presetList = (wb.outputPresets ?? []).map((p) => ({

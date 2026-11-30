@@ -4,6 +4,7 @@ import type { ReactElement } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { TooltipProvider } from "@/components/ui";
+import { Toaster } from "@/components/ui/Toaster";
 import * as ipc from "@/lib/ipc";
 import * as imageLoader from "@/lib/dotmatrix/imageLoader";
 import { dispatchTopEscape } from "@/lib/shortcuts";
@@ -16,6 +17,7 @@ import { WizardView } from "@/pages/WizardView";
 import {
   TAB_FISSION,
   TAB_GEN,
+  TAB_PROMPTS,
   TAB_SETTINGS,
   TAB_WASH,
   useAppStore,
@@ -1517,6 +1519,20 @@ describe("PromptsPage", () => {
       expect(setTabSpy).toHaveBeenCalledWith(TAB_FISSION);
       expect(setWbFieldSpy).toHaveBeenCalledWith("prompts", "重构镜头与构图");
     });
+  });
+
+  it("shows the recovery error when a prompt targets an unreadable workspace", async () => {
+    vi.spyOn(ipc, "isMyGoRuntime").mockReturnValue(true);
+    vi.spyOn(ipc.Core, "setTab").mockResolvedValue(undefined);
+    vi.spyOn(ipc.Core, "getShellState").mockImplementation(async () => useAppStore.getState().shell);
+    const message = "工作区读取失败，请查看日志";
+    vi.spyOn(ipc.Workbench, "getWorkbenchState").mockResolvedValue({ workspaceReadError: message } as never);
+    const write = vi.spyOn(ipc.Workbench, "setWorkbenchField").mockResolvedValue(undefined);
+    useAppStore.setState({ prompts: makePromptsState(), shell: { ...useAppStore.getState().shell, tab: TAB_PROMPTS } });
+    renderPage(<><PromptsPage /><Toaster /></>);
+    fireEvent.click(screen.getByTestId("prompts-apply-btn"));
+    await waitFor(() => expect(screen.getByTestId("toast-viewport")).toHaveTextContent(message));
+    expect(write).not.toHaveBeenCalled();
   });
 
   it("supports structured reader view, dirty/builtin copy saving, and two-step delete", () => {

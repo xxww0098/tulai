@@ -263,3 +263,68 @@ func TestReviewAndRetryActionsPreserveOtherRecords(t *testing.T) {
 		t.Fatalf("相同提示词被合并到错误的槽: %+v", merged)
 	}
 }
+
+func TestUnreadableWorkspaceSurvivesUnrelatedSaveAndShutdown(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(filepath.Join(dir, "config.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	platform := provider.NameGemini
+	page := store.SessionPageKey(provider.Gemini, store.PageGen)
+	st.Set(platformSettingKey(platform, "batch_mode"), "image")
+	st.Set(platformSettingKey(platform, "prompts"), "文生图草稿")
+	old, err := st.SaveActive(store.Session{Page: page, Prompts: "活动图生图草稿", Sources: []store.SessionSource{{Path: "参考.png"}}},
+		[]store.SessionTask{{Status: string(tasks.StatusSuccess), Platform: platform, Outputs: "保留.png", AccountID: 42, ElapsedMS: 20}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", st.File())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec("UPDATE session_tasks SET elapsed_ms='invalid' WHERE session_id=?", old); err != nil {
+		t.Fatal(err)
+	}
+	a := NewApp(st, nil, nil, dir)
+	if _, err := db.Exec("UPDATE session_tasks SET elapsed_ms=20 WHERE session_id=?", old); err != nil {
+		t.Fatal(err)
+	}
+	a.setSinglePlatform(platform)
+	a.tab = pageHome
+	a.syncPage()
+	service := &WorkbenchService{app: a}
+	if state := service.GetWorkbenchState(context.Background()); state.WorkspaceReadError == "" || state.CanStart || state.CanRetryFailed {
+		t.Fatalf("损坏工作区仍可操作: %+v", state)
+	}
+	service.SetWorkbenchField(context.Background(), "repeatCount", "12")
+	a.applyImportedPrompts(platform, "覆盖文本", 1)
+	a.addLoadedFor(platform, pageHome, []sourceImage{{Path: "覆盖.png"}})
+	service.SetWorkbenchField(context.Background(), "mode", "wash")
+	if clean := service.GetWorkbenchState(context.Background()); clean.WorkspaceReadError != "" {
+		t.Fatalf("健康页面被锁定: %s", clean.WorkspaceReadError)
+	}
+	service.SetWorkbenchField(context.Background(), "repeatCount", "7")
+	service.SetWorkbenchField(context.Background(), "batchMode", "text")
+	service.SetWorkbenchField(context.Background(), "imagePromptMode", "per_line")
+	service.SetWorkbenchField(context.Background(), "prompts", "已保存的健康洗图草稿")
+	a.shutdown(nil, nil)
+	session, items, ok, err := st.ActiveSession(page)
+	if err != nil || !ok || session.ID != old || session.Prompts != "活动图生图草稿" || len(session.Sources) != 1 || len(items) != 1 ||
+		items[0].Outputs != "保留.png" || items[0].AccountID != 42 || items[0].ElapsedMS != 20 {
+		t.Fatalf("原活动会话被覆盖: %+v %+v %v", session, items, err)
+	}
+	if st.Get(platformSettingKey(platform, "prompts")) != "文生图草稿" || st.Get(platformSettingKey(platform, "img_prompts")) != "" ||
+		st.Get(platformSettingKey(platform, "batch_mode")) != "image" || st.Get(platformSettingKey(platform, "free_image_repeat")) != "" {
+		t.Fatal("读取失败的工作区覆盖了独立保存的模式或提示词设置")
+	}
+	reopened := NewApp(st, nil, nil, dir)
+	if got := reopened.stateOfFor(platform, pageHome); got.prompts != "活动图生图草稿" || len(got.queue) != 1 {
+		t.Fatalf("修复后重启未恢复原任务: %+v", got)
+	}
+	if got := reopened.stateOfFor(platform, pageWash).prompts; got != "已保存的健康洗图草稿" {
+		t.Fatalf("健康工作区未单独保存: %q", got)
+	}
+}

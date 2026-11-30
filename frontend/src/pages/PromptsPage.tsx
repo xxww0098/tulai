@@ -29,6 +29,7 @@ import {
   refreshPrompts,
   showToast,
   updateWorkbenchField,
+  useAppStore,
   usePageLoading,
   usePrompts,
   type PromptTemplateDTO,
@@ -183,6 +184,11 @@ export function PromptsPage() {
     async (text: string, target: WorkbenchApplyTarget) => {
       try {
         await goTab(target.tab);
+        const readError = useAppStore.getState().workbench?.workspaceReadError;
+        if (readError) {
+          showToast(readError, "error");
+          return;
+        }
         if (target.batchMode) {
           await updateWorkbenchField("batchMode", target.batchMode);
         }

@@ -198,6 +198,7 @@ function makeWorkbench(overrides: Partial<WorkbenchStateDTO> = {}): WorkbenchSta
     pendingCount: 0,
     doneCount: 0,
     doneTasks: 0,
+    workspaceReadError: "",
     canRetryFailed: false,
     failedCount: 0,
     needsCount: 0,
@@ -1258,6 +1259,15 @@ describe("AccountLanes", () => {
 });
 
 describe("GenerationStageCard (DotMatrix) & ResultGrid pipeline, density, Shift+Click multi-select & rewash", () => {
+  it("shows the affected workspace recovery message and restores the editor on a healthy page", () => {
+    const message = "即梦洗图工作区读取失败，已暂停编辑和保存。";
+    renderWorkbench(makeWorkbench({ workspaceReadError: message, canStart: false }));
+    expect(screen.getByRole("alert")).toHaveTextContent(message);
+    expect(screen.queryByTestId("wb-start-btn")).not.toBeInTheDocument();
+    act(() => { useAppStore.setState({ workbench: makeWorkbench() }); });
+    expect(screen.getByTestId("wb-start-btn")).toBeInTheDocument();
+  });
+
   it("keeps individual review actions available when batch retry is ineligible", () => {
     const retry = vi.spyOn(Workbench, "retryTask").mockResolvedValue(undefined);
     const retryAll = vi.spyOn(Workbench, "retryAllFailed").mockResolvedValue(undefined);

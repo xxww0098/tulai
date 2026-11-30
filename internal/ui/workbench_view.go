@@ -321,7 +321,8 @@ func (a *App) buildWorkbenchState() WorkbenchStateDTO {
 	outputCapsSyncing := a.outputCapsSyncing != nil && a.outputCapsSyncing[selectedPlatform]
 
 	plan := a.workbenchPlan(accounts)
-	canStart := !a.renameUpdateActive() && len(a.browserPending) == 0 && plan.Action == StartGenerate
+	readError := a.workspaceReadError(selectedPlatform, a.statePage)
+	canStart := readError == "" && !a.renameUpdateActive() && len(a.browserPending) == 0 && plan.Action == StartGenerate
 	_, plannedTasks := a.plannedTaskCount()
 	promptUnitCount := len(a.taskPromptList())
 	templateLocked := a.statePage == pageHome && a.batchMode == batchText && strings.TrimSpace(a.promptPick) != "" && strings.Contains(strings.TrimSpace(a.prompts), "\n")
@@ -427,7 +428,8 @@ func (a *App) buildWorkbenchState() WorkbenchStateDTO {
 		PendingCount:          len(pendingTiles),
 		DoneCount:             len(mappedDone),
 		DoneTasks:             doneTasks,
-		CanRetryFailed:        !a.running && slices.ContainsFunc(items, tasks.Task.CanRetryInBatch),
+		WorkspaceReadError:    readError,
+		CanRetryFailed:        readError == "" && !a.running && slices.ContainsFunc(items, tasks.Task.CanRetryInBatch),
 		FailedCount:           tally.Failed,
 		NeedsCount:            tally.Needs,
 		ActiveCount:           tally.Running,

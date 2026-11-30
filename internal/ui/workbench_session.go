@@ -84,34 +84,6 @@ func (a *App) persistWorkspace(page int) bool {
 	return a.persistWorkspaceFor(a.selectedPlatform(), page)
 }
 
-func (a *App) persistWorkspaceFor(platform string, page int) bool {
-	if a == nil || a.store == nil {
-		return false
-	}
-	if a.persistDeferral > 0 {
-		if a.dirtyWorkspace == nil {
-			a.dirtyWorkspace = map[workspaceSlot]struct{}{}
-		}
-		a.dirtyWorkspace[workspaceSlot{platform: platform, page: page}] = struct{}{}
-		return true
-	}
-	return a.writeWorkspaceFor(platform, page)
-}
-
-func (a *App) writeDirtyWorkspaces() {
-	if a == nil || a.store == nil || len(a.dirtyWorkspace) == 0 {
-		return
-	}
-	slots := make([]workspaceSlot, 0, len(a.dirtyWorkspace))
-	for sl := range a.dirtyWorkspace {
-		slots = append(slots, sl)
-	}
-	clear(a.dirtyWorkspace)
-	for _, sl := range slots {
-		a.writeWorkspaceFor(sl.platform, sl.page)
-	}
-}
-
 func (a *App) stopRunPersistTimer() {
 	if a == nil {
 		return
@@ -210,7 +182,10 @@ func (a *App) cancelRunWorkspaceUpdate() {
 	a.runEmitPending = false
 }
 
-func (a *App) writeWorkspaceFor(platform string, page int) bool {
+func (a *App) persistWorkspaceFor(platform string, page int) bool {
+	if a == nil || a.store == nil || a.workspaceReadError(platform, page) != "" {
+		return false
+	}
 	a.workspaceWrites++
 	st := a.stateOfFor(platform, page)
 	sess := store.Session{
@@ -251,12 +226,34 @@ func (a *App) washSourcesForSave(page int, st pageState) []store.SessionSource {
 	return out
 }
 
+func (a *App) workspaceReadError(platform string, page int) string {
+	return a.unreadableWorkspaces[workspaceSlot{platform: platform, page: page}]
+}
+
+func (a *App) canEditWorkspace(platform string, page int) bool {
+	if message := a.workspaceReadError(platform, page); message != "" {
+		a.pushToast("error", message)
+		return false
+	}
+	return true
+}
+
 func (a *App) restoreWorkspaceFor(platform string, page int) {
 	if a == nil || a.store == nil {
 		return
 	}
 	sess, items, ok, err := a.store.ActiveSession(workspacePageKeyFor(platform, page))
-	if err != nil || !ok {
+	slot := workspaceSlot{platform: platform, page: page}
+	if err != nil {
+		if a.unreadableWorkspaces == nil {
+			a.unreadableWorkspaces = make(map[workspaceSlot]string)
+		}
+		a.unreadableWorkspaces[slot] = fmt.Sprintf("%s%s工作区读取失败，已暂停编辑和保存。请查看日志，修复后重新打开图来。", platform, pageLabel(page))
+		logging.Log.Warning("读取 %s %s 工作区失败: %v", platform, pageLabel(page), err)
+		return
+	}
+	delete(a.unreadableWorkspaces, slot)
+	if !ok {
 		return
 	}
 	a.applySessionFor(platform, page, sess, items)

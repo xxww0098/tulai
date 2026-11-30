@@ -334,7 +334,7 @@ func (a *App) detachActiveFreeTemplate() {
 
 func (a *App) applyWorkbenchPrompt(label string) {
 	page := a.statePage
-	if a.running && a.runPage == page {
+	if (a.running && a.runPage == page) || !a.canEditWorkspace(a.selectedPlatform(), page) {
 		return
 	}
 	selectable, _ := workbenchPromptItems(a.workbenchModeKind(), a.userPrompts)

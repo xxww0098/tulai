@@ -270,8 +270,7 @@ type App struct {
 	fileRename      renameState
 	edit            imageEditState
 	uiUpdates       []func()
-	persistDeferral int
-	dirtyWorkspace  map[workspaceSlot]struct{}
+	unreadableWorkspaces map[workspaceSlot]string
 	workspaceWrites int
 	runPersistTimer *time.Timer
 	runPersistDirty map[workspaceSlot]struct{}
@@ -987,6 +986,9 @@ func (a *App) loadSettings() {
 	}
 	a.loadDownloadRecords()
 	a.syncPage()
+	if n := len(a.unreadableWorkspaces); n > 0 {
+		a.pushToast("error", fmt.Sprintf("%d 个工作区读取失败，原会话已保留。请查看日志。", n))
+	}
 }
 
 func (a *App) loadPlatformWorkspaceFromStore(platform string, s *store.Store) {
@@ -1143,16 +1145,24 @@ func (a *App) saveSettings() {
 		if !ok {
 			return
 		}
+		if a.workspaceReadError(platform, pageWash) == "" {
+			wash := workspacePageState(ws, platform, pageWash)
+			s.SetInt(platformSettingKey(platform, "wash_stage"), wash.stageTab)
+			s.SetInt(platformSettingKey(platform, "wash_stage_picked"), boolInt(wash.stagePicked))
+			s.Set(platformSettingKey(platform, "wash_prompt"), strings.TrimSpace(wash.prompts))
+		}
+		if a.workspaceReadError(platform, pageFission) == "" {
+			fission := workspacePageState(ws, platform, pageFission)
+			s.SetInt(platformSettingKey(platform, "fission_stage"), fission.stageTab)
+			s.SetInt(platformSettingKey(platform, "fission_stage_picked"), boolInt(fission.stagePicked))
+			s.SetInt(platformSettingKey(platform, "fission_skip_images"), boolInt(fission.skipImages))
+		}
+		if a.workspaceReadError(platform, pageHome) != "" {
+			return
+		}
 		gen := workspacePageState(ws, platform, pageHome)
-		wash := workspacePageState(ws, platform, pageWash)
-		fission := workspacePageState(ws, platform, pageFission)
 		s.SetInt(platformSettingKey(platform, "gen_stage"), gen.stageTab)
 		s.SetInt(platformSettingKey(platform, "gen_stage_picked"), boolInt(gen.stagePicked))
-		s.SetInt(platformSettingKey(platform, "wash_stage"), wash.stageTab)
-		s.SetInt(platformSettingKey(platform, "wash_stage_picked"), boolInt(wash.stagePicked))
-		s.SetInt(platformSettingKey(platform, "fission_stage"), fission.stageTab)
-		s.SetInt(platformSettingKey(platform, "fission_stage_picked"), boolInt(fission.stagePicked))
-		s.SetInt(platformSettingKey(platform, "fission_skip_images"), boolInt(fission.skipImages))
 		textPrompts := ws.textPrompts
 		imgPrompts := ws.imgPrompts
 		if ws.batchMode == batchImage {
@@ -1162,7 +1172,6 @@ func (a *App) saveSettings() {
 		}
 		s.Set(platformSettingKey(platform, "prompts"), textPrompts)
 		s.Set(platformSettingKey(platform, "img_prompts"), imgPrompts)
-		s.Set(platformSettingKey(platform, "wash_prompt"), strings.TrimSpace(wash.prompts))
 		s.Set(platformSettingKey(platform, "prompts_freeform"), ws.freeformPrompts)
 		s.Set(platformSettingKey(platform, "img_prompts_freeform"), ws.imgFreeformPrompts)
 		s.Set(platformSettingKey(platform, "prompt_pick"), ws.promptPick)

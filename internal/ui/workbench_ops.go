@@ -375,7 +375,7 @@ func readPromptTextFiles(paths []string) (string, int, error) {
 }
 
 func (a *App) applyImportedPrompts(platform, imported string, count int) {
-	if a == nil || count <= 0 || strings.TrimSpace(imported) == "" {
+	if a == nil || count <= 0 || strings.TrimSpace(imported) == "" || !a.canEditWorkspace(platform, pageHome) {
 		return
 	}
 	a.onWorkspace(platform, pageHome, func() {
@@ -996,7 +996,7 @@ func (a *App) retryTasks(items []tasks.Task) {
 }
 
 func (a *App) runQueue(platforms, promptList, paths []string, retry []tasks.Task) {
-	if a.engine == nil || a.running || a.renameUpdateActive() || len(a.browserPending) > 0 {
+	if a.engine == nil || a.running || a.renameUpdateActive() || len(a.browserPending) > 0 || !a.canEditWorkspace(a.selectedPlatform(), a.statePage) {
 		return
 	}
 	if retry == nil && !a.fissioning() {
@@ -1193,7 +1193,7 @@ func (a *App) addLoaded(page int, loaded []sourceImage) {
 }
 
 func (a *App) addLoadedFor(platform string, page int, loaded []sourceImage) {
-	if len(loaded) == 0 {
+	if len(loaded) == 0 || !a.canEditWorkspace(platform, page) {
 		return
 	}
 	switchedToImage := false

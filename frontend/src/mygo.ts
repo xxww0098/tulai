@@ -872,6 +872,7 @@ export interface WorkbenchStateDTO {
   pendingCount: number;
   doneCount: number;
   doneTasks: number;
+  workspaceReadError: string;
   canRetryFailed: boolean;
   failedCount: number;
   needsCount: number;

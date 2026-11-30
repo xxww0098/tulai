@@ -182,7 +182,8 @@ type WorkbenchStateDTO struct {
 	PendingCount     int              `json:"pendingCount"`
 	DoneCount        int              `json:"doneCount"`
 	DoneTasks        int              `json:"doneTasks"`
-	CanRetryFailed        bool              `json:"canRetryFailed"`
+	WorkspaceReadError string         `json:"workspaceReadError"`
+	CanRetryFailed   bool              `json:"canRetryFailed"`
 	FailedCount      int              `json:"failedCount"`
 	NeedsCount       int              `json:"needsCount"`
 	ActiveCount      int              `json:"activeCount"`
@@ -247,6 +248,19 @@ func (s *WorkbenchService) SetWorkbenchField(ctx context.Context, field, value s
 	}
 	_ = s.app.call(ctx, func() {
 		a := s.app
+		platform := a.selectedPlatform()
+		target := a.statePage
+		switch field {
+		case "batchMode", "repeatCount", "imagePromptMode", "detachTemplate":
+			target = pageHome
+		case "resetFissionPrompt":
+			target = pageFission
+		case "resetWashPrompt":
+			target = pageWash
+		}
+		if field != "mode" && (!a.canEditWorkspace(platform, a.statePage) || (target != a.statePage && !a.canEditWorkspace(platform, target))) {
+			return
+		}
 		switch field {
 		case "mode":
 			switch value {
