@@ -1,4 +1,5 @@
 import "@testing-library/jest-dom/vitest";
+import { resetAppForTests } from "./resetApp";
 import type { ReactElement } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -17,7 +18,6 @@ import {
   TAB_GEN,
   TAB_SETTINGS,
   TAB_WASH,
-  resetStoreForTests,
   useAppStore,
   type BrowserRowDTO,
   type BrowserStateDTO,
@@ -299,7 +299,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
-  resetStoreForTests();
+  resetAppForTests();
   document.documentElement.classList.remove("dark");
 });
 

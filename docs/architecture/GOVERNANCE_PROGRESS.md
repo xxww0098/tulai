@@ -139,7 +139,7 @@ Base `83b6f99` (`v0.1.45`). Baseline `go test -count=1 -short -race ./...`, fron
 
 | Item | Evidence at intake | State |
 |---|---|---|
-| Runtime frontend import cycles | Five Vite/Rolldown cycles share the store → result grid test reset edge. | Open |
+| Runtime frontend import cycles | Five Vite/Rolldown cycle diagnostics shared the store → result grid test reset edge. Test teardown now owns that dependency. | Closed by the production build gate |
 | Page refresh dispatch | Navigation/initialization and topic invalidation have separate tab-to-fetcher branches. | Open |
 | Queue snapshot ownership | Persistence and UI have distinct live-queue selection rules during run preparation. | Open |
 | Restart and retry contract | Session decode copies in-flight statuses directly. The batch action selects review items despite the documented confirmation boundary. | Open |

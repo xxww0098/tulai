@@ -1,4 +1,5 @@
 import "@testing-library/jest-dom/vitest";
+import { resetAppForTests } from "./resetApp";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -16,7 +17,7 @@ import { TooltipProvider } from "@/components/ui";
 import { ImageEdit } from "@/lib/ipc";
 import { dispatchTopEscape } from "@/lib/shortcuts";
 import { ImageEditPage } from "@/pages/ImageEditPage";
-import { resetStoreForTests, useAppStore, type ImageEditStateDTO } from "@/store";
+import { useAppStore, type ImageEditStateDTO } from "@/store";
 
 beforeAll(() => {
   // jsdom does not ship PointerEvent; polyfill from MouseEvent so clientX/clientY/button work
@@ -251,7 +252,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
-  resetStoreForTests();
+  resetAppForTests();
   for (const s of spies) s.mockRestore();
   spies = [];
   vi.useRealTimers();

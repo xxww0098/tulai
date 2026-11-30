@@ -1,4 +1,5 @@
 import "@testing-library/jest-dom/vitest";
+import { resetAppForTests } from "./resetApp";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "@/App";
@@ -18,13 +19,12 @@ import {
   TAB_FISSION,
   TAB_GEN,
   TAB_WASH,
-  resetStoreForTests,
   useAppStore,
 } from "@/store";
 
 afterEach(() => {
   cleanup();
-  resetStoreForTests();
+  resetAppForTests();
 });
 
 describe("assets URL helpers", () => {

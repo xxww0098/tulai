@@ -1,4 +1,5 @@
 import "@testing-library/jest-dom/vitest";
+import { resetAppForTests } from "./resetApp";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DotMatrixImageBox } from "@/components/dotmatrix/DotMatrixImageBox";
@@ -17,7 +18,7 @@ import {
 } from "@/lib/dotmatrix/config";
 import { evaluatePatternDotCpu, resetDotMatrixEngineForTests } from "@/lib/dotmatrix/engine";
 import { clearDecodedImageCache } from "@/lib/dotmatrix/imageLoader";
-import { resetStoreForTests, useAppStore } from "@/store";
+import { useAppStore } from "@/store";
 
 function makeMockCanvas2D(): CanvasRenderingContext2D {
   const noop = () => {};
@@ -46,10 +47,8 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
-  resetDotMatrixEngineForTests();
   clearDecodedImageCache();
-  useDotMatrixStore.getState().resetAll();
-  resetStoreForTests();
+  resetAppForTests();
   vi.restoreAllMocks();
 });
 

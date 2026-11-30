@@ -1,9 +1,7 @@
 import { create } from "zustand";
 import { pushToast, type ToastLevel } from "@/components/ui/Toaster";
-import { resetResultGridArrivalForTests } from "@/components/workbench/ResultGrid";
 import { setMediaOrigin } from "@/lib/assets";
 import { useDotMatrixStore } from "@/lib/dotmatrix/config";
-import { resetDotMatrixEngineForTests } from "@/lib/dotmatrix/engine";
 import {
   Browser,
   Core,
@@ -72,7 +70,7 @@ export interface AppStoreState {
   dismissedSharedExitHints: Record<string, string>;
 }
 
-export const useAppStore = create<AppStoreState>(() => ({
+const initialAppState = (): AppStoreState => ({
   initialized: false,
   shell: DEFAULT_SHELL,
   workbench: null,
@@ -91,7 +89,9 @@ export const useAppStore = create<AppStoreState>(() => ({
   lastWorkbenchTab: TAB_WASH,
   accountListLeft: 0,
   dismissedSharedExitHints: {},
-}));
+});
+
+export const useAppStore = create<AppStoreState>(initialAppState);
 
 // ---- Toast helper ----
 
@@ -494,30 +494,8 @@ export function resetStoreForTests(): void {
   started = false;
   lastToastSeq = 0;
   lastDark = null;
-  resetDotMatrixEngineForTests();
-  resetResultGridArrivalForTests();
-  useDotMatrixStore.getState().resetAll();
   for (const k of Object.keys(seqCounters)) delete seqCounters[k];
-  useAppStore.setState({
-    initialized: false,
-    shell: DEFAULT_SHELL,
-    workbench: null,
-    promptParts: null,
-    browser: null,
-    prompts: null,
-    dedup: null,
-    download: null,
-    rename: null,
-    imageEdit: null,
-    settings: null,
-    browserDrawer: DEFAULT_BROWSER_DRAWER,
-    logs: DEFAULT_LOGS,
-    wizard: DEFAULT_WIZARD,
-    loadingPages: {},
-    lastWorkbenchTab: TAB_WASH,
-    accountListLeft: 0,
-    dismissedSharedExitHints: {},
-  });
+  useAppStore.setState(initialAppState(), true);
 }
 
 // ---- Domain helpers & actions ----

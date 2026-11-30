@@ -1,4 +1,5 @@
 import "@testing-library/jest-dom/vitest";
+import { resetAppForTests } from "./resetApp";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import doubaoMark from "@/assets/providers/doubao-avatar.png";
@@ -17,7 +18,6 @@ import {
   TAB_PROMPTS,
   TAB_WASH,
   refreshTopics,
-  resetStoreForTests,
   useAppStore,
   type AccountLaneDTO,
   type FileDropEvent,
@@ -325,7 +325,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
-  resetStoreForTests();
+  resetAppForTests();
   vi.restoreAllMocks();
 });
 

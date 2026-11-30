@@ -1,4 +1,5 @@
 import "@testing-library/jest-dom/vitest";
+import { resetAppForTests } from "./resetApp";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -18,7 +19,6 @@ function renderPage(ui: ReactElement) {
   };
 }
 import {
-  resetStoreForTests,
   useAppStore,
   type DedupStateDTO,
   type DownloadStateDTO,
@@ -158,7 +158,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
-  resetStoreForTests();
+  resetAppForTests();
 });
 
 function makeDownloadState(overrides: Partial<DownloadStateDTO> = {}): DownloadStateDTO {

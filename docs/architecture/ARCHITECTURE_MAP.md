@@ -247,7 +247,7 @@ All **24** non-test `os.Getenv` call sites across `cmd/` and `internal/` (explic
 
 ## 8. Wave 7 ownership and dependency review
 
-The baseline contains 24 Go packages (`go list ./...`). The production Vite entry reaches five circular-import diagnostics, each passing through the test reset import from the Zustand store to `ResultGrid`. The [task pool](GOVERNANCE_PROGRESS.md#wave-7) tracks changes from this baseline.
+The baseline contains 24 Go packages (`go list ./...`). At intake the production Vite entry reached five circular-import diagnostics, all through a store import of `ResultGrid` for test teardown. The test suites now own the cross-module reset. The production build rejects a resolved static import cycle involving application source. The [task pool](GOVERNANCE_PROGRESS.md#wave-7) tracks changes from this baseline.
 
 | Concern | Owner and interface | Constraint checked in this review |
 |---|---|---|
