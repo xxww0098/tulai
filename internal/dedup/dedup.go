@@ -8,16 +8,12 @@
 package dedup
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"encoding/csv"
 	"encoding/hex"
 	"fmt"
 	"image"
 	"image/color"
-	_ "image/gif"
-	_ "image/jpeg"
-	_ "image/png"
 	"io"
 	"math"
 	"os"
@@ -27,7 +23,7 @@ import (
 	"strings"
 	"sync"
 
-	_ "golang.org/x/image/webp"
+	"github.com/xxww0098/tulai/internal/images"
 )
 
 // 报告文件名。和图片一起放在输出目录里，方便回头核对删了什么。
@@ -78,7 +74,7 @@ func Hash(path string) (Signature, error) {
 	if err != nil {
 		return Signature{}, err
 	}
-	img, _, err := image.Decode(bytes.NewReader(data))
+	img, _, err := images.Decode(data)
 	if err != nil {
 		return Signature{}, fmt.Errorf("解码 %s: %w", filepath.Base(path), err)
 	}
@@ -122,7 +118,7 @@ func PerceptualHashFile(path string) (Signature, error) {
 	if err != nil {
 		return Signature{}, err
 	}
-	img, _, err := image.Decode(bytes.NewReader(data))
+	img, _, err := images.Decode(data)
 	if err != nil {
 		return Signature{}, fmt.Errorf("解码 %s: %w", filepath.Base(path), err)
 	}

@@ -26,6 +26,8 @@ var watermarkStyles = []watermarkStyle{
 	{"doubao.png", "豆包", 1536, 31, 27, false},
 	{"qwen.png", "千问", 2048, 62, 63, false},
 	{"qwen-label.png", "千问", 2048, 57, 57, true},
+	{"qwen-intl.png", "千问国际", 1536, 44, 44, false},
+	{"qwen-intl-1792.png", "千问国际", 1792, 51, 51, false},
 	{"jimeng-label.png", "即梦", 2048, 46, 45, true},
 	{"qwen-label.png", "即梦", 2048, 57, 57, true},
 }
@@ -68,6 +70,15 @@ func loadWatermarkTemplate(file string) (image.Image, error) {
 
 // RemoveWatermark 匹配已校准的角落水印并局部修复；原图不变，未匹配时不返回处理版。
 func RemoveWatermark(ctx context.Context, src image.Image, platform string) (image.Image, bool, error) {
+	return removeWatermark(ctx, src, platform, false)
+}
+
+// RemoveWashWatermark includes the calibrated domestic and international Qwen editor marks.
+func RemoveWashWatermark(ctx context.Context, src image.Image, platform string) (image.Image, bool, error) {
+	return removeWatermark(ctx, src, platform, true)
+}
+
+func removeWatermark(ctx context.Context, src image.Image, platform string, wash bool) (image.Image, bool, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, false, err
 	}
@@ -84,11 +95,12 @@ func RemoveWatermark(ctx context.Context, src image.Image, platform string) (ima
 	isQwen := platform == "千问" || platform == "千问国际"
 	isJimeng := platform == "即梦"
 	stylePlatform := platform
-	if isQwen {
+	intlWash := wash && platform == "千问国际"
+	if isQwen && !intlWash {
 		stylePlatform = "千问"
 	}
-	// 千问暂仅校准方图模板；豆包与即梦已开放 4:3、3:4、16:9、9:16、3:2、2:3 等全比例。
-	if platform != "豆包" && !isJimeng && b.Dx() != b.Dy() {
+	rectangularQwenWash := wash && platform == "千问" && b.Dx() != b.Dy()
+	if isQwen && b.Dx() != b.Dy() && !rectangularQwenWash && !intlWash {
 		return nil, false, nil
 	}
 	is16Bit := false
@@ -101,6 +113,9 @@ func RemoveWatermark(ctx context.Context, src image.Image, platform string) (ima
 	if isQwen {
 		// 千问在不同输出尺寸重新栅格化「AI生成」字形，缩小后比较轮廓可减轻像素相位差。
 		maxEdge, threshold = 768, 0.60
+		if rectangularQwenWash {
+			maxEdge = 1280 // 保留竖版洗图中字框的细笔画。
+		}
 	} else if isJimeng {
 		// 即梦使用局部对比度归一化高频匹配，可覆盖明暗反差背景与 16 位高精度原图。
 		maxEdge, threshold = 768, 0.42
@@ -109,22 +124,31 @@ func RemoveWatermark(ctx context.Context, src image.Image, platform string) (ima
 	w, h := int(math.Round(float64(b.Dx())*workScale)), int(math.Round(float64(b.Dy())*workScale))
 	var dst8 *image.NRGBA
 	var dst16 *image.NRGBA64
-	applyRepair := func(style watermarkStyle, template image.Image, area image.Rectangle) error {
+	destination := func() draw.Image {
 		if is16Bit {
 			if dst16 == nil {
 				dst16 = image.NewNRGBA64(b)
 				draw.Draw(dst16, b, src, b.Min, draw.Src)
 			}
-		} else if dst8 == nil {
+			return dst16
+		}
+		if dst8 == nil {
 			dst8 = image.NewNRGBA(b)
 			draw.Draw(dst8, b, src, b.Min, draw.Src)
 		}
-		mapped := image.Rect(
+		return dst8
+	}
+	nativeRect := func(area image.Rectangle) image.Rectangle {
+		return image.Rect(
 			b.Min.X+int(math.Round(float64(area.Min.X)/workScale)),
 			b.Min.Y+int(math.Round(float64(area.Min.Y)/workScale)),
 			b.Min.X+int(math.Round(float64(area.Max.X)/workScale)),
 			b.Min.Y+int(math.Round(float64(area.Max.Y)/workScale)),
 		)
+	}
+	applyRepair := func(style watermarkStyle, template image.Image, area image.Rectangle) error {
+		destination()
+		mapped := nativeRect(area)
 		if isJimeng {
 			refined, pillDelta, glyphDelta, refineErr := refineJimengMatch(ctx, src, template, mapped)
 			if refineErr != nil {
@@ -136,14 +160,19 @@ func RemoveWatermark(ctx context.Context, src image.Image, platform string) (ima
 		if isQwen {
 			radius = max(2, int(math.Ceil(5*float64(short)/float64(style.ref))))
 		}
-		return repairWatermark(ctx, newRepairTarget(dst8, dst16), template, mapped, radius, true)
+		useTexture := !(wash && platform == "千问" && style.topLeft)
+		return repairWatermark(ctx, newRepairTarget(dst8, dst16), template, mapped, radius, useTexture)
 	}
 	var bestJimengStyle watermarkStyle
 	var bestJimengTpl image.Image
 	var bestJimengArea image.Rectangle
 	var bestJimengScore float64
 	for _, style := range watermarkStyles {
-		if style.platform != stylePlatform {
+		legacySquare := intlWash && b.Dx() == b.Dy() && style.platform == "千问"
+		if style.platform != stylePlatform && !legacySquare {
+			continue
+		}
+		if style.platform == "千问国际" && (short == 1792) != (style.ref == 1792) {
 			continue
 		}
 		if err := ctx.Err(); err != nil {
@@ -165,7 +194,47 @@ func RemoveWatermark(ctx context.Context, src image.Image, platform string) (ima
 		if err != nil {
 			return nil, false, err
 		}
-		if score < threshold {
+		minScore := threshold
+		if style.platform == "千问国际" && short == style.ref && score >= 0.35 {
+			// Shadows can obscure the mark in the downscaled view. Confirm its native glyph edges at the same location.
+			exact, confidence, err := matchQwenIntlNative(ctx, src, template, style)
+			if err != nil {
+				return nil, false, err
+			}
+			projected := image.Pt(int(math.Round(float64(exact.Min.X)*workScale)), int(math.Round(float64(exact.Min.Y)*workScale)))
+			if confidence >= 0.45 && area.Min.Sub(projected).In(image.Rect(-3, -3, 4, 4)) {
+				destination()
+				if err := undoQwenIntlOverlay(ctx, newRepairTarget(dst8, dst16), template, exact.Add(b.Min)); err != nil {
+					return nil, false, err
+				}
+				continue
+			}
+		}
+		if rectangularQwenWash && !style.topLeft && score >= 0.44 && score < threshold && max(w, h) > 768 {
+			// 浅色底上的千问徽标只剩轮廓。在第二个分辨率确认同一位置，保留原尺寸蒙版。
+			scale := 768.0 / float64(max(w, h))
+			small, confidence, err := matchWatermarkInCorner(ctx, src, int(math.Round(float64(w)*scale)), int(math.Round(float64(h)*scale)), template, style)
+			if err != nil {
+				return nil, false, err
+			}
+			expected := image.Pt(int(math.Round(float64(area.Min.X)*scale)), int(math.Round(float64(area.Min.Y)*scale)))
+			if confidence >= 0.55 && small.Min.Sub(expected).In(image.Rect(-3, -3, 4, 4)) {
+				minScore = 0.44
+			}
+		}
+		if wash && platform == "千问" && style.topLeft && score >= 0.28 {
+			// 在近白纯底上，浅灰字框有时只剩轮廓，必须同时确认整块背景和四边的颜色。
+			patch := nativeRect(area).Inset(-max(3, short/180)).Intersect(b)
+			if bg := paleWashLabelBackground(src, patch); bg != nil {
+				draw.Draw(destination(), patch, image.NewUniform(bg), image.Point{}, draw.Src)
+				continue
+			}
+		}
+		if rectangularQwenWash && style.topLeft && (dst8 != nil || dst16 != nil) {
+			// 已确认右下徽标时，可以识别浅色画面中只剩轮廓的左上标签。
+			minScore = 0.36
+		}
+		if score < minScore {
 			continue
 		}
 		if isJimeng {
@@ -190,6 +259,31 @@ func RemoveWatermark(ctx context.Context, src image.Image, platform string) (ima
 		return dst8, true, nil
 	}
 	return nil, false, nil
+}
+
+func paleWashLabelBackground(src image.Image, rect image.Rectangle) color.Color {
+	if rect.Empty() {
+		return nil
+	}
+	r0, g0, b0, _ := src.At(rect.Min.X, rect.Min.Y).RGBA()
+	var sumR, sumG, sumB, n uint64
+	for y := rect.Min.Y; y < rect.Max.Y; y++ {
+		for x := rect.Min.X; x < rect.Max.X; x++ {
+			r, g, b, a := src.At(x, y).RGBA()
+			if a != 65535 || min(r, g, b) < 205*257 {
+				return nil
+			}
+			if x != rect.Min.X && x != rect.Max.X-1 && y != rect.Min.Y && y != rect.Max.Y-1 {
+				continue
+			}
+			if min(r, g, b) < 235*257 || max(r, r0)-min(r, r0) > 6*257 ||
+				max(g, g0)-min(g, g0) > 6*257 || max(b, b0)-min(b, b0) > 6*257 {
+				return nil
+			}
+			sumR, sumG, sumB, n = sumR+uint64(r), sumG+uint64(g), sumB+uint64(b), n+1
+		}
+	}
+	return color.RGBA64{R: uint16(sumR / n), G: uint16(sumG / n), B: uint16(sumB / n), A: 65535}
 }
 
 // extractGrayBuffer 提取任意 image.Image 的 [0,1] 归一化灰度数组，对常见像素格式走零接口拆箱快路径。
@@ -1185,6 +1279,39 @@ func repairJimengWatermark(ctx context.Context, target repairTarget, template im
 				continue
 			}
 			target.setRGB(patch.Min.X+x, patch.Min.Y+y, out[i][0]*target.maxVal, out[i][1]*target.maxVal, out[i][2]*target.maxVal)
+		}
+	}
+	return nil
+}
+
+func matchQwenIntlNative(ctx context.Context, src, template image.Image, style watermarkStyle) (image.Rectangle, float64, error) {
+	b := src.Bounds()
+	w, h := b.Dx(), b.Dy()
+	corner := image.Pt(w-style.x, h-style.y)
+	roi := image.Rectangle{Min: corner.Sub(template.Bounds().Size()), Max: corner}.Inset(-7).Intersect(image.Rect(0, 0, w, h))
+	hp := highPassFromGray(extractWorkROIGray(src, w, h, roi), roi.Dx(), roi.Dy())
+	return matchWatermarkWindow(ctx, hp, roi, w, h, template, style, []float64{1}, 3)
+}
+
+// A black sample gives the additive term. Light backgrounds also reveal the attenuation of the grey ink.
+const qwenIntlInk = 208.0
+
+func undoQwenIntlOverlay(ctx context.Context, target repairTarget, template image.Image, area image.Rectangle) error {
+	for y := range area.Dy() {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		for x := range area.Dx() {
+			g, _, _, _ := template.At(x, y).RGBA()
+			if g == 0 {
+				continue
+			}
+			blackSample := float64(g) / 65535
+			added := target.maxVal * blackSample
+			transmission := 1 - blackSample*255/qwenIntlInk
+			point := area.Min.Add(image.Pt(x, y))
+			r, green, blue := target.getRGB(point.X, point.Y)
+			target.setRGB(point.X, point.Y, (r-added)/transmission, (green-added)/transmission, (blue-added)/transmission)
 		}
 	}
 	return nil

@@ -237,15 +237,15 @@ function makeEl(opts) {
 
 function makeGenerator(opts) {
   const modeBox = makeEl({ attrs: { role: 'combobox', 'aria-label': '创作类型' }, text: opts.mode || '图片生成' });
-  const modelBox = makeEl({ attrs: { role: 'combobox', 'aria-label': '模型' }, text: opts.model || 'Seedream 4.7' });
+  const modelBox = makeEl({ tag: 'BUTTON', attrs: { 'aria-label': '模型' }, text: opts.model || 'Seedream 4.7' });
   const ratioBtn = makeEl({ tag: 'BUTTON', text: opts.ratio || '3:4 · 2K' });
   const actualNodes = opts.actualText ? [makeEl({ cls: 'actual-credits-Ou1oP4', text: opts.actualText })] : [];
   const priceDisplayNodes = opts.priceDisplayText ? [makeEl({ cls: 'credit-price-display-c3e7hY', text: opts.priceDisplayText })] : [];
   return makeEl({
     text: opts.genText || '',
     sub: {
-      'role="combobox"': [modeBox, modelBox],
-      'button': [ratioBtn],
+      'role="combobox"': [modeBox],
+      'button': [modelBox, ratioBtn],
       'actual-credits-': actualNodes,
       'credit-price-display-': priceDisplayNodes,
       'toolbar-actions-': opts.toolbarActionsText ? [makeEl({ cls: 'toolbar-actions-z_qZdq', text: opts.toolbarActionsText })] : [],

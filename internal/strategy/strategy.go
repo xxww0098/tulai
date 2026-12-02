@@ -135,6 +135,10 @@ func (base) MarkTask(s *cdp.Session) error {
 
 // UploadFiles 打开真实文件选择器并确认当前输入区附件已就绪。
 func (b base) UploadFiles(s *cdp.Session, files []string) error {
+	return b.uploadFiles(s, files, false)
+}
+
+func (b base) uploadFiles(s *cdp.Session, files []string, qwenIntlWash bool) error {
 	s.EnsureBase()
 	logDiagnostic := func() {
 		out, err := s.Evaluate(`JSON.stringify((window.__tulaiUploadDiagnostic || []).concat(window.tulaiUploadAncestorDiagnostic ? tulaiUploadAncestorDiagnostic() : []))`)
@@ -148,7 +152,11 @@ func (b base) UploadFiles(s *cdp.Session, files []string) error {
 			}
 		}
 	}
-	if err := s.UploadFiles(`window.tulaiOpenUpload ? tulaiOpenUpload() : Promise.reject(new Error('上传脚本未注入'))`, files); err != nil {
+	open := fmt.Sprintf(`window.tulaiOpenUpload ? tulaiOpenUpload(%t) : Promise.reject(new Error('上传脚本未注入'))`, qwenIntlWash)
+	if err := s.UploadFiles(open, files); err != nil {
+		if qwenIntlWash && s.EvaluateBool(`!!window.__tulaiUploadDiagnostic?.includes('wash-upload-disabled')`) {
+			return errQwenIntlUploadDisabled
+		}
 		logDiagnostic()
 		return fmt.Errorf("上传文件选择: %w", err)
 	}
@@ -515,10 +523,16 @@ func (base) WaitForResult(s *cdp.Session, timeout time.Duration) ([]Result, erro
 }
 
 func waitForResult(s *cdp.Session, timeout time.Duration, washAttachments []string) ([]Result, error) {
-	return waitForResultFor(s, "", timeout, washAttachments)
+	return waitForResultFor(s, "", timeout, &washResultOptions{doubaoReferences: washAttachments})
 }
 
-func waitForResultFor(s *cdp.Session, platform string, timeout time.Duration, washAttachments []string) ([]Result, error) {
+type washResultOptions struct{ doubaoReferences []string }
+
+func waitForResultFor(s *cdp.Session, platform string, timeout time.Duration, wash *washResultOptions) ([]Result, error) {
+	var washAttachments []string
+	if wash != nil {
+		washAttachments = wash.doubaoReferences
+	}
 	deadline := time.Now().Add(timeout)
 	nextProbe := time.Now().Add(time.Minute)
 	poll := 250 * time.Millisecond
@@ -546,9 +560,9 @@ func waitForResultFor(s *cdp.Session, platform string, timeout time.Duration, wa
 			window.__tulaiQwenChat=%q;
 			if (%t && window.__tulaiDismissPopups) { try { window.__tulaiDismissPopups(); } catch (e) {} }
 			var fault = window.tulaiAccountFault ? tulaiAccountFault() : (window.tulaiPageState ? tulaiPageState() : {});
-			var live = window.__tulaiLiveImages ? __tulaiLiveImages() : {images:[],busy:false,done:false,reason:'missing'};
+			var live = window.__tulaiLiveImages ? __tulaiLiveImages(%t) : {images:[],busy:false,done:false,reason:'missing'};
 			return JSON.stringify({fault: fault, live: live});
-		})()`, urlID, wrapID, dismissPopups)
+		})()`, urlID, wrapID, dismissPopups, wash != nil && platform == provider.NameQwenIntl)
 		out, err := s.Evaluate(expr)
 		var snapshot struct {
 			Fault struct {

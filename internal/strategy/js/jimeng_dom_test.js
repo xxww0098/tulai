@@ -207,6 +207,7 @@ function makeEnv(initialHref, fetchHandler, xhrHandler) {
     get images() { return queryAll(body, 'img') },
     querySelectorAll(sel) { return queryAll(body, sel) },
     querySelector(sel) { return queryAll(body, sel)[0] || null },
+    getElementById(id) { return queryAll(body, '[id]').find(node => node.id === id) || null },
     contains(n) { return body.contains(n) },
     createElement(tag) { return el(tag) },
     createTreeWalker(root) {
@@ -374,7 +375,8 @@ function makeEnv(initialHref, fetchHandler, xhrHandler) {
 }
 
 function extractGoBacktickConst(filePath, constName) {
-  const src = fs.readFileSync(filePath, 'utf8')
+  const src = fs.readFileSync(filePath, 'utf8').replace(/` \+ (?:cdp\.)?(JimengSelectJS|JimengToolbarControlJS) \+ `/g, (_, name) =>
+    extractGoBacktickConst(path.join(__dirname, '..', '..', 'cdp', 'jimeng_select.go'), name))
   const marker = 'const ' + constName + ' = `'
   const start = src.indexOf(marker)
   assert.ok(start >= 0, 'missing const ' + constName)
@@ -705,19 +707,29 @@ async function testEnsureConfigSelectsToolbarParamsAndSkipsWhenMatched() {
       body.appendChild(pop)
     },
   })
-  const modelBox = el('div', {
-    attrs: { role: 'combobox', 'aria-label': '模型' },
+  const modelBox = el('button', {
+    attrs: { 'aria-label': '模型', 'aria-controls': ':rh:', 'aria-expanded': 'false' },
     text: state.model,
     onClick: () => {
       state.clicks++
+      const wasOpen = modelBox.getAttribute('aria-expanded') === 'true'
       closePopup()
-      const pop = el('div', { className: 'lv-select-popup', attrs: { role: 'listbox' } })
-      for (const m of ['Seedream 5.5', 'Seedream 4.7', 'Seedream 4.0']) {
-        const opt = el('li', {
-          attrs: { role: 'option' },
-          onClick: () => { state.model = m; modelBox.innerText = m; closePopup() },
+      modelBox.setAttribute('aria-expanded', String(!wasOpen))
+      if (wasOpen) return
+      const pop = el('section', { attrs: { id: ':rh:', 'aria-label': '模型' } })
+      pop.appendChild(el('button', { attrs: { 'aria-label': '置顶 · Seedream 4.7' }, onClick: () => assert.fail('pin action') }))
+      for (const m of ['Seedream 5.5', 'Seedream 4.70', 'Seedream 4.7']) {
+        const opt = el('button', {
+          attrs: { 'aria-label': m + ' · 2K～4K' },
+          onClick: () => {
+            state.model = m
+            modelBox.innerText = m
+            modelBox.setAttribute('aria-expanded', 'false')
+            closePopup()
+          },
         })
-        opt.appendChild(el('span', { className: 'option-label-x', text: m }))
+        opt.appendChild(el('span', { text: m }))
+        opt.appendChild(el('span', { text: '2K～4K' }))
         pop.appendChild(opt)
       }
       activePopup = pop
@@ -825,6 +837,82 @@ async function testEnsureConfigSelectsToolbarParamsAndSkipsWhenMatched() {
   assert.deepStrictEqual(Array.from(capsRes.resolutions), ['1.5K', '2K', '4K'])
   assert.strictEqual(capsRes.currentResolution, '4K')
   assert.strictEqual(activePopup, null, 'probe must close popover after reading options')
+}
+
+async function testSlowScrollableModelMenu() {
+  const { sandbox, doc, body } = makeEnv('https://jimeng.jianying.com/ai-tool/generate/?type=image')
+  const gen = body.appendChild(el('div', { attrs: { 'data-testid': 'dreamina.generator' } }))
+  const cfg = { mode: '图片生成', model: 'Seedream 4.7', ratio: '3:4', resolution: '2k', count: 6, timeoutMs: 6000 }
+  const runEnsure = vm.runInContext(extractGoBacktickConst(path.join(__dirname, '..', 'jimeng.go'), 'jimengEnsureConfigJS'), sandbox)
+  const clicks = []
+  let now = 0, openedAt = 0, opens = 0, menu = null
+  let scenario = 'available'
+  function close() {
+    if (menu) menu.parentElement.removeChild(menu)
+    menu = null
+  }
+  doc.addEventListener('keydown', ev => { if (ev.key === 'Escape') close() })
+  gen.appendChild(el('div', { attrs: { role: 'combobox', 'aria-label': '创作类型' }, text: cfg.mode }))
+  const model = gen.appendChild(el('div', {
+    attrs: { role: 'combobox', 'aria-label': '模型' }, text: 'Seedream 5.5',
+    onClick() {
+      opens++
+      if (menu) return close()
+      if (scenario === 'closed') return
+      openedAt = now
+      menu = model.appendChild(el('div', { className: 'lv-select-popup-inner', attrs: { role: 'listbox' }, height: 128 }))
+      menu.scrollTop = 0
+      menu.scrollHeight = 384
+    },
+  }))
+  gen.appendChild(el('button', { text: '3:4 · 2K' }))
+  gen.appendChild(el('button', { text: '6张' }))
+  function addOption(name, description, disabled = false) {
+    const opt = menu.appendChild(el('li', {
+      attrs: { role: 'option', 'aria-disabled': String(disabled) },
+      onClick() {
+        assert.ok(!disabled, 'disabled options must never be clicked')
+        clicks.push(name)
+        if (scenario !== 'stuck') model.innerText = name
+        close()
+      },
+    }))
+    opt.appendChild(el('div', { className: 'option-label-title', text: name }))
+    opt.appendChild(el('div', { text: description }))
+  }
+  sandbox.Date = { now: () => now }
+  sandbox.setTimeout = (fn, ms) => {
+    now += ms
+    if (menu && now - openedAt >= 2400) {
+      if (!menu.childNodes.length) addOption('Seedream 4.70', '对比 Seedream 4.7')
+      if (menu.scrollTop > 0 && menu.childNodes.length === 1 && scenario !== 'absent') {
+        if (scenario === 'available') addOption(cfg.model, '不可选', true)
+        addOption(cfg.model, '画质全面优化', scenario === 'disabled')
+      }
+    }
+    queueMicrotask(fn)
+  }
+  const result = JSON.parse(await runEnsure(cfg))
+  assert.strictEqual(result.ok, true, result.error)
+  assert.strictEqual(opens, 1, 'leave the open menu mounted while its options load')
+  assert.deepStrictEqual(clicks, [cfg.model])
+  assert.strictEqual(model.innerText, cfg.model)
+
+  for (const [state, reason] of [['absent', '未找到'], ['disabled', '不可选'], ['stuck', '点击'], ['closed', '未展开']]) {
+    scenario = state
+    model.innerText = 'Seedream 5.5'
+    clicks.length = 0
+    const failure = JSON.parse(await runEnsure(cfg))
+    assert.strictEqual(failure.ok, false)
+    assert.ok(failure.error.includes(reason) && failure.error.includes(model.innerText), failure.error)
+    assert.ok(clicks.every(name => state === 'stuck' && name === cfg.model), 'only click an enabled, matching title')
+    assert.strictEqual(menu, null)
+  }
+  scenario = 'absent'
+  const caps = extractGoBacktickConst(path.join(__dirname, '..', '..', 'cdp', 'output_caps.go'), 'jimengOutputCapsProbeJS')
+  const failure = await vm.runInContext(caps, sandbox)
+  assert.strictEqual(failure.ok, false)
+  assert.ok(failure.error.includes(cfg.model) && failure.error.includes('Seedream 5.5'), failure.error)
 }
 
 async function testEnsureConfigAndCapsFromAgentModeWithPromoAndOutsideClick() {
@@ -1457,6 +1545,7 @@ async function testJimengDOMFallbackInsidePromptTriggerWrapper() {
   await testHookInterceptsJimengXHRWithImageQueryParam()
   await testJimengDOMFallbackInsidePromptTriggerWrapper()
   await testEnsureConfigSelectsToolbarParamsAndSkipsWhenMatched()
+  await testSlowScrollableModelMenu()
   await testEnsureConfigAndCapsFromAgentModeWithPromoAndOutsideClick()
   await testUploadDismissesPromoModalAndBypassesShowOpenFilePicker()
   console.log('jimeng_dom_test.js: all checks passed')

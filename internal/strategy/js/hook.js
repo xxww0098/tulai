@@ -1090,12 +1090,38 @@
       return true;
     });
   }
-  function qwenIntlOnChat() {
+  var intlWashUser = null;
+  window.__tulaiRememberIntlWash = function (prompt) {
+    intlWashUser = null;
+    var nodes = document.querySelectorAll('.chat-user-message');
+    var text = String(prompt || '').replace(/\s+/g, '');
+    if (nodes.length !== 1 || !text) return;
+    var node = nodes[0];
+    if (String(node.innerText || node.textContent || '').replace(/\s+/g, '').indexOf(text) < 0) return;
+    var img = node.querySelector('.chat-user-message-files img');
+    intlWashUser = { node: node, id: node.id, image: img && (img.currentSrc || img.src), text: text, url: '' };
+  };
+  function qwenIntlOnChat(wash) {
     var bound = qwenBound();
-    if (!bound.url && !bound.wrap) return true;
     var here = window.__tulaiConversationKey(location.href);
     if (bound.url && here !== bound.url) return false;
+    if (wash && intlWashUser && intlWashUser.url && here !== intlWashUser.url) return false;
     if (bound.wrap && document.getElementById && document.getElementById(bound.wrap)) return true;
+    // The editor replaces its provisional response ID while the submitted user turn stays on screen.
+    if (wash && !bound.url && intlWashUser) {
+      var users = document.querySelectorAll('.chat-user-message');
+      if (users.length === 1) {
+        var user = users[0];
+        var img = user.querySelector('.chat-user-message-files img');
+        var same = user === intlWashUser.node || (intlWashUser.id && user.id === intlWashUser.id) ||
+          (img && intlWashUser.image && (img.currentSrc || img.src) === intlWashUser.image);
+        if (same && String(user.innerText || user.textContent || '').replace(/\s+/g, '').indexOf(intlWashUser.text) >= 0) {
+          if (here) intlWashUser.url = here;
+          return true;
+        }
+      }
+    }
+    if (!bound.url && !bound.wrap) return !wash || !intlWashUser;
     if (bound.url && here === bound.url) {
       return document.querySelectorAll('[id^="chat-response-message-"],.chat-response-message,.chat-user-message').length > 0;
     }
@@ -1276,8 +1302,8 @@
     var r = el.getBoundingClientRect ? el.getBoundingClientRect() : { width: 1, height: 1 };
     return r.width > 2 && r.height > 2;
   }
-  function qwenIntlLiveImages() {
-    if (!qwenIntlOnChat()) {
+  function qwenIntlLiveImages(wash) {
+    if (!qwenIntlOnChat(wash)) {
       return { busy: false, done: false, expect: 0, bar: false, replies: 0, reason: 'off-chat', here: window.__tulaiConversationKey(location.href), images: [] };
     }
     var replies = qwenIntlReplies();
@@ -1305,7 +1331,10 @@
       }
       if (root.querySelector('.response-message-footer,.response-message-footer-actions') || actionBar(root)) hasFooter = true;
       Array.prototype.forEach.call(root.querySelectorAll('img'), function (img) {
-        if (!inResult(img) || isBaselineImage(img)) return;
+        // The editor renders its generated image inside a clickable Ant Design preview.
+        var washPreview = wash && img.matches('img.qwen-image') && img.closest('.chat-response-media-render') &&
+          img.closest('.ant-image[role="button"]') && !inUserBubble(img);
+        if ((!washPreview && !inResult(img)) || isBaselineImage(img)) return;
         var src = bestURL(img);
         if (!src || junkURL(src) || qwenNoise(src)) return;
         var lazy = String((img.loading || (img.getAttribute && img.getAttribute('loading')) || '')).toLowerCase();
@@ -1313,7 +1342,7 @@
           try { if (typeof img.setAttribute === 'function') img.setAttribute('loading', 'eager'); } catch (e) {}
           try { img.loading = 'eager'; } catch (e) {}
         }
-        if (realImg(img)) {
+        if (washPreview ? img.complete && img.naturalWidth >= 128 && img.naturalHeight >= 128 : realImg(img)) {
           if (seen[src]) return;
           seen[src] = true;
           var aw = parseInt((img.getAttribute && img.getAttribute('width')) || '0', 10) || 0;
@@ -1545,10 +1574,10 @@
   // 完成：这一轮每个图格 data-finished=true，并且每格都有实图。
   // 没有任何 data-finished 时，文字 data-streaming=false 或重新生成/复制也算。
   // 调用方再看地址和 naturalWidth/naturalHeight：像素已够大就只再确认一拍，否则大约 3 秒。
-  window.__tulaiLiveImages = function () {
+  window.__tulaiLiveImages = function (qwenIntlWash) {
     if (jimengPage()) return jimengLiveImages();
     if (geminiPage()) return geminiLiveImages();
-    if (qwenIntlPage()) return qwenIntlLiveImages();
+    if (qwenIntlPage()) return qwenIntlLiveImages(qwenIntlWash);
     if (qwenPage()) return qwenLiveImages();
     var scoped = doubaoTurn && window.__tulaiWashPage;
     if (scoped) window.__tulaiWashPage.revealResults(document, doubaoTurn);
@@ -1876,6 +1905,7 @@
 
   // ---- 标记当前任务起点（MarkJs） ----
   window.__tulaiMarkTask = function () {
+    intlWashUser = null;
     doubaoTurn = null;
     window.__tulaiDoubaoTurn = null;
     resetDoubaoRoute();

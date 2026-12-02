@@ -28,6 +28,8 @@ import (
 // 限制解码分配，仍允许 8K 结果图。
 const maxResultPixels = 32 * 1024 * 1024
 
+var errWashFrame = errors.New("洗图回图含展示边框")
+
 func decodeValidRawResult(data []byte) (image.Image, string, bool) {
 	if !images.AcceptGenerated(data) {
 		return nil, "", false
@@ -36,7 +38,7 @@ func decodeValidRawResult(data []byte) (image.Image, string, bool) {
 	if err != nil || cfg.Height <= 0 || int64(cfg.Width) > maxResultPixels/int64(cfg.Height) {
 		return nil, "", false
 	}
-	decoded, format, err := image.Decode(bytes.NewReader(data))
+	decoded, format, err := images.Decode(data)
 	if err != nil {
 		return nil, "", false
 	}
@@ -260,7 +262,7 @@ func (e *Engine) prepareResultCandidate(ctx context.Context, i int, r strategy.R
 			logging.Log.Debugf("候选图 #%d 图片尺寸超出上限: %dx%d", i+1, cfg.Width, cfg.Height)
 			return nil, nil
 		}
-		decoded, _, err = image.Decode(bytes.NewReader(data))
+		decoded, _, err = images.Decode(data)
 		if err != nil {
 			if r.Data != nil {
 				return nil, fmt.Errorf("网页下载结果 #%d 校验失败: 无法完整解码: %w", i+1, err)
@@ -381,7 +383,7 @@ func (e *Engine) prepareInMemoryCandidates(ctx context.Context, results []strate
 						}
 						continue
 					}
-					decoded, _, err = image.Decode(bytes.NewReader(data))
+					decoded, _, err = images.Decode(data)
 					if err != nil {
 						if r.Data != nil {
 							errs[i] = fmt.Errorf("网页下载结果 #%d 校验失败: 无法完整解码: %w", i+1, err)
@@ -441,6 +443,7 @@ func (e *Engine) saveResults(ctx context.Context, t *Task, strat strategy.Strate
 		return nil, nil
 	}
 	var saved []string
+	var reviewErr error
 	batched := prefetchResults(strat, sess, results)
 	preCands, preErrs, preHandled := e.prepareInMemoryCandidates(ctx, results, batched)
 	nextCandidate := func(i int, r strategy.Result) (*preparedResult, error) {
@@ -500,7 +503,7 @@ func (e *Engine) saveResults(ctx context.Context, t *Task, strat strategy.Strate
 			}
 			cand, err := nextCandidate(i, r)
 			if err != nil {
-				return saved, err
+				return saved, errors.Join(err, reviewErr)
 			}
 			if cand == nil {
 				continue
@@ -516,15 +519,17 @@ func (e *Engine) saveResults(ctx context.Context, t *Task, strat strategy.Strate
 			} else if hasReserved {
 				e.releaseFissionHash(reservedHash)
 			}
-			if err != nil {
-				return saved, err
+			if errors.Is(err, errWashFrame) {
+				reviewErr = err
+			} else if err != nil {
+				return saved, errors.Join(err, reviewErr)
 			}
 		}
 	}
 	if len(saved) > 0 {
 		e.traceTask(t, "save", fmt.Sprintf("#%d 保存 %d 张", t.Index, len(saved)), len(saved), 0, nil)
 	}
-	return saved, nil
+	return saved, reviewErr
 }
 
 func (e *Engine) writePreparedResult(ctx context.Context, t *Task, cand *preparedResult, fissionHashReserved bool) (string, error) {
@@ -536,19 +541,21 @@ func (e *Engine) writePreparedResult(ctx context.Context, t *Task, cand *prepare
 	cfg := cand.cfg
 	hash := cand.hash
 	usingRaw := cand.usingRaw
+	var quality washQualityReport
 	if e.opts.Wash && cfg.Width >= 256 && cfg.Height >= 256 {
 		var srcSig *dedup.Signature
 		if len(t.Images) == 1 {
 			srcSig = e.sourceSignature(t.Images[0])
 		}
-		if rep := inspectWashQuality(decoded, srcSig); !rep.OK() {
-			note := rep.Summary()
+		quality = inspectWashQuality(decoded, srcSig)
+		if !quality.OK() {
+			note := quality.Summary()
 			if t.QualityNote == "" {
 				t.QualityNote = note
 			} else if !strings.Contains(t.QualityNote, note) {
 				t.QualityNote += "；" + note
 			}
-			logging.Log.Warning("#%d 图片 #%d 洗图质检提醒：%s（已正常保存）", t.Index, i+1, note)
+			logging.Log.Warning("#%d 图片 #%d 洗图质检提醒：%s", t.Index, i+1, note)
 		}
 	}
 	// 单次解码/单次编码管线：所有支持平台默认在落盘前在线去水印，只写出一份干净结果文件，保持网页原图尺寸不二次变更。
@@ -558,7 +565,11 @@ func (e *Engine) writePreparedResult(ctx context.Context, t *Task, cand *prepare
 		if !watermarkStaticImage(data, format) {
 			logging.Log.Warning("#%d 图片 #%d 跳过去水印：仅支持静态 PNG/JPEG/WebP，保留原图", t.Index, i+1)
 		} else {
-			repaired, changed, repairErr := images.RemoveWatermark(ctx, decoded, t.Platform)
+			remove := images.RemoveWatermark
+			if e.opts.Wash {
+				remove = images.RemoveWashWatermark
+			}
+			repaired, changed, repairErr := remove(ctx, decoded, t.Platform)
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return "", ctxErr
 			}
@@ -588,8 +599,14 @@ func (e *Engine) writePreparedResult(ctx context.Context, t *Task, cand *prepare
 		}
 		data = encoded
 	}
-	dir := e.opts.ResultDir(time.Now())
-	stem, style := e.opts.resultName(t.Prompt, resultSource(t))
+	output := e.opts
+	framed := output.Wash && fullBleedWashPrompt(t.Prompt) && (quality.StraightWhiteBars || images.ArtworkFrameCrop(decoded) != decoded.Bounds())
+	if framed {
+		output.OutputPath = filepath.Join(output.OutputPath, "待核对")
+		output.Numbering = Numbering{}
+	}
+	dir := output.ResultDir(time.Now())
+	stem, style := output.resultName(t.Prompt, resultSource(t))
 	path, err := writeNumberedFile(ctx, dir, stem, style, ext, data)
 	if err != nil {
 		return "", err
@@ -601,6 +618,9 @@ func (e *Engine) writePreparedResult(ctx context.Context, t *Task, cand *prepare
 		t.savedHashes = make(map[string]bool)
 	}
 	t.savedHashes[hash] = true
+	if framed {
+		return "", fmt.Errorf("%w，待核对结果保存在 %s", errWashFrame, dir)
+	}
 	return path, nil
 }
 
@@ -753,18 +773,7 @@ func watermarkStaticImage(data []byte, format string) bool {
 		}
 		return true
 	case "webp":
-		for offset := 12; offset <= len(data)-8; {
-			size := uint64(binary.LittleEndian.Uint32(data[offset+4:]))
-			kind := string(data[offset : offset+4])
-			if size+8 > uint64(len(data)-offset) {
-				return false
-			}
-			if kind == "ANIM" || kind == "ANMF" || (kind == "VP8X" && size > 0 && data[offset+8]&2 != 0) {
-				return false
-			}
-			offset += int(size) + 8 + int(size&1)
-		}
-		return true
+		return images.IsStaticWebP(data)
 	}
 	return false
 }

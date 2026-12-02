@@ -7,10 +7,12 @@ import (
 	"fmt"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sync"
 	"time"
 
 	"github.com/xxww0098/tulai/internal/cdp"
+	"github.com/xxww0098/tulai/internal/dedup"
 	"github.com/xxww0098/tulai/internal/store"
 	"github.com/xxww0098/tulai/internal/strategy"
 )
@@ -32,6 +34,8 @@ func washBatchCap(platform string) int {
 	switch platform {
 	case "豆包":
 		return washChatTasks
+	case "千问":
+		return 2
 	case "即梦":
 		return jimengWashBatchMax
 	default:
@@ -73,7 +77,7 @@ func (e *Engine) washBatchLimitRow(t Task, row store.Browser, ok bool, limit int
 	return min(limit, platCap)
 }
 
-// bundleWashTasks 只合并尚未发送、提示词相同的豆包洗图。
+// bundleWashTasks 按服务商上限合并尚未发送且提示词相同的洗图。
 func (e *Engine) bundleWashTasks(pending []Task, index int, first Task, maxImages int, now time.Time) (Task, []int) {
 	row, ok := e.browserByID(first.BrowserID)
 	return e.bundleWashTasksWithRow(pending, index, first, row, ok, maxImages, now)
@@ -131,6 +135,47 @@ func washPlatformLabel(platform string) string {
 	return platform
 }
 
+// 缺少网页源图序号时，即使张数相同，也可能有同一幅画混进多个结果。
+func (e *Engine) checkPositionalWashOrder(ctx context.Context, sess *cdp.Session, t *Task, results []strategy.Result) error {
+	refs := make([]*dedup.Signature, len(t.batch))
+	for i, item := range t.batch {
+		if len(item.Images) != 1 {
+			return fmt.Errorf("%s第 %d 张缺少可核对的原图", t.Platform, i+1)
+		}
+		refs[i] = e.sourceSignature(item.Images[0])
+		if refs[i] == nil {
+			return fmt.Errorf("%s第 %d 张原图已无法读取，无法确认结果顺序", t.Platform, i+1)
+		}
+	}
+	strat := strategy.Factory(t.Platform)
+	for i, result := range results {
+		if result.Data == nil && sess == nil {
+			return fmt.Errorf("%s第 %d 张回图不可用，无法确认结果顺序", t.Platform, i+1)
+		}
+		cand, err := e.prepareResultCandidate(ctx, i, result, nil, t, strat, sess)
+		if err != nil {
+			return err
+		}
+		if cand == nil {
+			return fmt.Errorf("%s第 %d 张回图不可用，无法确认结果顺序", t.Platform, i+1)
+		}
+		results[i].Data, results[i].Decoded, results[i].Format = cand.data, cand.decoded, cand.format
+		out := dedup.PerceptualHashImage(cand.decoded)
+		if out.Flat || refs[i].Flat {
+			continue
+		}
+		own := dedup.Hamming(out.Hash, refs[i].Hash)
+		for j, ref := range refs {
+			distance := dedup.Hamming(out.Hash, ref.Hash)
+			// 只用明显的跨图相似度否决顺序，不把候选图改配给另一张原图。
+			if !ref.Flat && distance <= 20 && own-distance >= 10 {
+				return fmt.Errorf("%s第 %d 张回图更接近第 %d 张原图，疑似混用参考图", t.Platform, i+1, j+1)
+			}
+		}
+	}
+	return nil
+}
+
 // saveVerifiedWashBatch 按已校验的源图关联逐张保存批量结果，允许少于发送张数但禁止无关联猜测。
 // 返回尚未落盘的结果切片，供上层仅在真正未匹配或保存失败时写入「待核对」。
 func (e *Engine) saveVerifiedWashBatch(ctx context.Context, sess *cdp.Session, t *Task, results []strategy.Result, indices []int) ([]strategy.Result, error) {
@@ -140,6 +185,14 @@ func (e *Engine) saveVerifiedWashBatch(ctx context.Context, sess *cdp.Session, t
 	}
 	if len(indices) != len(results) {
 		return results, fmt.Errorf("%s未提供完整的源图关联，未按源图保存", plat)
+	}
+	if (plat == "即梦" || plat == "千问") && len(results) == len(t.batch) && !slices.ContainsFunc(indices, func(index int) bool { return index != 0 }) {
+		if err := e.checkPositionalWashOrder(ctx, sess, t, results); err != nil {
+			return results, err
+		}
+		for i := range indices {
+			indices[i] = i + 1
+		}
 	}
 	seen := make([]bool, len(t.batch))
 	for _, index := range indices {
@@ -185,13 +238,17 @@ func (e *Engine) saveVerifiedWashBatch(ctx context.Context, sess *cdp.Session, t
 		}
 		wg.Wait()
 		var unsaved []strategy.Result
-		var firstErr error
+		var firstErr, reviewErr error
 		for i, index := range indices {
 			item := &t.batch[index-1]
 			saved, err := outs[i].saved, outs[i].err
 			item.Results = append(item.Results, saved...)
 			t.Results = append(t.Results, saved...)
 			if err != nil {
+				if errors.Is(err, errWashFrame) {
+					reviewErr = err
+					continue
+				}
 				if firstErr == nil {
 					firstErr = err
 				}
@@ -207,25 +264,33 @@ func (e *Engine) saveVerifiedWashBatch(ctx context.Context, sess *cdp.Session, t
 				unsaved = append(unsaved, results[i])
 			}
 		}
-		if firstErr != nil {
-			return unsaved, firstErr
+		if firstErr != nil || reviewErr != nil {
+			return unsaved, errors.Join(firstErr, reviewErr)
 		}
 	} else {
+		var reviewErr error
 		for i, index := range indices {
 			item := &t.batch[index-1]
 			item.BrowserID = t.BrowserID
 			saved, err := e.saveResults(ctx, item, strategy.Factory(t.Platform), sess, results[i:i+1])
 			item.Results = append(item.Results, saved...)
 			t.Results = append(t.Results, saved...)
+			if errors.Is(err, errWashFrame) {
+				reviewErr = err
+				continue
+			}
 			if err != nil {
 				if len(saved) == 0 {
-					return results[i:], err
+					return results[i:], errors.Join(err, reviewErr)
 				}
-				return results[i+1:], err
+				return results[i+1:], errors.Join(err, reviewErr)
 			}
 			if len(saved) != 1 {
 				return results[i:], fmt.Errorf("第 %d 张结果未通过保存校验", index)
 			}
+		}
+		if reviewErr != nil {
+			return nil, reviewErr
 		}
 	}
 	if len(results) < len(t.batch) {
@@ -253,7 +318,7 @@ func (e *Engine) saveWashResults(ctx context.Context, sess *cdp.Session, t *Task
 			t.Results = append(t.Results, saved...)
 			if resultErr == nil && len(saved) != 1 {
 				resultErr = errors.New("未保存到有效结果图片")
-			} else if resultErr == nil && len(saved) == 1 {
+			} else if (resultErr == nil && len(saved) == 1) || errors.Is(resultErr, errWashFrame) {
 				unsaved = nil
 			}
 		}

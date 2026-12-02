@@ -257,6 +257,18 @@ function makeEnv(initialHref) {
 }
 
 async function run() {
+  {
+    const { ctx, body } = makeEnv('https://gemini.google.com/app')
+    body.appendChild(el('button', { text: '登录' }))
+    body.appendChild(el('a', { text: '重试', attrs: { 'data-test-id': 'sidenav-error-action-link' } }))
+    assert.strictEqual(ctx.tulaiGeminiWashNeedsLogin(), false)
+    const bar = el('top-bar-actions')
+    body.appendChild(bar)
+    bar.appendChild(el('button', { text: '登录', hidden: true }))
+    assert.strictEqual(ctx.tulaiGeminiWashNeedsLogin(), false)
+    bar.appendChild(el('button', { text: '登录' }))
+    assert.strictEqual(ctx.tulaiGeminiWashNeedsLogin(), true)
+  }
   // 1) hook.js: 会话 ID、.ql-clipboard 排除、零态风格模板画廊排除、生成中与完成后采集、断页检测
   {
     const { ctx, body, location, assigned } = makeEnv('https://gemini.google.com/app')

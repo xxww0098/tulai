@@ -22,6 +22,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gen2brain/webp"
 	"github.com/xxww0098/tulai/internal/captcha"
 	"github.com/xxww0098/tulai/internal/cdp"
 	"github.com/xxww0098/tulai/internal/images"
@@ -1264,15 +1265,68 @@ func TestWatermarkStaticWebP(t *testing.T) {
 		flag byte
 		want bool
 	}{{"VP8X", 0, true}, {"VP8X", 2, false}, {"ANIM", 0, false}, {"ANMF", 0, false}} {
-		data := make([]byte, 22)
+		data := make([]byte, 30)
 		copy(data, "RIFF")
+		binary.LittleEndian.PutUint32(data[4:8], uint32(len(data)-8))
 		copy(data[8:], "WEBP")
 		copy(data[12:], tc.kind)
 		binary.LittleEndian.PutUint32(data[16:], 2)
 		data[20] = tc.flag
+		copy(data[22:], "VP8 ")
 		if got := watermarkStaticImage(data, "webp"); got != tc.want {
 			t.Errorf("%s flag=%d static=%t, want %t", tc.kind, tc.flag, got, tc.want)
 		}
+	}
+}
+
+func TestWashSavesFullRangeWebPColors(t *testing.T) {
+	src := image.NewNRGBA(image.Rect(0, 0, 160, 128))
+	for y := 0; y < 128; y++ {
+		for x := 0; x < 160; x++ {
+			src.SetNRGBA(x, y, color.NRGBA{uint8(x * y), uint8(x * 3), uint8(y), 255})
+		}
+	}
+	draw.Draw(src, image.Rect(0, 0, 24, 128), image.White, image.Point{}, draw.Src)
+	draw.Draw(src, image.Rect(44, 0, 68, 128), image.NewUniform(color.NRGBA{255, 255, 255, 128}), image.Point{}, draw.Src)
+	draw.Draw(src, image.Rect(136, 0, 160, 128), image.Black, image.Point{}, draw.Src)
+	var encoded bytes.Buffer
+	if err := webp.Encode(&encoded, src, webp.Options{Quality: 95}); err != nil {
+		t.Fatal(err)
+	}
+	data := encoded.Bytes()
+	for _, tc := range []struct {
+		name    string
+		results []strategy.Result
+	}{
+		{"download", []strategy.Result{{URL: "display", WatermarkRemoved: true}}},
+		{"raw", []strategy.Result{{URL: "display", RawURL: "raw", WatermarkRemoved: true}}},
+		{"parallel", []strategy.Result{{Data: data, WatermarkRemoved: true}, {Data: resultPNG(t, 7), WatermarkRemoved: true}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := NewEngine(nil, nil, nil, "")
+			e.opts = Options{Wash: true, OutputPath: t.TempDir()}
+			paths, err := e.saveResults(context.Background(), &Task{Platform: "即梦"}, resultBytesStrategy{data: data}, nil, tc.results)
+			if err != nil || len(paths) != len(tc.results) {
+				t.Fatalf("saveResults = %v, %v", paths, err)
+			}
+			saved, err := os.ReadFile(paths[0])
+			if err != nil {
+				t.Fatal(err)
+			}
+			img, err := png.Decode(bytes.NewReader(saved))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if img.Bounds() != src.Bounds() {
+				t.Fatalf("bounds = %v, want %v", img.Bounds(), src.Bounds())
+			}
+			for _, x := range []int{8, 56, 152} {
+				got := color.NRGBAModel.Convert(img.At(x, 64))
+				if want := src.NRGBAAt(x, 64); got != want {
+					t.Errorf("pixel at x=%d = %v, want %v", x, got, want)
+				}
+			}
+		})
 	}
 }
 

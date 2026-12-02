@@ -35,6 +35,7 @@ Three test suites now enforce structural boundaries on every `go test` and `bun 
    - **`TestPackageDependencyBoundaries`:** Uses `go/parser` AST over all non-test `.go` files to guarantee:
      - `internal/provider` and `internal/netproxy` have zero `internal/` or `cmd/` imports.
      - Leaf packages (`appdata`, `logging`, `prompts`, `images`, `dedup`) and `internal/store` never import `internal/ui`, `internal/tasks`, `internal/strategy`, `internal/browser`, or `internal/cdp`.
+     - Result saving, thumbnails, and file fingerprints use the same pixel decoder in `internal/images` so that a WebP and its PNG conversion agree on colors.
      - Execution/browser packages (`tasks`, `strategy`, `browser`, `cdp`, `download`, `fingerprint`) never import `internal/ui`.
    - **`TestProviderSSOTCompletenessAndFrontendParity`:** Verifies every `provider.All()` item is supported by `strategy.Factory`, `store.OutputCapsSupportedPlatform`, `store.DefaultProviderOutputCaps`, `ui.Settings`, and `ui.Workbench`, and parses `frontend/src/lib/providers.ts` to assert exact 1:1 ordered `(id, name)` parity.
    - **`TestProductionHygieneGuards`:** AST verification ensuring zero `*Bridge(` functions in non-test `internal/ui/`, zero legacy `camoufox`/`wails`/`fyne` identifiers or string literals in non-test Go code, zero deleted `InstalledFingerprint`/`EnsureFingerprint`/`FingerprintSupported` symbols in `internal/fingerprint/`, and an explicit key allowlist on every non-test `os.Getenv`/`os.LookupEnv` call.
@@ -61,3 +62,7 @@ Three test suites now enforce structural boundaries on every `go test` and `bun 
 - Adding an ad-hoc environment variable, production test shim, local IPC wrapper, or out-of-token hex color in UI views requires an explicit architectural decision rather than silent accumulation.
 
 Wave 7 moved the shared TypeScript metadata and scheduling defaults to a generated projection. See [ADR-0006](ADR-0006-provider-catalog.md) for the current ownership and regeneration command.
+
+Jimeng's task strategy, credit probe and output-capability probe use the same model selector. Keeping selection and confirmation together prevents a probe from reporting another model's price or available resolutions when the menu fails to switch. [Shared selector](../../internal/cdp/jimeng_select.go)
+
+Wash upload preparation compares the active instruction with the built-in artwork prompts before selecting a tile from a catalog sheet or extracting an artwork inside a display frame. Custom instructions receive the whole sheet. [Wash upload preparation](../../internal/tasks/wash_upload.go)

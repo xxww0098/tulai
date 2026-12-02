@@ -65,7 +65,13 @@ func platformSettingKey(platform, base string) string {
 }
 
 func defaultWashPromptFor(platform string) string {
-	if platform == provider.NameDoubao || platform == provider.NameJimeng {
+	if platform == provider.NameQwenIntl {
+		return prompts.QwenIntlWashPrompt
+	}
+	if platform == provider.NameJimeng {
+		return prompts.JimengWashPrompt
+	}
+	if platform == provider.NameDoubao {
 		return prompts.DoubaoWashPrompt
 	}
 	return DefaultWashPrompt

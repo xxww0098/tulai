@@ -25,26 +25,35 @@ func TestWatermarkRepairsOnlyMatchedGlyphs(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		s := 768 / float64(style.ref)
+		s := float64(min(src.Rect.Dx(), src.Rect.Dy())) / float64(style.ref)
 		w, h := int(math.Round(float64(im.Bounds().Dx())*s)), int(math.Round(float64(im.Bounds().Dy())*s))
 		mask := resize(im, w, h)
 		x, y := int(math.Round(float64(style.x)*s)), int(math.Round(float64(style.y)*s))
 		if !style.topLeft {
-			x, y = 768-x-w, 768-y-h
+			x, y = src.Rect.Dx()-x-w, src.Rect.Dy()-y-h
+		}
+		ink := 255.0
+		if style.platform == "千问国际" {
+			ink = qwenIntlInk
 		}
 		for row := 0; row < h; row++ {
 			for col := 0; col < w; col++ {
 				r, g, b, _ := mask.At(col, row).RGBA()
-				a := float64(max(r, g, b)) / 65535
-				mix := func(v uint8) uint8 { return uint8(math.Round(float64(v)*(1-a) + 255*a)) }
-				src.SetNRGBA(x+col, y+row, color.NRGBA{mix(background.R), mix(background.G), mix(background.B), 255})
+				added := float64(max(r, g, b)) / 257
+				mix := func(v uint8) uint8 { return uint8(math.Round(float64(v)*(1-added/ink) + added)) }
+				c := src.NRGBAAt(x+col, y+row)
+				src.SetNRGBA(x+col, y+row, color.NRGBA{mix(c.R), mix(c.G), mix(c.B), c.A})
 			}
 		}
 	}
-	verify := func(t *testing.T, src *image.NRGBA, platform string) {
+	verify := func(t *testing.T, src *image.NRGBA, platform string, wash bool) {
 		t.Helper()
 		before := append([]byte(nil), src.Pix...)
-		out, changed, err := RemoveWatermark(context.Background(), src, platform)
+		remove := RemoveWatermark
+		if wash {
+			remove = RemoveWashWatermark
+		}
+		out, changed, err := remove(context.Background(), src, platform)
 		if err != nil || !changed {
 			t.Fatalf("changed=%v err=%v", changed, err)
 		}
@@ -53,8 +62,8 @@ func TestWatermarkRepairsOnlyMatchedGlyphs(t *testing.T) {
 		}
 		errorSum := 0.0
 		originalError := 0.0
-		for y := 0; y < 768; y++ {
-			for x := 0; x < 768; x++ {
+		for y := range src.Rect.Dy() {
+			for x := range src.Rect.Dx() {
 				v := color.NRGBAModel.Convert(out.At(x, y)).(color.NRGBA)
 				old := src.NRGBAAt(x, y)
 				errorSum += math.Abs(float64(v.R)-float64(background.R)) + math.Abs(float64(v.G)-float64(background.G)) + math.Abs(float64(v.B)-float64(background.B))
@@ -64,7 +73,7 @@ func TestWatermarkRepairsOnlyMatchedGlyphs(t *testing.T) {
 		if errorSum >= originalError*.05 {
 			t.Fatalf("repair error=%v original=%v", errorSum, originalError)
 		}
-		if _, changed, err := RemoveWatermark(context.Background(), out, platform); changed || err != nil {
+		if _, changed, err := remove(context.Background(), out, platform); changed || err != nil {
 			t.Fatalf("clean output matched again: changed=%v err=%v", changed, err)
 		}
 	}
@@ -78,7 +87,7 @@ func TestWatermarkRepairsOnlyMatchedGlyphs(t *testing.T) {
 					stampStyle(src, style)
 				}
 			}
-			verify(t, src, platform)
+			verify(t, src, platform, false)
 		})
 	}
 	for _, style := range watermarkStyles {
@@ -89,8 +98,133 @@ func TestWatermarkRepairsOnlyMatchedGlyphs(t *testing.T) {
 			src := image.NewNRGBA(image.Rect(0, 0, 768, 768))
 			draw.Draw(src, src.Bounds(), image.NewUniform(background), image.Point{}, draw.Src)
 			stampStyle(src, style)
-			verify(t, src, "即梦")
+			verify(t, src, "即梦", false)
 		})
+	}
+	t.Run("千问竖幅洗图", func(t *testing.T) {
+		src := image.NewNRGBA(image.Rect(0, 0, 896, 1152))
+		draw.Draw(src, src.Bounds(), image.NewUniform(background), image.Point{}, draw.Src)
+		for _, style := range watermarkStyles {
+			if style.platform == "千问" {
+				stampStyle(src, style)
+			}
+		}
+		if _, changed, err := RemoveWatermark(t.Context(), src, "千问"); changed || err != nil {
+			t.Fatalf("non-wash output changed=%v err=%v", changed, err)
+		}
+		verify(t, src, "千问", true)
+	})
+	t.Run("千问国际英文角标", func(t *testing.T) {
+		src := image.NewNRGBA(image.Rect(0, 0, 1280, 720))
+		draw.Draw(src, src.Bounds(), image.NewUniform(background), image.Point{}, draw.Src)
+		for _, style := range watermarkStyles {
+			if style.file == "qwen-intl.png" {
+				stampStyle(src, style)
+			}
+		}
+		if _, changed, err := RemoveWatermark(t.Context(), src, "千问国际"); changed || err != nil {
+			t.Fatalf("unexpected change to non-wash output: %v %v", changed, err)
+		}
+		verify(t, src, "千问国际", true)
+	})
+	t.Run("千问国际保留角标下的笔触", func(t *testing.T) {
+		for _, style := range watermarkStyles {
+			if style.platform != "千问国际" {
+				continue
+			}
+			w, h := style.ref+200, style.ref
+			src := image.NewNRGBA(image.Rect(0, 0, w, h))
+			draw.Draw(src, src.Bounds(), image.NewUniform(background), image.Point{}, draw.Src)
+			for y := h - 165; y < h-20; y++ {
+				for x := w - 430; x < w-20; x++ {
+					if (x+2*y)%31 < 3 {
+						src.SetNRGBA(x, y, color.NRGBA{84, 71, 127, 255})
+					}
+				}
+			}
+			want := bytes.Clone(src.Pix)
+			stampStyle(src, style)
+			out, changed, err := RemoveWashWatermark(t.Context(), src, "千问国际")
+			if err != nil || !changed {
+				t.Fatalf("%s changed=%v err=%v", style.file, changed, err)
+			}
+			for i, got := range out.(*image.NRGBA).Pix {
+				if delta := int(got) - int(want[i]); delta < -1 || delta > 1 {
+					t.Fatalf("%s pixel byte %d changed by %d", style.file, i, delta)
+				}
+			}
+		}
+	})
+	t.Run("千问洗图浅底角标", func(t *testing.T) {
+		background = color.NRGBA{245, 249, 244, 255}
+		src := image.NewNRGBA(image.Rect(0, 0, 896, 1152))
+		draw.Draw(src, src.Bounds(), image.NewUniform(background), image.Point{}, draw.Src)
+		for _, style := range watermarkStyles {
+			if style.platform == "千问" && style.topLeft {
+				stampStyle(src, style)
+			}
+		}
+		verify(t, src, "千问", true)
+	})
+}
+
+func TestQwenIntlWashRepairsMarkOverPalmShadows(t *testing.T) {
+	data, err := os.ReadFile("testdata/qwen-intl-wash-beach.png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	corner, err := png.Decode(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := image.NewNRGBA(image.Rect(0, 0, 1792, 2400))
+	draw.Draw(src, src.Bounds(), image.NewUniform(color.White), image.Point{}, draw.Src)
+	region := corner.Bounds().Add(src.Bounds().Max.Sub(corner.Bounds().Max))
+	draw.Draw(src, region, corner, corner.Bounds().Min, draw.Src)
+	result, changed, err := RemoveWashWatermark(t.Context(), src, "千问国际")
+	if err != nil || !changed {
+		t.Fatalf("native mark over shadows: changed=%v err=%v", changed, err)
+	}
+	if _, again, err := RemoveWashWatermark(t.Context(), result, "千问国际"); err != nil || again {
+		t.Fatalf("repaired corner still matches: changed=%v err=%v", again, err)
+	}
+}
+
+func TestQianwenWashRepairsFaintPairedOutlines(t *testing.T) {
+	// 960×1088 实站回图的两个原尺寸角块，左上字框下方有花瓣。
+	data, err := os.ReadFile("testdata/qianwen-wash-outline.png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	corners, err := png.Decode(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := image.NewNRGBA(image.Rect(0, 0, 960, 1088))
+	draw.Draw(src, src.Bounds(), image.White, image.Point{}, draw.Src)
+	tile := image.Rect(0, 0, corners.Bounds().Dx(), corners.Bounds().Dy()/2)
+	bottomRight := tile.Add(src.Bounds().Max.Sub(tile.Max))
+	draw.Draw(src, tile, corners, image.Point{}, draw.Src)
+	draw.Draw(src, bottomRight, corners, image.Pt(0, tile.Dy()), draw.Src)
+	out, changed, err := RemoveWashWatermark(t.Context(), src, "千问")
+	if err != nil || !changed {
+		t.Fatalf("missed faint marks: changed=%v err=%v", changed, err)
+	}
+	for _, area := range []image.Rectangle{image.Rect(28, 28, 149, 79), image.Rect(817, 1012, 930, 1058)} {
+		changedPixels := 0
+		for y := area.Min.Y; y < area.Max.Y; y++ {
+			for x := area.Min.X; x < area.Max.X; x++ {
+				if color.GrayModel.Convert(src.At(x, y)) != color.GrayModel.Convert(out.At(x, y)) {
+					changedPixels++
+				}
+			}
+		}
+		if changedPixels < 100 {
+			t.Errorf("unchanged corner %v: %d modified pixels", area, changedPixels)
+		}
+	}
+	if _, again, err := RemoveWashWatermark(t.Context(), out, "千问"); again || err != nil {
+		t.Fatalf("matched already repaired corners: changed=%v err=%v", again, err)
 	}
 }
 

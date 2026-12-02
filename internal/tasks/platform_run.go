@@ -353,7 +353,7 @@ func (e *Engine) drivePlatform(ctx context.Context, platform string, queue []Tas
 		if taskHitExitRisk(t) {
 			e.noteExitRisk(platform, used)
 		}
-		if e.opts.Wash && (platform == "豆包" || platform == "即梦") && ctxDone != nil && ctx.Err() == nil && len(t.batch) > 1 &&
+		if e.opts.Wash && washBatchCap(platform) > 1 && ctxDone != nil && ctx.Err() == nil && len(t.batch) > 1 &&
 			t.Status == StatusFailed && len(t.Results) == 0 && isModeration(errors.New(t.Error)) &&
 			(soloFails < 3 || splitSaves > 0) {
 			subLimit := max(1, len(t.batch)/2)
@@ -369,7 +369,7 @@ func (e *Engine) drivePlatform(ctx context.Context, platform string, queue []Tas
 			return
 		}
 		// 多图洗图只返回部分已验证结果时：先将成功项结案，再自动将缺少的源图单独补跑一次。
-		if e.opts.Wash && (platform == "豆包" || platform == "即梦") && ctxDone != nil && ctx.Err() == nil && len(t.batch) > 1 &&
+		if e.opts.Wash && washBatchCap(platform) > 1 && ctxDone != nil && ctx.Err() == nil && len(t.batch) > 1 &&
 			t.Status == StatusFailed && !t.partialRetried && strings.Contains(t.Error, "已按源图关联保存") {
 			members := batchMembers(t)
 			var succeeded, missing []Task

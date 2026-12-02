@@ -26,6 +26,55 @@ func numberedWashSources(count int) []string {
 	return sources
 }
 
+func TestWashChecksUnlabelledResultsBeforeNaming(t *testing.T) {
+	a, b := resultPNG(t, 3), resultPNG(t, 71)
+	items := make([]Task, 2)
+	for i, data := range [][]byte{a, b} {
+		path := filepath.Join(t.TempDir(), fmt.Sprintf("reference-%d.png", i+1))
+		// Identical visual content, distinct file hashes as in an independently encoded reply.
+		if err := os.WriteFile(path, append(slices.Clone(data), 0), 0600); err != nil {
+			t.Fatal(err)
+		}
+		items[i] = Task{Images: []string{path}}
+	}
+	for _, platform := range []string{"即梦", "千问"} {
+		t.Run(platform, func(t *testing.T) {
+			for i := range items {
+				items[i].Platform = platform
+			}
+			for _, mixed := range []bool{false, true} {
+				e := &Engine{opts: Options{Wash: true, OutputPath: t.TempDir()}}
+				task := washBatchOf(items[0], slices.Clone(items))
+				results := []strategy.Result{{Data: a}, {Data: b}}
+				if mixed {
+					results[1].Data = a
+				}
+				err := e.saveWashResults(t.Context(), nil, &task, results, []int{0, 0}, nil)
+				if !mixed && (err != nil || len(task.Results) != 2) {
+					t.Fatalf("ordered reply: %v, saved %v", err, task.Results)
+				}
+				if mixed && (err == nil || !strings.Contains(err.Error(), "混用参考图") || !strings.Contains(err.Error(), "待核对") || len(task.Results) != 0) {
+					t.Fatalf("mixed reply: %v, saved under source names %v", err, task.Results)
+				}
+			}
+		})
+	}
+}
+
+func TestQianwenBundlesAtMostTwoWashReferences(t *testing.T) {
+	var items []Task
+	for _, path := range numberedWashSources(3) {
+		items = append(items, Task{Platform: "千问", Images: []string{path}, Prompt: "洗图"})
+	}
+	for wash, want := range map[bool]int{false: 1, true: 2} {
+		e := &Engine{opts: Options{Wash: wash}}
+		_, indices := e.bundleWashTasksWithRow(items, 0, items[0], store.Browser{}, false, 10, time.Now())
+		if len(indices) != want {
+			t.Fatalf("wash=%v bundled indices=%v, want %d", wash, indices, want)
+		}
+	}
+}
+
 func TestFingerprintBundlesWash(t *testing.T) {
 	st := openRotateStore(t)
 	fp, err := st.AddManagedBrowser("豆包", "Fingerprint", "", store.EngineFingerprint)
@@ -296,7 +345,7 @@ func TestBoundWashKeepsFullBatchWhenConcurrencyUnavailable(t *testing.T) {
 	for _, disabled := range []bool{false, true} {
 		t.Run(fmt.Sprint("disabled=", disabled), func(t *testing.T) {
 			st := openRotateStore(t)
-							addNamed(t, st, "豆包", "甲")
+			addNamed(t, st, "豆包", "甲")
 			second := addNamed(t, st, "豆包", "乙")
 			concurrency := 1
 			if disabled {

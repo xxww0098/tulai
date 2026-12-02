@@ -10,6 +10,7 @@ import (
 	"github.com/xxww0098/tulai/internal/captcha"
 	"github.com/xxww0098/tulai/internal/cdp"
 	"github.com/xxww0098/tulai/internal/logging"
+	"github.com/xxww0098/tulai/internal/prompts"
 	"github.com/xxww0098/tulai/internal/store"
 	"github.com/xxww0098/tulai/internal/strategy"
 )
@@ -81,6 +82,10 @@ func (e *Engine) execute(ctx context.Context, t Task, attempt func(context.Conte
 		if err == nil {
 			t.Status = StatusSuccess
 			t.Error = ""
+			return t
+		}
+		if errors.Is(err, errWashFrame) {
+			t.Status, t.Error = StatusFailed, err.Error()
 			return t
 		}
 		if len(t.batch) > 1 && t.submitted {
@@ -241,11 +246,19 @@ func (e *Engine) attempt(ctx context.Context, t *Task) (attemptErr error) {
 		e.setTaskPhase(t, PhasePreparing)
 	}
 	strat := strategy.Factory(t.Platform)
+	if e.opts.Wash && t.Platform == "千问国际" {
+		strat = &strategy.QwenIntlWash{}
+	}
 	if strat == nil {
 		return fmt.Errorf("不支持的平台 %s", t.Platform)
 	}
 	if doubao, ok := strat.(*strategy.Doubao); ok && len(t.batch) > 1 {
-		cleanup, err := doubao.PrepareWashBatch(t.Images, washBatchUploadNames(e.washBatchPrefix(t), t.Images))
+		files, release, err := prepareWashUploads(t)
+		if err != nil {
+			return fmt.Errorf("准备洗图参考图: %w", err)
+		}
+		defer release()
+		cleanup, err := doubao.PrepareWashBatch(files, washBatchUploadNames(e.washBatchPrefix(t), files))
 		if err != nil {
 			return fmt.Errorf("准备豆包洗图附件: %w", err)
 		}
@@ -414,6 +427,7 @@ func (e *Engine) submitOnce(t *Task, strat strategy.Strategy, sess *cdp.Session)
 		return nil
 	}
 	reuse := e.reuseWashChat(t, sess)
+	_, intlWash := strat.(*strategy.QwenIntlWash)
 	// 同一账号只留这一张标签，前面任务漏关的豆包页在这里关掉。
 	if sess != nil && strat != nil {
 		sess.KeepOnePage(strat.HomeURL())
@@ -432,15 +446,43 @@ func (e *Engine) submitOnce(t *Task, strat strategy.Strategy, sess *cdp.Session)
 		if sess != nil {
 			e.deletePendingWashChat(sess.Ctx(), sess)
 		}
-		if err := strategy.FreshChat(sess); err != nil {
+		if intlWash && sess != nil {
+			sess.ResetChat()
+		} else if err := strategy.FreshChat(sess); err != nil {
 			return fmt.Errorf("新对话: %w", err)
 		}
 	}
 	// 清理上个任务残留
-	if err := strat.CleanComposer(sess); err != nil {
+	cleanComposer := strat.CleanComposer
+	if gemini, ok := strat.(*strategy.Gemini); ok && e.opts.Wash {
+		cleanComposer = gemini.CleanWashComposer
+	}
+	if err := cleanComposer(sess); err != nil {
 		return fmt.Errorf("清理输入区: %w", err)
 	}
-	targetRatio, targetRes, explicitRatio, err := e.applyOutputRatio(t, strat, sess)
+	files := t.Images
+	if e.opts.Wash && len(files) > 0 && !(t.Platform == "豆包" && len(t.batch) > 1) {
+		prepared, cleanup, err := prepareWashUploads(t)
+		if err != nil {
+			return fmt.Errorf("准备洗图参考图: %w", err)
+		}
+		defer cleanup()
+		files = prepared
+	}
+	upload := func() error {
+		e.setTaskPhase(t, PhaseUploading)
+		if err := strat.UploadFiles(sess, files); err != nil {
+			return fmt.Errorf("上传: %w", err)
+		}
+		e.traceTask(t, "upload", fmt.Sprintf("#%d 已上传 %d 张源图", t.Index, len(files)), len(files), 0, nil)
+		return nil
+	}
+	if intlWash && len(files) > 0 {
+		if err := upload(); err != nil {
+			return err
+		}
+	}
+	targetRatio, targetRes, explicitRatio, err := e.applyOutputRatio(t, strat, sess, files)
 	if err != nil {
 		return err
 	}
@@ -452,7 +494,7 @@ func (e *Engine) submitOnce(t *Task, strat strategy.Strategy, sess *cdp.Session)
 		}
 	}
 	// 上传源图
-	if len(t.Images) > 0 {
+	if len(t.Images) > 0 && !intlWash {
 		if targetRatio == "" && targetRes == "" {
 			if ensurer, ok := strat.(interface{ EnsureImageMode(*cdp.Session) error }); ok {
 				if err := ensurer.EnsureImageMode(sess); err != nil {
@@ -460,11 +502,9 @@ func (e *Engine) submitOnce(t *Task, strat strategy.Strategy, sess *cdp.Session)
 				}
 			}
 		}
-		e.setTaskPhase(t, PhaseUploading)
-		if err := strat.UploadFiles(sess, t.Images); err != nil {
-			return fmt.Errorf("上传: %w", err)
+		if err := upload(); err != nil {
+			return err
 		}
-		e.traceTask(t, "upload", fmt.Sprintf("#%d 已上传 %d 张源图", t.Index, len(t.Images)), len(t.Images), 0, nil)
 		// 上传参考图后页面可能重绘输入区工具栏（豆包/千问/千问国际/即梦），无论是否指定比例都必须确认仍在图像模式；已一致时零点击秒过。
 		if ensurer, ok := strat.(interface{ EnsureImageMode(*cdp.Session) error }); ok {
 			if err := ensurer.EnsureImageMode(sess); err != nil {
@@ -502,6 +542,12 @@ func (e *Engine) submitOnce(t *Task, strat strategy.Strategy, sess *cdp.Session)
 		}
 	}
 	prompt := strings.TrimSpace(t.Prompt)
+	if e.opts.Wash && t.Platform == "千问" && len(files) == 2 {
+		prompt = prompts.QianwenWashPair + "\n" + prompt
+	}
+	if e.opts.Wash && t.Platform == "即梦" && len(files) > 1 {
+		prompt += fmt.Sprintf("\n按本条消息的附件顺序返回 %d 张独立画作，每张只对应一张原图。", len(files))
+	}
 	// 上传预览就绪后再标记，避免把源图回显当作生成结果。
 	if err := strat.MarkTask(sess); err != nil {
 		return err
@@ -554,7 +600,7 @@ func formatOutputTarget(ratio, res string) string {
 
 // applyOutputRatio 在网页端通过点击切换平台原生「比例」与分辨率控件，绝不向提示词写入尺寸或比例说明。
 // 返回目标原生比例、目标分辨率（供上传源图后复核）、是否为用户显式指定的规格，以及显式设置失败时的错误。
-func (e *Engine) applyOutputRatio(t *Task, strat strategy.Strategy, sess *cdp.Session) (string, string, bool, error) {
+func (e *Engine) applyOutputRatio(t *Task, strat strategy.Strategy, sess *cdp.Session, files []string) (string, string, bool, error) {
 	sizeSetter, hasSizeSetter := strat.(interface {
 		SetOutputSize(*cdp.Session, string, string) (bool, string)
 	})
@@ -637,8 +683,8 @@ func (e *Engine) applyOutputRatio(t *Task, strat strategy.Strategy, sess *cdp.Se
 		}
 		return autoVal, targetRes, false, nil
 	}
-	if len(t.Images) > 0 {
-		if ratio := closestImageNativeRatioFor(t.Platform, t.Images[0], e.opts.OutputSize.AllowedRatios); ratio != "" {
+	if len(files) > 0 {
+		if ratio := closestImageNativeRatioFor(t.Platform, files[0], e.opts.OutputSize.AllowedRatios); ratio != "" {
 			if applied, why := applyTarget(ratio, targetRes); applied {
 				logging.Log.Info("#%d 已按源图画幅设置%s原生比例 %s", t.Index, t.Platform, ratio)
 			} else if why != "" {
@@ -790,21 +836,6 @@ func (e *Engine) waitAndSave(ctx context.Context, t *Task, strat strategy.Strate
 			indices := make([]int, len(results))
 			for i, result := range results {
 				indices[i] = result.SourceIndex
-			}
-			// 即梦批量洗图按上传参考图顺序一对一返回结果，张数完全匹配时按顺序落盘；数量不符时进入待核对避免误配。
-			if t.Platform == "即梦" && len(results) == len(t.batch) {
-				allZero := true
-				for _, idx := range indices {
-					if idx != 0 {
-						allZero = false
-						break
-					}
-				}
-				if allZero {
-					for i := range indices {
-						indices[i] = i + 1
-					}
-				}
 			}
 			saveErrSeen = e.saveWashResults(ctx, sess, t, results, indices, waitErr)
 			savedFor += time.Since(saveAt)

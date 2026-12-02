@@ -63,6 +63,9 @@ func ParseWords(raw string) []string {
 // UnmatchedResultDirectory reads the saved output location from an existing task record.
 func UnmatchedResultDirectory(message string) (string, bool) {
 	_, path, ok := strings.Cut(message, "未匹配结果保存在 ")
+	if !ok {
+		_, path, ok = strings.Cut(message, "待核对结果保存在 ")
+	}
 	path, _, _ = strings.Cut(path, "\n")
 	return strings.TrimSpace(path), ok
 }
@@ -113,6 +116,9 @@ func ClassifyFailure(status Status, raw string) FailHint {
 		return FailHint{FailUnknown, "已停止", "重试"}
 	}
 	if _, ok := UnmatchedResultDirectory(raw); ok {
+		if strings.Contains(raw, errWashFrame.Error()) || strings.Contains(raw, "洗图回图含四边展示框") {
+			return FailHint{FailUnmatched, "回图含展示框或成对白边，已放入待核对", "查看待核对"}
+		}
 		return FailHint{FailUnmatched, "结果已放入待核对，请检查", "查看待核对"}
 	}
 	if strings.Contains(text, "发送状态未确认") || strings.Contains(text, "E_SEND_UNCERTAIN") {

@@ -4,8 +4,11 @@ import (
 	"bytes"
 	"image"
 	"image/color"
+	"image/draw"
 	"image/png"
 	"testing"
+
+	"github.com/gen2brain/webp"
 )
 
 func TestAcceptGeneratedRejectsIconSizedPNG(t *testing.T) {
@@ -58,5 +61,53 @@ func TestIsValidImageBytes(t *testing.T) {
 				t.Fatalf("IsValidImageBytes(%q) = %v, want %v", tt.data, got, tt.want)
 			}
 		})
+	}
+}
+
+func TestDecodeLosslessWebPPreservesStraightAlpha(t *testing.T) {
+	src := image.NewNRGBA(image.Rect(0, 0, 2, 1))
+	src.SetNRGBA(0, 0, color.NRGBA{91, 183, 22, 7})
+	src.SetNRGBA(1, 0, color.NRGBA{21, 75, 189, 255})
+	var buf bytes.Buffer
+	if err := webp.Encode(&buf, src, webp.Options{Lossless: true, Exact: true}); err != nil {
+		t.Fatal(err)
+	}
+	data := buf.Bytes()
+	if !IsStaticWebP(data) {
+		t.Fatal("lossless still identified as animation")
+	}
+	if _, _, err := Decode(data[:len(data)-1]); err == nil {
+		t.Fatal("accepted truncated WebP")
+	}
+	got, format, err := Decode(data)
+	if err != nil || format != "webp" {
+		t.Fatalf("decode = %q, %v", format, err)
+	}
+	for x := 0; x < 2; x++ {
+		if pixel := color.NRGBAModel.Convert(got.At(x, 0)); pixel != src.NRGBAAt(x, 0) {
+			t.Errorf("pixel %d = %v, want %v", x, pixel, src.NRGBAAt(x, 0))
+		}
+	}
+}
+
+func TestDecodeAnimatedWebPFirstFrame(t *testing.T) {
+	first := image.NewRGBA(image.Rect(0, 0, 16, 16))
+	second := image.NewRGBA(first.Bounds())
+	draw.Draw(first, first.Bounds(), image.White, image.Point{}, draw.Src)
+	draw.Draw(second, second.Bounds(), image.Black, image.Point{}, draw.Src)
+	var buf bytes.Buffer
+	err := webp.EncodeAll(&buf, &webp.WEBP{Image: []image.Image{first, second}, Delay: []int{100, 100}}, webp.Options{Lossless: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if IsStaticWebP(buf.Bytes()) {
+		t.Fatal("animation identified as a still")
+	}
+	got, _, err := Decode(buf.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pixel := color.RGBAModel.Convert(got.At(0, 0)); pixel != first.RGBAAt(0, 0) {
+		t.Errorf("first frame pixel = %v, want %v", pixel, first.RGBAAt(0, 0))
 	}
 }

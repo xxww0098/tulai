@@ -207,7 +207,7 @@ func checkWashAttachments(s *cdp.Session, names []string, wait bool) error {
 }
 
 func (d Doubao) WaitForResult(s *cdp.Session, timeout time.Duration) ([]Result, error) {
-	return waitForResultFor(s, "豆包", timeout, d.washNames)
+	return waitForResultFor(s, "豆包", timeout, &washResultOptions{doubaoReferences: d.washNames})
 }
 
 type doubaoRouteInfo struct {

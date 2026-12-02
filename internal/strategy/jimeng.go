@@ -227,11 +227,7 @@ const jimengEnsureConfigJS = `(async (cfg) => {
 			}
 		}
 	}
-	function findCombobox(gen, ariaLabel) {
-		if (!gen) return null;
-		var list = Array.from(gen.querySelectorAll('[role="combobox"]'));
-		return list.find(function (el) { return shown(el) && norm(el.getAttribute('aria-label')) === ariaLabel; }) || null;
-	}
+` + cdp.JimengToolbarControlJS + `
 	function findRatioButton(gen) {
 		if (!gen) return null;
 		var btns = Array.from(gen.querySelectorAll('button,[role="button"]'));
@@ -282,50 +278,7 @@ const jimengEnsureConfigJS = `(async (cfg) => {
 		var hasRes = !wantRes || new RegExp('(?:^|[^a-z0-9.])' + escapeRe(norm(wantRes)) + '(?:$|[^a-z0-9.])', 'i').test(t);
 		return hasRatio && hasRes;
 	}
-	function optionLabelOf(opt) {
-		if (!opt) return '';
-		if (opt.querySelector) {
-			var mainLbl = opt.querySelector('[class*="option-main-"] [class*="option-label-"]');
-			if (mainLbl) {
-				var mt = norm(mainLbl.innerText || mainLbl.textContent);
-				if (mt) return mt;
-			}
-		}
-		if (opt.querySelectorAll) {
-			var cands = Array.from(opt.querySelectorAll('[class*="option-label-"]'));
-			for (var i = 0; i < cands.length; i++) {
-				if (/(?:^|\s)option-label-/.test(classStr(cands[i]))) {
-					var ct = norm(cands[i].innerText || cands[i].textContent);
-					if (ct) return ct;
-				}
-			}
-		}
-		return norm(opt.innerText || opt.textContent);
-	}
-	function findSelectOption(wantText) {
-		var wantLower = norm(wantText).toLowerCase();
-		var popups = Array.from(document.querySelectorAll('.lv-select-popup,[role="listbox"]')).filter(shown);
-		for (var p = popups.length - 1; p >= 0; p--) {
-			var opts = Array.from(popups[p].querySelectorAll('li[role="option"],[role="option"]')).filter(visible);
-			var exact = opts.find(function (opt) {
-				var lbl = optionLabelOf(opt);
-				var full = norm(opt.innerText || opt.textContent);
-				return lbl.toLowerCase() === wantLower || full.toLowerCase() === wantLower;
-			});
-			if (exact) return exact;
-			var token = opts.find(function (opt) {
-				return textMatchesToken(optionLabelOf(opt), wantText);
-			});
-			if (token) return token;
-			var partial = opts.find(function (opt) {
-				var lbl = optionLabelOf(opt).toLowerCase();
-				var full = norm(opt.innerText || opt.textContent).toLowerCase();
-				return lbl.indexOf(wantLower) >= 0 || full.indexOf(wantLower) >= 0;
-			});
-			if (partial) return partial;
-		}
-		return null;
-	}
+` + cdp.JimengSelectJS + `
 	async function waitForControl(getter, deadline, maxMs) {
 		var until = Math.min(deadline, Date.now() + (maxMs || 3500));
 		while (Date.now() < until) {
@@ -334,48 +287,6 @@ const jimengEnsureConfigJS = `(async (cfg) => {
 			await sleep(40);
 		}
 		return getter();
-	}
-	async function ensureCombobox(ariaLabel, wantText, deadline) {
-		var box = findCombobox(findGen(), ariaLabel);
-		if (!box) return { ok: false, error: '未找到即梦「' + ariaLabel + '」下拉框' };
-		var cur = norm(box.innerText || box.textContent);
-		if (textMatchesToken(cur, wantText)) {
-			return { ok: true, already: true };
-		}
-		await closePopups();
-		for (var round = 0; round < 3 && Date.now() < deadline; round++) {
-			box = findCombobox(findGen(), ariaLabel);
-			if (!box) return { ok: false, error: '未找到即梦「' + ariaLabel + '」下拉框' };
-			cur = norm(box.innerText || box.textContent);
-			if (textMatchesToken(cur, wantText)) {
-				await closePopups();
-				return { ok: true };
-			}
-			await press(box);
-			var opt = null;
-			var openUntil = Math.min(deadline, Date.now() + 2000);
-			while (Date.now() < openUntil) {
-				opt = findSelectOption(wantText);
-				if (opt) break;
-				await sleep(30);
-			}
-			if (!opt) {
-				await closePopups();
-				continue;
-			}
-			await press(opt);
-			var confirmUntil = Math.min(deadline, Date.now() + 1800);
-			while (Date.now() < confirmUntil) {
-				var again = findCombobox(findGen(), ariaLabel);
-				if (again && textMatchesToken(again.innerText || again.textContent, wantText)) {
-					await closePopups();
-					return { ok: true };
-				}
-				await sleep(30);
-			}
-			await closePopups();
-		}
-		return { ok: false, error: '切换即梦「' + ariaLabel + '」为 ' + wantText + ' 未生效' };
 	}
 	function findRadioByValueOrLabel(popover, wantVal, wantLabel) {
 		if (!popover) return null;
@@ -602,9 +513,9 @@ const jimengConfigActiveJS = `((cfg) => {
 	}
 	var gen = document.querySelector('[data-testid="dreamina.generator"]');
 	if (!gen) return false;
-	var boxes = Array.from(gen.querySelectorAll('[role="combobox"]')).filter(shown);
-	var modeBox = boxes.find(function (el) { return norm(el.getAttribute('aria-label')) === '创作类型'; });
-	var modelBox = boxes.find(function (el) { return norm(el.getAttribute('aria-label')) === '模型'; });
+` + cdp.JimengToolbarControlJS + `
+	var modeBox = findCombobox(gen, '创作类型');
+	var modelBox = findCombobox(gen, '模型');
 	if (!modeBox || !textMatchesToken(modeBox.innerText || modeBox.textContent, cfg.mode || '图片生成')) return false;
 	if (!modelBox || !textMatchesToken(modelBox.innerText || modelBox.textContent, cfg.model || 'Seedream 4.7')) return false;
 	var btns = Array.from(gen.querySelectorAll('button,[role="button"]')).filter(shown);

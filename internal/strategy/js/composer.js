@@ -11,6 +11,12 @@
   }
   function textOf(el) { return ((el.textContent || '') + ' ' + (el.innerText || '')).trim(); }
   function normText(el) { return String((el && (el.innerText || el.textContent)) || '').replace(/\s+/g, ' ').trim(); }
+  window.tulaiGeminiWashNeedsLogin = function () {
+    var buttons = document.querySelectorAll('[data-test-id="sidenav-error-action-link"],sidenav-mavatar-footer button,top-bar-actions button');
+    return Array.from(buttons).some(function (el) {
+      return visible(el) && /^(?:登录|登入|立即登录|Sign in|Log in)$/i.test(normText(el));
+    });
+  };
   function labelOf(el) {
     return ((el.getAttribute && el.getAttribute('aria-label')) || '') + ' ' +
       ((el.getAttribute && el.getAttribute('title')) || '');
@@ -413,7 +419,7 @@
   }
 
   // 只打开当前编辑器的真实上传动作，文件由本轮浏览器 chooser 接收。
-  window.tulaiOpenUpload = async function () {
+  window.tulaiOpenUpload = async function (qwenIntlWash) {
     window.__tulaiChooserOpened = false;
     var comp = findComposer(), log = [];
     window.__tulaiUploadDiagnostic = log;
@@ -572,6 +578,11 @@
           var items = panel.querySelectorAll('[role=menuitem],[role=option],.qwen-chat-v2-dropdown-menu-item,button,a');
           for (var j = 0; j < items.length; j++) {
             var item = items[j], label = textOf(item), text = combined(item);
+            if (qwenIntlWash && /^(?:上传附件|上傳附件|Upload attachments?\b)/i.test(normText(item)) &&
+                (item.hasAttribute('data-disabled') || isDisabledItem(item) || /不可用|無法使用|unavailable/i.test(normText(item)))) {
+              log.push('wash-upload-disabled');
+              throw new Error('千问国际网页显示「上传附件」不可用');
+            }
             if (!visible(item) || isDisabledItem(item)) continue;
             if (isMode(label || text) || !/本地图片|上传图片|本地上传|上传文件|上传附件|选择图片|选择文件|upload attachment|upload image|upload files?|add files?|attach file/i.test(text)) continue;
             if (window.__tulaiChooserOpened) return JSON.stringify({ opened: true });

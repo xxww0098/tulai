@@ -1,0 +1,100 @@
+package cdp
+
+// JimengToolbarControlJS 定位旧版下拉框及新版由按钮展开的同名工具栏控件。
+const JimengToolbarControlJS = `
+	function findCombobox(gen, ariaLabel, isShown = shown) {
+		if (!gen) return null;
+		return Array.from(gen.querySelectorAll('[role="combobox"],button[aria-label]')).find(el =>
+			norm(el.getAttribute('aria-label')) === ariaLabel && isShown(el)) || null;
+	}
+`
+
+// JimengSelectJS 在任务、积分和输出规格探测的页面脚本中选择并回读即梦工具栏选项。
+const JimengSelectJS = `
+	async function ensureCombobox(ariaLabel, want, deadline) {
+		const readBox = () => findCombobox(findGen(), ariaLabel);
+		const readValue = box => norm(box && (box.innerText || box.textContent));
+		const matches = box => textMatchesToken(readValue(box), want);
+		const menus = '.lv-select-popup,[role="listbox"]';
+		const controlledPanel = box => {
+			const id = box.getAttribute('aria-controls');
+			return id && document.getElementById(id);
+		};
+		const containsMenu = box => (box.getAttribute('aria-expanded') === 'true' && shown(controlledPanel(box))) ||
+			Array.from(box.querySelectorAll(menus)).some(shown);
+		const title = '即梦「' + ariaLabel + '」';
+		const initial = readBox();
+		if (!initial) return { ok: false, error: '未找到' + title + '下拉框' };
+		if (matches(initial) && !containsMenu(initial)) return { ok: true, already: true };
+
+		function optionLabel(opt) {
+			if (opt.tagName === 'BUTTON' && opt.getAttribute('aria-label')) {
+				return norm(opt.getAttribute('aria-label').split('·')[0]);
+			}
+			const label = opt.querySelector('[class*="option-main-"] [class*="option-label-"]') ||
+				Array.from(opt.querySelectorAll('[class*="option-label-"]')).find(el => /(?:^|\s)option-label-/.test(classStr(el)));
+			const text = label ? (label.innerText || label.textContent) : (opt.innerText || opt.textContent || opt.getAttribute('aria-label'));
+			return norm(String(text || '').trim().split('\n')[0]);
+		}
+		function listFor(box) {
+			const owned = controlledPanel(box);
+			const popup = shown(owned) ? owned : Array.from(document.querySelectorAll(menus)).filter(shown).pop();
+			return popup && (popup.querySelector('[role="listbox"]') || popup.querySelector('[class^="scroll-"]') || popup);
+		}
+
+		await closePopups();
+		const names = new Set();
+		const wantedLabel = norm(want).toLowerCase();
+		let opened = false, found = false, clicked = false;
+		let openAfter = 0, pickAfter = 0, lastList = null;
+		try {
+			while (Date.now() < deadline) {
+				const box = readBox();
+				if (matches(box) && (clicked || !containsMenu(box))) break;
+				const list = box && (openAfter > 0 || box.getAttribute('aria-expanded') === 'true') && listFor(box);
+				if (list) {
+					opened = true;
+					const selector = box.tagName === 'BUTTON' && controlledPanel(box) ? 'button[aria-label],[role="option"]' : '[role="option"]';
+					const options = Array.from(list.querySelectorAll(selector)).filter(shown);
+					const opt = options.find(item => {
+						const label = optionLabel(item);
+						if (label && names.size < 8) names.add(label.slice(0, 36));
+						if (label.toLowerCase() !== wantedLabel && norm(item.getAttribute('aria-label')).toLowerCase() !== wantedLabel) return false;
+						found = true;
+						return visible(item) && !/(?:^|\s)lv-select-option-disabled(?:\s|$)/.test(classStr(item));
+					});
+					if (opt) {
+						if (Date.now() >= pickAfter) {
+							if (await press(opt) !== false) clicked = true;
+							pickAfter = Date.now() + 1800;
+							openAfter = pickAfter;
+						}
+					} else if (options.length && list.clientHeight > 0 && list.scrollHeight > list.clientHeight) {
+						// 虚拟列表只挂载附近的行。从顶部逐屏查找，已展开的菜单保留到选项加载完成。
+						if (list !== lastList && list.scrollTop > 0) list.scrollTop = 0;
+						else if (list.scrollTop + list.clientHeight < list.scrollHeight) {
+							list.scrollTop = Math.min(list.scrollHeight - list.clientHeight, list.scrollTop + list.clientHeight);
+						}
+					}
+					lastList = list;
+				} else if (box && visible(box) && box.getAttribute('aria-expanded') !== 'true' && Date.now() >= openAfter) {
+					await press(box);
+					openAfter = Date.now() + 2000;
+				}
+				await sleep(50);
+			}
+		} finally {
+			const box = readBox();
+			if (box && box.tagName === 'BUTTON' && box.getAttribute('aria-expanded') === 'true') await press(box);
+			await closePopups();
+		}
+		const finalBox = readBox();
+		if (matches(finalBox) && !containsMenu(finalBox)) return { ok: true };
+		let why = '下拉菜单未展开';
+		if (clicked) why = '已点击选项，工具栏未确认切换';
+		else if (found) why = '目标选项不可选';
+		else if (opened) why = '菜单中未找到目标选项';
+		const seen = names.size ? '，菜单中可见 ' + Array.from(names).join('、') : '';
+		return { ok: false, error: '切换' + title + '为 ' + want + ' 失败（' + why + '，当前显示 ' + (readValue(finalBox).slice(0, 60) || '未知') + seen + '）' };
+	}
+`

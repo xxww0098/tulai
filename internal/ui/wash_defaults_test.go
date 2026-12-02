@@ -14,20 +14,51 @@ import (
 	"github.com/xxww0098/tulai/internal/tasks"
 )
 
-func TestDoubaoWashDefaultFromDraftToTask(t *testing.T) {
-	for _, draft := range []string{"", DefaultWashPrompt, prompts.WindowReviewDoubaoWashPrompt, prompts.FullBleedDoubaoWashPrompt, prompts.RatioDoubaoWashPrompt, "只把背景换成蓝色"} {
-		t.Run(draft, func(t *testing.T) {
+func TestArtworkWashDefaultFromDraftToTask(t *testing.T) {
+	custom := prompts.PreviousEdgeWashPrompt + "\n只把背景换成蓝色"
+	for _, tc := range []struct{ name, platform, draft string }{
+		{"doubao/empty", provider.NameDoubao, ""},
+		{"doubao/generic", provider.NameDoubao, DefaultWashPrompt},
+		{"doubao/window", provider.NameDoubao, prompts.WindowReviewDoubaoWashPrompt},
+		{"doubao/full-bleed", provider.NameDoubao, prompts.FullBleedDoubaoWashPrompt},
+		{"doubao/ratio", provider.NameDoubao, prompts.RatioDoubaoWashPrompt},
+		{"doubao/previous", provider.NameDoubao, prompts.PreviousArtworkWashPrompt},
+		{"doubao/edge", provider.NameDoubao, prompts.PreviousEdgeWashPrompt},
+		{"doubao/side", provider.NameDoubao, prompts.PreviousSideWashPrompt},
+		{"doubao/custom", provider.NameDoubao, custom},
+		{"jimeng/previous", provider.NameJimeng, prompts.PreviousArtworkWashPrompt},
+		{"jimeng/edge", provider.NameJimeng, prompts.PreviousEdgeWashPrompt},
+		{"jimeng/side", provider.NameJimeng, prompts.PreviousSideWashPrompt},
+		{"jimeng/custom", provider.NameJimeng, custom},
+		{"qianwen/single", provider.NameQianwen, prompts.PreviousSingleArtworkWashPrompt},
+		{"qwen-intl/single", provider.NameQwenIntl, prompts.PreviousSingleArtworkWashPrompt},
+		{"qwen-intl/generic", provider.NameQwenIntl, prompts.DefaultWashPrompt},
+		{"qwen-intl/custom", provider.NameQwenIntl, custom},
+		{"gemini/single", provider.NameGemini, prompts.PreviousSingleArtworkWashPrompt},
+		{"gemini/custom", provider.NameGemini, custom},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			st, err := store.Open(filepath.Join(t.TempDir(), "config.db"))
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer st.Close()
-			st.Set("wash_prompt_doubao", draft)
+			st.SetPlatforms([]string{tc.platform})
+			st.Set(platformSettingKey(tc.platform, "wash_prompt"), tc.draft)
 			st.Set("workspace_page", store.PageWash)
 			a := NewApp(st, nil, nil, "")
-			want := prompts.DoubaoWashPrompt
-			if draft == "只把背景换成蓝色" {
-				want = draft
+			wantDefault := prompts.DefaultWashPrompt
+			switch tc.platform {
+			case provider.NameDoubao:
+				wantDefault = prompts.DoubaoWashPrompt
+			case provider.NameJimeng:
+				wantDefault = prompts.JimengWashPrompt
+			case provider.NameQwenIntl:
+				wantDefault = prompts.QwenIntlWashPrompt
+			}
+			want := wantDefault
+			if tc.draft == custom {
+				want = custom
 			}
 			if got := a.washPrompt(); got != want {
 				t.Fatalf("restored draft = %q, want %q", got, want)
@@ -39,7 +70,7 @@ func TestDoubaoWashDefaultFromDraftToTask(t *testing.T) {
 			SetTestApp(a)
 			defer SetTestApp(nil)
 			setWorkbenchFieldBridge("resetWashPrompt", "")
-			if a.prompts != prompts.DoubaoWashPrompt {
+			if a.prompts != wantDefault {
 				t.Fatal("default button did not restore pure 2D artwork instructions")
 			}
 		})

@@ -47,6 +47,7 @@ Codebase footprint after Wave 6 (`10ce5cf`, tracked `.go`, `.ts`, `.tsx`, `.js`,
 - `extension/doubao/`: `page.js` (2,456 LOC), `source_map.js` (511 LOC), `raw.js` (128 LOC) + tests (`page_test.js`, `source_map_test.js`).
 - `extension/download/`: `content.js` (365 LOC), `temu.js` (228 LOC) + `download_test.js` (430 LOC).
 - `extension/refuse.js` (21 LOC) + `refuse_test.js` (34 LOC).
+- Qwen Studio wash uses the official image editor to upload before switching to Create Image. It binds the generated preview to the submitted user message while the provisional response ID changes. [Qwen Studio wash strategy](../../internal/strategy/qwen_intl.go)
 
 ### 1.4 Frontend Application (`frontend/src/` — 97 non-test files / 37,504 LOC, 9 test files / 8,876 LOC)
 
@@ -113,9 +114,12 @@ flowchart TD
     tasks --> download
     tasks --> images
     tasks --> logging
+    tasks --> prompts
     tasks --> provider
     tasks --> store
     tasks --> strategy
+
+    dedup --> images
 
     strategy --> captcha
     strategy --> cdp
@@ -153,7 +157,7 @@ flowchart TD
     fptest --> fingerprint
 ```
 
-Leaf packages with **zero internal tulai imports**: `internal/provider`, `internal/netproxy`, `internal/appdata`, `internal/dedup`, `internal/fingerprint`, `internal/imageedit`, `internal/images`, `internal/logging`, `internal/prompts`, `internal/rename`, `extension`.
+Leaf packages with **zero internal tulai imports** include `internal/provider`, `internal/netproxy`, `internal/appdata`, `internal/fingerprint`, `internal/imageedit`, `internal/images`, `internal/logging`, `internal/prompts`, `internal/rename`, and `extension`.
 
 ---
 
@@ -254,6 +258,7 @@ On the macOS build of `e975aa7`, `go list ./...` reported 24 packages and 64 dir
 | UI and design system | Pages compose domain components and shared primitives. Semantic colors live in `styles/tokens.css`. | Keep existing interactions, presets, overlays and keyboard behavior. |
 | Frontend state and IPC | The Go actor publishes invalidations. Zustand selects reads in `startTabRefreshes` and fetches snapshots through `lib/ipc.ts`. | Navigation and invalidation share the page dependencies. Request sequence numbers protect each slice from late replies. [ADR-0004](ADR-0004-frontend-state-routing.md) |
 | Runtime task state | `tasks.Engine` owns the live queue. The controller's `workspaceQueue` selects the queue for the current provider, page and phase of the run. | The view and initial save both use the preparation queue until the new run supplies a live view. [ADR-0005](ADR-0005-workspace-snapshots.md) |
+| Jimeng model selection | The task strategy, credit probe and output-capability probe share `internal/cdp/jimeng_select.go` for both the combobox and the button that opens a model panel. | The toolbar must confirm the requested model before submission or a model-specific probe proceeds. |
 | Storage and recovery | `store.Store` reads and writes the session header, tasks and sources in one transaction. The actor retains the last saved task timestamps for each workspace. | Reopening, removing a row, undoing a rewash or rolling back preparation preserve the surviving task times. A read failure protects only the affected workspace and its page settings. |
 | Error handling and retry | `tasks.Task` owns failure classification and group eligibility. The Workbench service binds each UI retry or result-inspection action to the displayed records. | A late click expires after the workspace, records or run change. Interrupted submissions and unmatched wash outputs require individual review. [Core flow](../CORE_FLOW.md) |
 | Settings and environment | The Go provider registry and scheduler own the generated client catalog. React owns branding, SQLite owns saved settings and `netproxy` owns proxy configuration. | Fresh and partial browser, settings and workbench snapshots use the same default values. [ADR-0006](ADR-0006-provider-catalog.md) |

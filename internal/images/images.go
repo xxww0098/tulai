@@ -14,7 +14,6 @@ import (
 	"path/filepath"
 
 	xdraw "golang.org/x/image/draw"
-	_ "golang.org/x/image/webp"
 )
 
 // 界面图标和豆包的空 SVG 壳落成 PNG 后只有几百到一千字节，边长远小于生成图。
@@ -44,7 +43,7 @@ func IsValidImageBytes(b []byte) bool {
 		return true
 	case len(b) >= 6 && string(b[:3]) == "GIF":
 		return true
-	case len(b) >= 12 && string(b[:4]) == "RIFF" && string(b[8:12]) == "WEBP":
+	case isWebP(b):
 		return true
 	}
 	return false
@@ -62,7 +61,7 @@ func Thumb(path string, box int) (image.Image, error) {
 	if err != nil {
 		return nil, err
 	}
-	img, _, err := image.Decode(bytes.NewReader(data))
+	img, _, err := Decode(data)
 	if err != nil {
 		return nil, fmt.Errorf("解码 %s: %w", filepath.Base(path), err)
 	}

@@ -322,15 +322,10 @@ const jimengStatusProbeJS = `(async () => {
 			const pattern = escapeRe(want).replace(/\s+/g, '\\s+');
 			return new RegExp('(?:^|[^a-z0-9.])' + pattern + '(?:$|[^a-z0-9.])', 'i').test(clean);
 		};
+` + JimengToolbarControlJS + `
 		const readCombobox = (ariaLabel) => {
-			if (!gen.querySelectorAll) return '';
-			const boxes = Array.from(gen.querySelectorAll('[role="combobox"]'));
-			for (const el of boxes) {
-				if (!visible(el)) continue;
-				const aria = norm(el.getAttribute && el.getAttribute('aria-label'));
-				if (aria === ariaLabel) return norm(el.innerText || el.textContent);
-			}
-			return '';
+			const box = findCombobox(gen, ariaLabel, visible);
+			return box ? norm(box.innerText || box.textContent) : '';
 		};
 		const readResolution = () => {
 			if (!gen.querySelectorAll) return '';
@@ -595,9 +590,9 @@ const jimengProbeTargetCostJS = `(async () => {
 	const norm = (v) => String(v || '').replace(/\s+/g, ' ').trim();
 	const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 	const escapeRe = (s) => String(s || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-	const modelMatchesTarget = (txt) => {
+	const textMatchesToken = (txt, target) => {
 		const clean = norm(txt).toLowerCase();
-		const want = norm(targetModel).toLowerCase();
+		const want = norm(target).toLowerCase();
 		if (!clean || !want) return false;
 		if (clean === want) return true;
 		const pattern = escapeRe(want).replace(/\s+/g, '\\s+');
@@ -656,10 +651,7 @@ const jimengProbeTargetCostJS = `(async () => {
 			}
 		}
 	};
-	const findCombobox = (gen, ariaLabel) => {
-		if (!gen) return null;
-		return Array.from(gen.querySelectorAll('[role="combobox"]')).find((el) => shown(el) && norm(el.getAttribute('aria-label')) === ariaLabel) || null;
-	};
+` + JimengToolbarControlJS + `
 	const findRatioBtn = (gen) => {
 		if (!gen) return null;
 		return Array.from(gen.querySelectorAll('button,[role="button"]')).find((el) => {
@@ -693,40 +685,11 @@ const jimengProbeTargetCostJS = `(async () => {
 		}
 		return 0;
 	};
-	const optionLabelOf = (opt) => {
-		if (!opt) return '';
-		if (opt.querySelector) {
-			const mainLbl = opt.querySelector('[class*="option-main-"] [class*="option-label-"]');
-			if (mainLbl) {
-				const mt = norm(mainLbl.innerText || mainLbl.textContent);
-				if (mt) return mt;
-			}
-		}
-		if (opt.querySelectorAll) {
-			const cands = Array.from(opt.querySelectorAll('[class*="option-label-"]'));
-			for (const c of cands) {
-				if (/(?:^|\s)option-label-/.test(classStr(c))) {
-					const ct = norm(c.innerText || c.textContent);
-					if (ct) return ct;
-				}
-			}
-		}
-		return norm(opt.innerText || opt.textContent);
+	const press = el => {
+		try { el.scrollIntoView({ block: 'center', inline: 'nearest' }); } catch (e) {}
+		el.click();
 	};
-	const findSelectOption = (wantText, matchFn) => {
-		const wantLow = norm(wantText).toLowerCase();
-		const popups = Array.from(document.querySelectorAll('.lv-select-popup,[role="listbox"]')).filter(shown);
-		for (let p = popups.length - 1; p >= 0; p--) {
-			const opts = Array.from(popups[p].querySelectorAll('li[role="option"],[role="option"]')).filter(visible);
-			const hit = opts.find((opt) => {
-				const lbl = optionLabelOf(opt);
-				return matchFn ? matchFn(lbl) : (lbl.toLowerCase() === wantLow || lbl.toLowerCase().indexOf(wantLow) >= 0);
-			});
-			if (hit) return hit;
-		}
-		return null;
-	};
-
+` + JimengSelectJS + `
 	const deadline = Date.now() + 5200;
 	let gen = null;
 	while (Date.now() < deadline) {
@@ -740,41 +703,13 @@ const jimengProbeTargetCostJS = `(async () => {
 	let switched = false;
 	let switchedAt = 0;
 
-	const ensureBox = async (ariaLabel, wantText, matchFn) => {
-		const box = findCombobox(findGen(), ariaLabel);
-		if (!box) return false;
-		const cur = norm(box.innerText || box.textContent);
-		if (matchFn ? matchFn(cur) : cur.indexOf(wantText) >= 0) return true;
-		await closePopups();
-		try { if (typeof box.scrollIntoView === 'function') box.scrollIntoView({ block: 'center', inline: 'nearest' }); } catch (e) {}
-		box.click();
-		let opt = null;
-		const openUntil = Math.min(deadline, Date.now() + 1200);
-		while (Date.now() < openUntil) {
-			opt = findSelectOption(wantText, matchFn);
-			if (opt) break;
-			await sleep(30);
+	const ensureBox = async (ariaLabel, value) => {
+		const result = await ensureCombobox(ariaLabel, value, deadline);
+		if (result.ok && !result.already) {
+			switched = true;
+			switchedAt = Date.now();
 		}
-		if (!opt) {
-			await closePopups();
-			return false;
-		}
-		try { if (typeof opt.scrollIntoView === 'function') opt.scrollIntoView({ block: 'center', inline: 'nearest' }); } catch (e) {}
-		opt.click();
-		switched = true;
-		switchedAt = Date.now();
-		const confirmUntil = Math.min(deadline, Date.now() + 1200);
-		while (Date.now() < confirmUntil) {
-			const again = findCombobox(findGen(), ariaLabel);
-			const nowTxt = again ? norm(again.innerText || again.textContent) : '';
-			if (matchFn ? matchFn(nowTxt) : nowTxt.indexOf(wantText) >= 0) {
-				await closePopups();
-				return true;
-			}
-			await sleep(30);
-		}
-		await closePopups();
-		return false;
+		return result.ok;
 	};
 
 	if (findCombobox(findGen(), '创作类型')) {
@@ -787,7 +722,7 @@ const jimengProbeTargetCostJS = `(async () => {
 	while (!findCombobox(findGen(), '模型') && Date.now() < modelWaitUntil) {
 		await sleep(40);
 	}
-	if (!(await ensureBox('模型', targetModel, modelMatchesTarget))) {
+	if (!(await ensureBox('模型', targetModel))) {
 		const curGen = findGen();
 		return { ok: false, creditCost: 0, model: norm((findCombobox(curGen, '模型') || {}).innerText), resolution: readRes(curGen) };
 	}
@@ -838,7 +773,7 @@ const jimengProbeTargetCostJS = `(async () => {
 	gen = findGen();
 	const finalModel = norm((findCombobox(gen, '模型') || {}).innerText);
 	const finalRes = readRes(gen);
-	if (!modelMatchesTarget(finalModel) || (finalRes && finalRes.toLowerCase() !== targetRes.toLowerCase())) {
+	if (!textMatchesToken(finalModel, targetModel) || (finalRes && finalRes.toLowerCase() !== targetRes.toLowerCase())) {
 		return { ok: false, creditCost: 0, model: finalModel, resolution: finalRes };
 	}
 

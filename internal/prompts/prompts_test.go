@@ -163,6 +163,7 @@ func TestBuiltinPromptsContainNoSizeOrRatioDirectives(t *testing.T) {
 	}{
 		{"DefaultWashPrompt", DefaultWashPrompt},
 		{"DoubaoWashPrompt", DoubaoWashPrompt},
+		{"JimengWashPrompt", JimengWashPrompt},
 		{"DefaultFissionPrompt", DefaultFissionPrompt},
 	}
 	for i, p := range FissionPrompts("") {

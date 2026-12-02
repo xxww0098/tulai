@@ -13,6 +13,7 @@ import (
 // washQualityReport 是洗图本地轻量质检结果（纯像素统计，无外部依赖，单图耗时 <15ms）。
 type washQualityReport struct {
 	LetterboxSides      []string // 疑似画幅留白/黑边方向：top/bottom/left/right
+	StraightWhiteBars   bool     // 两端有等宽白带，内侧同时出现清晰的直线画界
 	NearIdenticalSource bool     // 感知哈希与源图极近，疑似未改写直接回显
 	SourceDistance      int      // 与源图 pHash 汉明距离（仅 NearIdenticalSource 为真时有意义）
 }
@@ -64,9 +65,11 @@ func inspectWashQuality(decoded image.Image, sourceSig *dedup.Signature) washQua
 		if !allWhite {
 			if left != "" && right != "" && left == right {
 				rep.LetterboxSides = append(rep.LetterboxSides, "left", "right")
+				rep.StraightWhiteBars = left == "white" && straightWhiteBars(decoded, true)
 			}
 			if top != "" && bottom != "" && top == bottom {
 				rep.LetterboxSides = append(rep.LetterboxSides, "top", "bottom")
+				rep.StraightWhiteBars = rep.StraightWhiteBars || top == "white" && straightWhiteBars(decoded, false)
 			}
 		}
 	}
@@ -81,6 +84,54 @@ func inspectWashQuality(decoded image.Image, sourceSig *dedup.Signature) washQua
 		}
 	}
 	return rep
+}
+
+func straightWhiteBars(img image.Image, leftRight bool) bool {
+	b := img.Bounds()
+	depth, span := b.Dx(), b.Dy()
+	if !leftRight {
+		depth, span = span, depth
+	}
+	const samples = 64
+	step := max(1, (depth+319)/320)
+	line := func(d int) (white, contrast int) {
+		for i := 0; i < samples; i++ {
+			x, y := d, i*(span-1)/(samples-1)
+			if !leftRight {
+				x, y = y, x
+			}
+			r, g, blue, a := img.At(b.Min.X+x, b.Min.Y+y).RGBA()
+			if a != 65535 {
+				continue
+			}
+			low := min(r, g, blue)
+			if low >= 240*257 && max(r, g, blue)-low <= 15*257 {
+				white++
+			}
+			if low < 227*257 {
+				contrast++
+			}
+		}
+		return white, contrast
+	}
+	edge := func(start, direction int) (width, contrast int) {
+		for d := 0; d < depth/3; d += step {
+			if white, _ := line(start + direction*d); white >= samples-3 {
+				continue
+			}
+			if d < max(4, depth/64) {
+				break
+			}
+			_, contrast = line(start + direction*(d+2*step))
+			return d, contrast
+		}
+		return 0, 0
+	}
+	firstWidth, firstContrast := edge(0, 1)
+	lastWidth, lastContrast := edge(depth-1, -1)
+	// 浅底画作的一边可能只有少量深色笔触，仍需两侧画界都明显且位置对齐。
+	narrow, wide := min(firstWidth, lastWidth), max(firstWidth, lastWidth)
+	return min(firstContrast, lastContrast) >= 12 && firstContrast+lastContrast >= 45 && wide-narrow <= max(2*step, narrow/10)
 }
 
 func stripUniformBar(img image.Image, rect image.Rectangle, innerMean, innerStd float64) string {

@@ -389,6 +389,15 @@ func (g Gemini) CleanComposer(s *cdp.Session) error {
 	return g.base.cleanComposerWithMode(s, ensureGeminiImageMode)
 }
 
+// CleanWashComposer distinguishes Gemini's guest editor from a missing image tool.
+func (g Gemini) CleanWashComposer(s *cdp.Session) error {
+	err := g.CleanComposer(s)
+	if err != nil && s != nil && s.EvaluateBool(`window.tulaiGeminiWashNeedsLogin?.() === true`) {
+		return fmt.Errorf("Gemini 洗图未登录，请在图来的「打开登录」中完成 Google 账号验证")
+	}
+	return err
+}
+
 // SetOutputRatio 在 Gemini「制作图片」模式下切换原生「宽高比」下拉菜单。
 // 不再写死 5 个比例，支持网页当前菜单中实际出现的任意 W:H 比例（或自动/默认项）。
 func (Gemini) SetOutputRatio(s *cdp.Session, ratio string) (bool, string) {

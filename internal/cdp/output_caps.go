@@ -655,10 +655,7 @@ const jimengOutputCapsProbeJS = `(async () => {
 			}
 		}
 	};
-	const findCombobox = (gen, ariaLabel) => {
-		if (!gen) return null;
-		return Array.from(gen.querySelectorAll('[role="combobox"]')).find((el) => shown(el) && norm(el.getAttribute('aria-label')) === ariaLabel) || null;
-	};
+` + JimengToolbarControlJS + `
 	const findRatioButton = (gen) => {
 		if (!gen) return null;
 		return Array.from(gen.querySelectorAll('button,[role="button"]')).find((el) => {
@@ -679,48 +676,7 @@ const jimengOutputCapsProbeJS = `(async () => {
 			return /画面比例|分辨率|1:1|3:4|2K/i.test(txt) && p.querySelector && p.querySelector('input[type="radio"]');
 		}) || null;
 	};
-	const optionLabelOf = (opt) => {
-		if (!opt) return '';
-		if (opt.querySelector) {
-			const mainLbl = opt.querySelector('[class*="option-main-"] [class*="option-label-"]');
-			if (mainLbl) {
-				const mt = norm(mainLbl.innerText || mainLbl.textContent);
-				if (mt) return mt;
-			}
-		}
-		if (opt.querySelectorAll) {
-			const cands = Array.from(opt.querySelectorAll('[class*="option-label-"]'));
-			for (const c of cands) {
-				if (/(?:^|\s)option-label-/.test(classStr(c))) {
-					const ct = norm(c.innerText || c.textContent);
-					if (ct) return ct;
-				}
-			}
-		}
-		return norm(opt.innerText || opt.textContent);
-	};
-	const findSelectOption = (wantText) => {
-		const wantLower = norm(wantText).toLowerCase();
-		const popups = Array.from(document.querySelectorAll('.lv-select-popup,[role="listbox"]')).filter(shown);
-		for (let p = popups.length - 1; p >= 0; p--) {
-			const opts = Array.from(popups[p].querySelectorAll('li[role="option"],[role="option"]')).filter(visible);
-			const exact = opts.find((opt) => {
-				const lbl = optionLabelOf(opt);
-				const full = norm(opt.innerText || opt.textContent);
-				return lbl.toLowerCase() === wantLower || full.toLowerCase() === wantLower;
-			});
-			if (exact) return exact;
-			const token = opts.find((opt) => textMatchesToken(optionLabelOf(opt), wantText));
-			if (token) return token;
-			const partial = opts.find((opt) => {
-				const lbl = optionLabelOf(opt).toLowerCase();
-				const full = norm(opt.innerText || opt.textContent).toLowerCase();
-				return lbl.indexOf(wantLower) >= 0 || full.indexOf(wantLower) >= 0;
-			});
-			if (partial) return partial;
-		}
-		return null;
-	};
+` + JimengSelectJS + `
 	const waitForControl = async (getter, maxMs) => {
 		const until = Math.min(deadline, Date.now() + (maxMs || 3000));
 		while (Date.now() < until) {
@@ -730,30 +686,6 @@ const jimengOutputCapsProbeJS = `(async () => {
 		}
 		return getter();
 	};
-	const ensureBox = async (ariaLabel, wantText) => {
-		const box = findCombobox(findGen(), ariaLabel);
-		if (!box) return;
-		if (textMatchesToken(box.innerText || box.textContent, wantText)) return;
-		await closePopups();
-		await press(box);
-		let opt = null;
-		const until = Math.min(deadline, Date.now() + 1800);
-		while (Date.now() < until) {
-			opt = findSelectOption(wantText);
-			if (opt) break;
-			await sleep(30);
-		}
-		if (opt) {
-			await press(opt);
-			const cUntil = Math.min(deadline, Date.now() + 1500);
-			while (Date.now() < cUntil) {
-				const again = findCombobox(findGen(), ariaLabel);
-				if (again && textMatchesToken(again.innerText || again.textContent, wantText)) break;
-				await sleep(30);
-			}
-		}
-		await closePopups();
-	};
 	const deadline = Date.now() + 9500;
 	let gen = null;
 	while (Date.now() < deadline) {
@@ -762,9 +694,13 @@ const jimengOutputCapsProbeJS = `(async () => {
 		await sleep(40);
 	}
 	if (!gen) return { ok: false, error: '未找到即梦生图工具栏' };
-	await ensureBox('创作类型', '图片生成');
+	if (findCombobox(findGen(), '创作类型')) {
+		const mode = await ensureCombobox('创作类型', '图片生成', deadline);
+		if (!mode.ok) return mode;
+	}
 	await waitForControl(() => findCombobox(findGen(), '模型'), 3000);
-	await ensureBox('模型', 'Seedream 4.7');
+	const selected = await ensureCombobox('模型', 'Seedream 4.7', deadline);
+	if (!selected.ok) return selected;
 	const btn = await waitForControl(() => findRatioButton(findGen()), 3000);
 	gen = findGen();
 	const modelBox = findCombobox(gen, '模型');

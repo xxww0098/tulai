@@ -2,8 +2,10 @@ package strategy
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -13,6 +15,94 @@ import (
 
 // QwenIntl 千问国际（https://chat.qwen.ai/）策略。
 type QwenIntl struct{ base }
+
+// QwenIntlWash opens the official editor before selecting Create Image, which disables new attachments.
+type QwenIntlWash struct{ QwenIntl }
+
+var errQwenIntlUploadDisabled = errors.New("千问国际网页显示「上传附件」不可用，本次洗图未提交")
+
+func (QwenIntlWash) HomeURL() string { return QwenIntl{}.HomeURL() + "?inputFeature=image_edit" }
+
+func (q QwenIntlWash) CleanComposer(s *cdp.Session) error {
+	if !s.EvaluateBool(`location.pathname === '/' && new URL(location.href).searchParams.get('inputFeature') === 'image_edit' && !document.querySelector('.chat-user-message')`) {
+		if err := s.Navigate(q.HomeURL()); err != nil {
+			return err
+		}
+	}
+	// The guest composer mounts first on navigation. Its attachment menu is disabled.
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		state, err := s.LoginState()
+		if err != nil {
+			return err
+		}
+		if state == "in" {
+			break
+		}
+		if state == "challenge" || time.Now().After(deadline) {
+			return errors.New("千问国际图片编辑器尚未确认登录，请核对账号")
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	if err := s.WaitForSelector(".mode-select-open", 12*time.Second); err != nil {
+		return fmt.Errorf("打开千问国际图片编辑入口: %w", err)
+	}
+	if active, err := qwenIntlImageModeActive(s); err != nil {
+		return err
+	} else if active {
+		if err := s.Click(".mode-select-current-mode-close"); err != nil {
+			return fmt.Errorf("打开千问国际参考图上传入口: %w", err)
+		}
+	}
+	return q.base.CleanComposer(s)
+}
+
+func (q QwenIntlWash) UploadFiles(s *cdp.Session, files []string) error {
+	deadline := time.Now().Add(8 * time.Second)
+	for {
+		err := q.base.uploadFiles(s, files, true)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, errQwenIntlUploadDisabled) || time.Now().After(deadline) {
+			return err
+		}
+		// The editor can replace a disabled guest menu after restoring the account's model.
+		_, _ = s.Evaluate(`document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))`)
+		time.Sleep(350 * time.Millisecond)
+	}
+	before, err := qwenIntlWashPreviews(s)
+	if err != nil {
+		return err
+	}
+	if len(before) != len(files) {
+		return fmt.Errorf("千问国际编辑器只确认 %d/%d 张参考图，本次洗图未提交", len(before), len(files))
+	}
+	if err := q.EnsureImageMode(s); err != nil {
+		return err
+	}
+	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); {
+		after, err := qwenIntlWashPreviews(s)
+		if err != nil {
+			return err
+		}
+		if slices.Equal(before, after) {
+			return nil
+		}
+		time.Sleep(80 * time.Millisecond)
+	}
+	return errors.New("千问国际切换生成图像后参考图已变化，本次洗图未提交")
+}
+
+func qwenIntlWashPreviews(s *cdp.Session) ([]string, error) {
+	out, err := s.Evaluate(`Array.from(document.querySelectorAll('.message-input-column-file .vision-item-container img,.message-input-column-file .file-item img')).filter(im => im.complete && im.naturalWidth > 0 && im.getBoundingClientRect().width > 0).map(im => im.currentSrc || im.src)`)
+	if err != nil {
+		return nil, err
+	}
+	var urls []string
+	err = cdp.ParseJSValue(out, &urls)
+	return urls, err
+}
 
 // Platform 平台名。
 func (QwenIntl) Platform() string { return provider.NameQwenIntl }
@@ -498,9 +588,21 @@ func (q QwenIntl) SendPrompt(s *cdp.Session, prompt string) error {
 	return q.base.sendPromptWithMode(s, prompt, ensureQwenIntlImageMode, qwenIntlImageModeActive)
 }
 
+func (q QwenIntlWash) SendPrompt(s *cdp.Session, prompt string) error {
+	if err := q.QwenIntl.SendPrompt(s, prompt); err != nil {
+		return err
+	}
+	_, _ = s.Evaluate(fmt.Sprintf("window.__tulaiRememberIntlWash(%q)", prompt))
+	return nil
+}
+
 // WaitForResult 等待千问国际结果，断页重开时始终回到 https://chat.qwen.ai/c/<id>，不回退国内站。
 func (QwenIntl) WaitForResult(s *cdp.Session, timeout time.Duration) ([]Result, error) {
 	return waitForResultFor(s, provider.NameQwenIntl, timeout, nil)
+}
+
+func (QwenIntlWash) WaitForResult(s *cdp.Session, timeout time.Duration) ([]Result, error) {
+	return waitForResultFor(s, provider.NameQwenIntl, timeout, &washResultOptions{})
 }
 
 // FetchResultBytes 千问国际优先去掉 OSS 缩略图处理参数拉取原图，签名绑定参数时回退原始地址。

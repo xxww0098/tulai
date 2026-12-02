@@ -1061,13 +1061,19 @@ func (a *App) loadPlatformWorkspaceFromStore(platform string, s *store.Store) {
 		}
 	})
 	a.onPage(pageWash, func() {
-		if strings.TrimSpace(a.prompts) == "提取图中的商品主体，去掉所有文字、水印和背景装饰，纯白背景，保持主体形状、颜色和细节完全不变" ||
-			prompts.SameText(a.prompts, prompts.PreviousDefaultWashPrompt) {
-			a.prompts = defaultWashPromptFor(platform)
-		} else if platform == "豆包" && prompts.SameText(a.prompts, DefaultWashPrompt) {
-			a.prompts = defaultWashPromptFor(platform)
-		} else if platform == "豆包" && (prompts.SameText(a.prompts, prompts.LegacyDoubaoWashPrompt) || prompts.SameText(a.prompts, prompts.PreviousDoubaoWashPrompt) || prompts.SameText(a.prompts, prompts.ReviewedDoubaoWashPrompt) || prompts.SameText(a.prompts, prompts.PixelReviewDoubaoWashPrompt) || prompts.SameText(a.prompts, prompts.FrameReviewDoubaoWashPrompt) || prompts.SameText(a.prompts, prompts.WindowReviewDoubaoWashPrompt) || prompts.SameText(a.prompts, prompts.FullBleedDoubaoWashPrompt) || prompts.SameText(a.prompts, prompts.RatioDoubaoWashPrompt)) {
-			a.prompts = prompts.DoubaoWashPrompt
+		defaultPrompt := defaultWashPromptFor(platform)
+		switch strings.TrimSpace(a.prompts) {
+		case "提取图中的商品主体，去掉所有文字、水印和背景装饰，纯白背景，保持主体形状、颜色和细节完全不变", prompts.PreviousDefaultWashPrompt, prompts.PreviousSingleArtworkWashPrompt:
+			a.prompts = defaultPrompt
+		case DefaultWashPrompt:
+			a.prompts = defaultPrompt
+		case prompts.LegacyDoubaoWashPrompt, prompts.PreviousDoubaoWashPrompt,
+			prompts.ReviewedDoubaoWashPrompt, prompts.PixelReviewDoubaoWashPrompt, prompts.FrameReviewDoubaoWashPrompt,
+			prompts.WindowReviewDoubaoWashPrompt, prompts.FullBleedDoubaoWashPrompt, prompts.RatioDoubaoWashPrompt,
+			prompts.PreviousArtworkWashPrompt, prompts.PreviousEdgeWashPrompt, prompts.PreviousSideWashPrompt, prompts.DoubaoWashPrompt:
+			if platform == provider.NameDoubao || platform == provider.NameJimeng {
+				a.prompts = defaultPrompt
+			}
 		}
 		a.stageTab = s.GetInt(platformSettingKey(platform, "wash_stage"))
 		a.stagePicked = s.Get(platformSettingKey(platform, "wash_stage_picked")) == "1"

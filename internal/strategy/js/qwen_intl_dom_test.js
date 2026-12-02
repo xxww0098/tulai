@@ -318,6 +318,28 @@ async function run() {
     assert.strictEqual(genImg.loading, 'eager')
     assert.deepStrictEqual(Array.from(shot.images, (i) => i.url), ['https://cdn.qwenlm.ai/generated/fox-1.png'])
 
+    media.removeChild(grid)
+    const preview = el('div', { className: 'ant-image', attrs: { role: 'button' } })
+    const edited = el('img', { className: 'ant-image-img qwen-image', src: 'https://cdn.qwenlm.ai/generated/edited.png', naturalWidth: 806, naturalHeight: 450 })
+    edited.complete = true
+    preview.appendChild(edited)
+    media.appendChild(preview)
+    assert.strictEqual(ctx.__tulaiLiveImages().images.length, 0)
+    assert.deepStrictEqual(Array.from(ctx.__tulaiLiveImages(true).images, i => i.url), [edited.src])
+
+    location.href = 'https://chat.qwen.ai/c/new-chat'
+    ctx.__tulaiQwenChat = 'chat-response-message-pending'
+    ctx.__tulaiRememberIntlWash('draw a cute fox')
+    assert.strictEqual(ctx.__tulaiLiveImages().reason, 'off-chat')
+    assert.deepStrictEqual(Array.from(ctx.__tulaiLiveImages(true).images, i => i.url), [edited.src])
+    location.href = 'https://chat.qwen.ai/c/saved-wash-conversation'
+    assert.strictEqual(ctx.__tulaiLiveImages(true).images.length, 1)
+    location.href = 'https://chat.qwen.ai/c/another-conversation'
+    assert.strictEqual(ctx.__tulaiLiveImages(true).reason, 'off-chat')
+    location.href = 'https://chat.qwen.ai/c/saved-wash-conversation'
+    body.removeChild(userMsg)
+    assert.strictEqual(ctx.__tulaiLiveImages(true).reason, 'off-chat')
+
     // 绑定对话后若跳离当前对话，报告 off-chat
     ctx.__tulaiQwenURL = 'new-uuid-1'
     location.href = 'https://chat.qwen.ai/'
@@ -342,6 +364,7 @@ async function run() {
     container.appendChild(ta)
 
     let uploadItemClicked = false
+    let uploadAvailable = true
     const modeSelect = el('div', { className: 'mode-select' })
     modeSelect.appendChild(el('input', { id: 'filesUpload', attrs: { type: 'file', multiple: 'true' }, hidden: true }))
     const plusBtn = el('div', {
@@ -355,7 +378,7 @@ async function run() {
         }))
         menu.appendChild(el('div', {
           className: 'qwen-chat-v2-dropdown-menu-item',
-          text: 'Upload attachment Files, images, videos, audio',
+          text: uploadAvailable ? 'Upload attachment Files, images, videos, audio' : '上传附件\n不可用',
           onClick() {
             uploadItemClicked = true
             ctx.__tulaiChooserOpened = true
@@ -374,7 +397,7 @@ async function run() {
     assert.strictEqual(fileRow.childNodes.length, 0, '千问国际附件卡片应被 .icon-close 清理')
 
     // 验证上传入口走 + -> Upload attachment 菜单
-    const openRes = JSON.parse(await ctx.tulaiOpenUpload())
+    const openRes = JSON.parse(await ctx.tulaiOpenUpload(true))
     assert.strictEqual(openRes.opened, true)
     assert.strictEqual(uploadItemClicked, true, '必须点击弹出菜单里的 Upload attachment，不可把 .mode-select-open 误判为 directFileButton')
     assert.strictEqual(clicked[1], plusBtn)
@@ -390,6 +413,12 @@ async function run() {
     assert.strictEqual(openCoveredRes.opened, true, '推荐浮层遮挡 .mode-select-open 时应回退派发打开下拉菜单')
     assert.strictEqual(uploadItemClicked, true, '回退打开菜单后仍须点击 Upload attachment 触发文件选择器')
     ctx.tulaiClick = origClick
+
+    uploadAvailable = false
+    uploadItemClicked = false
+    await assert.rejects(ctx.tulaiOpenUpload(true), /上传附件.*不可用/)
+    assert.strictEqual(uploadItemClicked, false)
+    assert.ok(ctx.__tulaiUploadDiagnostic.includes('wash-upload-disabled'))
 
     // 验证英文额度/限流/审核提示识别
     const toast = el('div', { attrs: { role: 'alert' }, text: 'Not Enough Credits' })
