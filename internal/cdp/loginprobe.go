@@ -18,6 +18,8 @@ import (
 // 滑块、安全验证或 punish 页是 challenge，不算退出登录。
 // 地区限制页是 region，不算退出登录。连接断开时不关用户的标签页。
 const loginProbeJS = `(async function () {
+  var host = String(location.hostname || '').toLowerCase();
+  var qwenIntl = /(^|\.)qwen\.ai$/.test(host);
   function visible(el) {
     if (!el) return false;
     var r = el.getBoundingClientRect();
@@ -63,9 +65,9 @@ const loginProbeJS = `(async function () {
     return false;
   }
   function toLoginButton() {
-    var nodes = document.querySelectorAll('[data-testid="to_login_button"],.header-right-auth-button,[data-test-id="sidenav-error-action-link"],[data-test-id="sign-out-banner"],[class*="login-button-wrapper-"],[class*="login-action-shell-"],[class*="project-login-prompt-"]');
-    for (var i = 0; i < nodes.length; i++) if (visible(nodes[i])) return true;
-    return false;
+    // 千问国际登录后可能同时显示账号菜单和页头登录入口。
+    if (qwenIntl && signedIn()) return false;
+    return anyVisible('[data-testid="to_login_button"],.header-right-auth-button,[data-test-id="sidenav-error-action-link"],[data-test-id="sign-out-banner"],[class*="login-button-wrapper-"],[class*="login-action-shell-"],[class*="project-login-prompt-"]');
   }
   function passwordField() {
     var nodes = document.querySelectorAll('input[type="password"]');
@@ -91,8 +93,8 @@ const loginProbeJS = `(async function () {
     return false;
   }
   function signedIn() {
-    var h = String(location.hostname || '').toLowerCase();
-    if (/(^|\.)jimeng\.jianying\.com$/.test(h)) {
+    if (qwenIntl) return anyVisible('.user-menu-btn,.sidebar-user .user-profile-desktop,.sidebar-user .user-img');
+    if (/(^|\.)jimeng\.jianying\.com$/.test(host)) {
       if (anyVisible('[class*="login-button-wrapper-"],[class*="login-action-shell-"],[class*="project-login-prompt-"]')) return false;
       var avatar = document.querySelector('[data-main-frame-2026-avatar-action],[class*="avatar-action-"]');
       if (avatar && visible(avatar)) return true;
@@ -100,7 +102,7 @@ const loginProbeJS = `(async function () {
       if (credit && visible(credit) && /\d+/.test(String(credit.innerText || ''))) return true;
       return false;
     }
-    if (/(^|\.)gemini\.google\.com$/.test(h)) {
+    if (/(^|\.)gemini\.google\.com$/.test(host)) {
       if (document.querySelector('[gem-open-account-menu],a[href*="accounts.google.com/SignOutOptions"],[aria-label*="Google Account"],[aria-label*="Google 账号"],[aria-label*="Google 账户"],[aria-label*="Google 帳戶"],[aria-label*="Google 帳號"],a.gb_B[aria-label],a.gb_A[aria-label],[data-ogsr-up] a[aria-label]')) return true;
       var pic = document.querySelector('user-profile-picture img[src]');
       if (pic && visible(pic)) return true;
@@ -117,12 +119,12 @@ const loginProbeJS = `(async function () {
     var href = String(location.href || '');
     if (href.indexOf('_____tmd_____') >= 0 || href.indexOf('/punish') >= 0) return true;
     if (document.querySelector('#aliyunCaptcha-sliding-slider,[class*="baxia-dialog"],iframe[src*="punish"],iframe[src*="captcha"]')) return true;
+    if (anyVisible('#vc_captcha_box .vc-captcha-verify:not(.hide),.vc-captcha-verify:not(.hide),#captcha_verify_image')) return true;
     var body = String((document.body && document.body.innerText) || '').slice(0, 1200);
-    return /安全验证|滑动验证|拖动滑块|请按住滑块|请完成下方验证|Please complete .* verification|Slide to verify|Security Verification/i.test(body);
+    return /安全验证|滑动验证|拖动滑块|请按住滑块|请完成下方验证|请选择所有符合上文描述的图片|图片加载失败，请刷新重试或换个网络|Please complete .* verification|Slide to verify|Security Verification/i.test(body);
   }
   var href = String(location.href || '');
   if (href.indexOf('/security/doubao-region-ban') >= 0 || href.indexOf('qianwen-region-ban') >= 0 || href.indexOf('tongyi-region-ban') >= 0 || href.indexOf('qwen-region-ban') >= 0 || href.indexOf('gemini-region-ban') >= 0 || href.indexOf('gemini.google.com/unsupported') >= 0 || href.indexOf('jimeng-region-ban') >= 0) return {state:'region'};
-  var host = String(location.hostname || '').toLowerCase();
   if (/(^|\.)accounts\.google\.com$/.test(host)) return {state:'out', evidence:'google_accounts'};
   if (/qianwen|tongyi|qwen|gemini\.google\.com|jimeng\.jianying\.com/i.test(host)) {
     var top = String((document.body && document.body.innerText) || '').slice(0, 800);
@@ -130,7 +132,7 @@ const loginProbeJS = `(async function () {
   }
   if (challenge()) return {state:'challenge', evidence:'challenge'};
   if (generating()) return {state:'unknown', evidence:'generating'};
-  var hasComposer = composer();
+  var hasComposer = !qwenIntl && composer();
   // 退出必须有正面证据：登录层、密码框，或明确的登录按钮且页面上没有已登录痕迹。
   // 生成中途闪一下「登录」不能把正在出图的账号打成未登录。
   if (loginDialog() || passwordField()) return {state:'out', evidence:'login_dialog'};
@@ -463,7 +465,9 @@ const accountUsernameJS = `(async function () {
   } else if (/(^|\.)jimeng\.jianying\.com$/.test(host)) {
     username = (await fromJimengAPI()) || fromJimengDOM() || fromGenericSidebar();
   } else if (/(^|\.)qwen\.ai$/.test(host)) {
-    username = fromQwenIntlDOM() || fromQwenGlobal() || fromGenericSidebar();
+    if ((await ` + loginProbeJS + `).state === 'in') {
+      username = fromQwenIntlDOM() || fromQwenGlobal() || fromGenericSidebar();
+    }
   } else if (/(qianwen|tongyi|qwen)/i.test(host)) {
     username = fromQwenDOM() || fromQwenGlobal() || fromGenericSidebar();
   } else if (/(^|\.)gemini\.google\.com$/.test(host)) {
@@ -475,10 +479,7 @@ const accountUsernameJS = `(async function () {
 })()`
 
 type loginProbeResult struct {
-	State string `json:"state"`
-}
-
-type accountUsernameResult struct {
+	State    string `json:"state"`
 	Username string `json:"username"`
 }
 
@@ -511,7 +512,7 @@ func SanitizeAccountUsername(raw string) string {
 		b.WriteRune(r)
 		space = false
 	}
-	s := strings.TrimSpace(b.String())
+	s := strings.TrimSpace(googleAccountLabelName(strings.TrimSpace(b.String())))
 	if s == "" || utf8.RuneCountInString(s) > 48 {
 		return ""
 	}
@@ -521,8 +522,6 @@ func SanitizeAccountUsername(raw string) string {
 	return s
 }
 
-// ProbeLogin 附着到已经打开的页面，读一次登录状态，然后只断开调试连接。
-// endpoint 可以是浏览器的 WebSocket 地址，或 http://127.0.0.1:端口。
 // RegionBlocked 是地区限制页。向导应提示去设置代理，而不是继续等扫码。
 const RegionBlocked = "region"
 
@@ -531,65 +530,95 @@ func RegionBlockedURL(raw string) bool {
 	return provider.IsRegionBlockedURL(raw)
 }
 
-// 返回 in、out、challenge、region 或 unknown。没有页面时返回 unknown，方便继续等。
-func ProbeLogin(ctx context.Context, endpoint string) (string, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
-	defer cancel()
-	conn, err := DialSlider(ctx, endpoint)
+// ProbeLogin 只在账号所属站点确认登录。授权页仍可报告未登录或需要验证。
+func ProbeLogin(ctx context.Context, endpoint, home string) (string, error) {
+	result, err := probeLoginPages(ctx, endpoint, home, loginProbeJS, 8*time.Second)
 	if err != nil {
-		return "", err
-	}
-	defer conn.Close()
-	targets, err := conn.targets(ctx)
-	if err != nil {
-		return "", err
-	}
-	id, ok := pickLoginTarget(targets)
-	if !ok {
-		return "unknown", nil
-	}
-	if RegionBlockedURL(targetURL(targets, id)) {
-		return RegionBlocked, nil
-	}
-	var result loginProbeResult
-	if err := conn.evalJSON(ctx, id, loginProbeJS, &result, true, true); err != nil {
 		return "", err
 	}
 	return NormalizeLoginState(result.State), nil
 }
 
-// ProbeAccountUsername 附着到已经打开的平台页面，读取当前已登录账号的用户名。
-// 未识别到用户名时返回空串和 nil，不关闭标签页。
-func ProbeAccountUsername(ctx context.Context, endpoint string) (string, error) {
+// ProbeAccountUsername 只从账号所属站点读取用户名。
+func ProbeAccountUsername(ctx context.Context, endpoint, home string) (string, error) {
+	result, err := probeLoginPages(ctx, endpoint, home, accountUsernameJS, 6*time.Second)
+	return SanitizeAccountUsername(result.Username), err
+}
+
+func probeLoginPages(ctx context.Context, endpoint, home, script string, timeout time.Duration) (loginProbeResult, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	conn, err := DialSlider(ctx, endpoint)
 	if err != nil {
-		return "", err
+		return loginProbeResult{}, err
 	}
 	defer conn.Close()
 	targets, err := conn.targets(ctx)
 	if err != nil {
-		return "", err
+		return loginProbeResult{}, err
 	}
-	id, ok := pickLoginTarget(targets)
-	if !ok {
-		return "", nil
+	var fallback loginProbeResult
+	var lastErr error
+	var otherPages []sliderTarget
+	for _, page := range targets {
+		if page.Type != "page" || page.ID == "" {
+			continue
+		}
+		if !accountLoginURL(page.URL, home) {
+			otherPages = append(otherPages, page)
+			continue
+		}
+		if RegionBlockedURL(page.URL) {
+			return loginProbeResult{State: RegionBlocked}, nil
+		}
+		result, err := conn.readLoginTarget(ctx, page.ID, home, script)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		switch result.State {
+		case "in", "challenge", RegionBlocked:
+			return result, nil
+		case "out":
+			fallback = result
+		}
+		if result.Username != "" {
+			return result, nil
+		}
 	}
-	if RegionBlockedURL(targetURL(targets, id)) {
-		return "", nil
+	if lastErr == nil && fallback.State == "" && script == loginProbeJS {
+		if id, ok := pickLoginTarget(otherPages); ok {
+			return conn.readLoginTarget(ctx, id, home, script)
+		}
 	}
-	var result accountUsernameResult
-	if err := conn.evalJSON(ctx, id, accountUsernameJS, &result, true, true); err != nil {
-		return "", err
+	return fallback, lastErr
+}
+
+func (c *SliderConn) readLoginTarget(ctx context.Context, id, home, script string) (loginProbeResult, error) {
+	// 枚举标签后可能已跳到 OAuth 页，页面地址和探测结果必须来自同一份文档。
+	var page struct {
+		loginProbeResult
+		Origin string `json:"origin"`
 	}
-	return SanitizeAccountUsername(result.Username), nil
+	err := c.evalJSON(ctx, id, `(async () => ({origin: location.origin, ...await `+script+`}))()`, &page, true, true)
+	if !accountLoginURL(page.Origin, home) {
+		page.Username = ""
+		if page.State == "in" {
+			page.State = "unknown"
+		}
+	}
+	return page.loginProbeResult, err
+}
+
+func accountLoginURL(raw, home string) bool {
+	if !landed(raw, home) {
+		return false
+	}
+	site, known := provider.ByURL(home)
+	return !known || site.MatchesHost(hostOf(raw))
 }
 
 func targetURL(list []sliderTarget, id string) string {

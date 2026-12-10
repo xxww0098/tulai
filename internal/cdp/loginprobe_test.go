@@ -171,6 +171,27 @@ func TestSanitizeAccountUsername(t *testing.T) {
 	}
 }
 
+func TestSanitizeAccountUsernameParsesGoogleAccountLabel(t *testing.T) {
+	longName := strings.Repeat("字", 40)
+	cases := []struct{ raw, want string }{
+		{"Google 账号：wei xie (xiewei0098@gmail.com)", "wei xie"},
+		{"Google Account: Alice Wang\n(alice@gmail.com)", "Alice Wang"},
+		{"Google 帳戶：(bob@gmail.com)", "bob@gmail.com"},
+		{"Google 账号： 谢威", "谢威"},
+		{"Google 账号：", ""},
+		{"Google 账号帮助中心", "Google 账号帮助中心"},
+		{"Google 账号：" + longName + " (" + strings.Repeat("a", 30) + "@gmail.com)", longName},
+	}
+	for _, tc := range cases {
+		if got := SanitizeAccountUsername(tc.raw); got != tc.want {
+			t.Errorf("SanitizeAccountUsername(%q) = %q, want %q", tc.raw, got, tc.want)
+		}
+	}
+	if !IsGoogleAccountLabel("Google 账号：wei xie (xiewei0098@gmail.com)") || IsGoogleAccountLabel("wei xie") || IsGoogleAccountLabel("Google 账号帮助中心") {
+		t.Fatal("IsGoogleAccountLabel misclassified")
+	}
+}
+
 func TestAccountUsernameScriptAnchors(t *testing.T) {
 	for _, needle := range []string{
 		"data-sidebar-footer-account-menu",
@@ -197,7 +218,7 @@ func TestAccountUsernameScriptAnchors(t *testing.T) {
 	}
 }
 
-func TestLoginProbeJSGeminiEdgeCases(t *testing.T) {
+func TestLoginProbeJSGeminiAndQwenIntl(t *testing.T) {
 	nodeBin, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node not available in PATH")
@@ -288,6 +309,22 @@ async function runCase(cfg) {
         'button': [makeEl({ text: 'Sign in' })],
       },
     }),
+    qwenGuest: await runCase({
+      hostname: 'chat.qwen.ai', href: 'https://chat.qwen.ai/',
+      selectors: { 'textarea': [makeEl()], '[class*="avatar"]': [makeEl()] },
+    }),
+    qwenSignedIn: await runCase({
+      hostname: 'chat.qwen.ai', href: 'https://chat.qwen.ai/',
+      selectors: { '.user-menu-btn': [makeEl()], '.header-right-auth-button': [makeEl()] },
+    }),
+    qwenLoggedOut: await runCase({
+      hostname: 'chat.qwen.ai', href: 'https://chat.qwen.ai/',
+      selectors: { 'textarea': [makeEl()], '.header-right-auth-button': [makeEl()], '.user-menu-btn': [makeEl({ disp: 'none' })] },
+    }),
+    qwenLoginDialog: await runCase({
+      hostname: 'chat.qwen.ai', href: 'https://chat.qwen.ai/',
+      selectors: { '.user-menu-btn': [makeEl()], '[role="dialog"]': [makeEl({ text: 'Continue with Google' })] },
+    }),
   };
   process.stdout.write(JSON.stringify(results));
 })().catch((err) => { console.error(err); process.exit(1); });
@@ -321,6 +358,11 @@ async function runCase(cfg) {
 	}
 	if got["loggedOutStillLoading"].State != "unknown" {
 		t.Fatalf("logged-out interactive Gemini got %+v, want unknown", got["loggedOutStillLoading"])
+	}
+	for name, want := range map[string]string{"qwenGuest": "unknown", "qwenSignedIn": "in", "qwenLoggedOut": "out", "qwenLoginDialog": "out"} {
+		if state := got[name].State; state != want {
+			t.Errorf("%s = %q, want %q", name, state, want)
+		}
 	}
 }
 
@@ -428,5 +470,109 @@ async function runCase(cfg) {
 	}
 	if got["activelyGenerating"].State != "unknown" || got["activelyGenerating"].Evidence != "generating" {
 		t.Fatalf("generating jimeng got %+v, want unknown/generating", got["activelyGenerating"])
+	}
+}
+
+func TestLoginProbeJSDoubaoByteDanceCaptchaEdgeCases(t *testing.T) {
+	nodeBin, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not available in PATH")
+	}
+	scriptJSON, err := json.Marshal(loginProbeJS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	harness := `
+const vm = require('vm');
+const probeSrc = ` + string(scriptJSON) + `;
+
+function makeEl(opts) {
+  const o = Object.assign({ w: 40, h: 20, vis: 'visible', disp: 'block', opacity: '1', text: '', disabled: false, attrs: {} }, opts || {});
+  return {
+    innerText: o.text,
+    disabled: o.disabled,
+    getBoundingClientRect: () => ({ width: o.w, height: o.h }),
+    getAttribute: (k) => (k in o.attrs ? o.attrs[k] : null),
+    _style: { visibility: o.vis, display: o.disp, opacity: o.opacity },
+  };
+}
+
+async function runCase(cfg) {
+  const map = cfg.selectors || {};
+  const ctx = {
+    location: { href: 'https://www.doubao.com/chat/', hostname: 'www.doubao.com' },
+    window: {},
+    getComputedStyle: (el) => el._style || { visibility: 'visible', display: 'block', opacity: '1' },
+    document: {
+      readyState: 'complete',
+      body: { innerText: cfg.bodyText || '' },
+      querySelector: (sel) => {
+        const parts = String(sel || '').split(',').map((s) => s.trim());
+        for (const [k, list] of Object.entries(map)) {
+          if (parts.includes(k) && list.length > 0) return list[0];
+        }
+        return null;
+      },
+      querySelectorAll: (sel) => {
+        const parts = String(sel || '').split(',').map((s) => s.trim());
+        const out = [];
+        for (const [k, list] of Object.entries(map)) {
+          if (parts.includes(k)) out.push(...list);
+        }
+        return out;
+      },
+    },
+  };
+  return await vm.runInNewContext(probeSrc, ctx);
+}
+
+(async () => {
+  const results = {
+    visibleVcCaptchaWithComposer: await runCase({
+      selectors: {
+        'textarea,[contenteditable="true"],input[type="text"]': [makeEl({ w: 400, h: 40 })],
+        '[contenteditable="true"]': [makeEl({ w: 400, h: 40 })],
+        '.vc-captcha-verify:not(.hide)': [makeEl({ w: 340, h: 420 })],
+      },
+    }),
+    semanticReasoning5202BodyTextWithComposer: await runCase({
+      bodyText: '属于动物的\n请选择所有符合上文描述的图片，并拖拽到下方\n图片加载失败，请刷新重试或换个网络[5202]',
+      selectors: {
+        '[contenteditable="true"]': [makeEl({ w: 400, h: 40 })],
+      },
+    }),
+    hiddenVcCaptchaWithComposer: await runCase({
+      selectors: {
+        '[contenteditable="true"]': [makeEl({ w: 400, h: 40 })],
+        '.vc-captcha-verify:not(.hide)': [makeEl({ w: 0, h: 0, disp: 'none' })],
+      },
+    }),
+  };
+  process.stdout.write(JSON.stringify(results));
+})().catch((err) => { console.error(err); process.exit(1); });
+`
+	harnessPath := filepath.Join(t.TempDir(), "doubao_captcha_probe_harness.cjs")
+	if err := os.WriteFile(harnessPath, []byte(harness), 0o600); err != nil {
+		t.Fatalf("write node harness: %v", err)
+	}
+	out, err := exec.Command(nodeBin, harnessPath).CombinedOutput()
+	if err != nil {
+		t.Fatalf("node harness failed: %v\n%s", err, string(out))
+	}
+	var got map[string]struct {
+		State    string `json:"state"`
+		Evidence string `json:"evidence"`
+	}
+	if err := json.Unmarshal(out, &got); err != nil {
+		t.Fatalf("unmarshal: %v\n%s", err, string(out))
+	}
+	if got["visibleVcCaptchaWithComposer"].State != "challenge" {
+		t.Fatalf("visible vc-captcha with composer got %+v, want challenge", got["visibleVcCaptchaWithComposer"])
+	}
+	if got["semanticReasoning5202BodyTextWithComposer"].State != "challenge" {
+		t.Fatalf("5202 semantic_reasoning text with composer got %+v, want challenge", got["semanticReasoning5202BodyTextWithComposer"])
+	}
+	if got["hiddenVcCaptchaWithComposer"].State != "in" {
+		t.Fatalf("hidden vc-captcha with composer got %+v, want in", got["hiddenVcCaptchaWithComposer"])
 	}
 }

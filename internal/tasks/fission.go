@@ -3,18 +3,32 @@ package tasks
 import (
 	"fmt"
 	"math/bits"
+	"path/filepath"
 
 	"github.com/xxww0098/tulai/internal/dedup"
+	"github.com/xxww0098/tulai/internal/prompts"
 )
 
-func fissionTooSimilar(a, b uint64) bool {
-	// 63 位中至少 26 位不同，才不超过 60%。
-	return bits.OnesCount64(a^b) < 26
+// fissionMinDistance：63 位 pHash 中至少这么多位不同（相似度约 74.6% 及以下）才算通过，
+// 也就是相似度超过 75% 的才标为需核对。实测同一母图裂变出的、构图明显不同的图两两相似度
+// 在 36%～62% 之间，60% 的旧门槛约每 7 对误标 1 对；这里只拦接近复制的结果。
+const fissionMinDistance = 16
+
+func validFissionCount(n int) bool {
+	return n >= prompts.FissionMinCount && n <= prompts.FissionMaxCount
 }
 
-// ReviewFissionResults 按 63 位 pHash 两两检查成功结果。fresh 为本轮
-// 重试的任务；先保留此前通过检查的结果，再检查新结果。
-// pHash 只衡量低频视觉结构，并不代表语义相似度。
+func fissionTooSimilar(a, b uint64) bool {
+	return bits.OnesCount64(a^b) < fissionMinDistance
+}
+
+func fissionSimilarity(a, b uint64) float64 {
+	return 100 * float64(63-bits.OnesCount64(a^b)) / 63
+}
+
+// ReviewFissionResults 按 63 位 pHash 检查成功结果：每张先与母图比，再与其他结果两两比。
+// fresh 为本轮重试的任务；先保留此前通过检查的结果，再检查新结果。
+// 母图读不出或近乎纯色时跳过母图比较。pHash 只衡量低频视觉结构，并不代表语义相似度。
 func ReviewFissionResults(items, fresh []Task) []Task {
 	out := append([]Task(nil), items...)
 	retried := make(map[int]bool, len(fresh))
@@ -39,6 +53,22 @@ func ReviewFissionResults(items, fresh []Task) []Task {
 		sig   dedup.Signature
 	}
 	var accepted []checked
+	mothers := map[string]*dedup.Signature{}
+	motherOf := func(task *Task) *dedup.Signature {
+		if len(task.Images) != 1 {
+			return nil
+		}
+		path := task.Images[0]
+		if sig, ok := mothers[path]; ok {
+			return sig
+		}
+		var out *dedup.Signature
+		if sig, err := dedup.PerceptualHashFile(path); err == nil && !sig.Flat {
+			out = &sig
+		}
+		mothers[path] = out
+		return out
+	}
 	for _, i := range order {
 		task := &out[i]
 		if task.Status != StatusSuccess {
@@ -55,11 +85,16 @@ func ReviewFissionResults(items, fresh []Task) []Task {
 			task.Error = "裂变相似度检查失败：无法读取结果图片"
 			continue
 		}
+		if mother := motherOf(task); mother != nil && !sig.Flat && fissionTooSimilar(sig.Hash, mother.Hash) {
+			task.Status = StatusNeedsReview
+			task.Error = fmt.Sprintf("裂变相似度 %.1f%%，与母图超过 75%%（pHash）", fissionSimilarity(sig.Hash, mother.Hash))
+			continue
+		}
 		for _, prior := range accepted {
-			distance := bits.OnesCount64(sig.Hash ^ prior.sig.Hash)
 			if fissionTooSimilar(sig.Hash, prior.sig.Hash) {
 				task.Status = StatusNeedsReview
-				task.Error = fmt.Sprintf("裂变相似度 %.1f%%，与第 %d 张超过 60%%（pHash）", 100*float64(63-distance)/63, out[prior.index].Index)
+				peer := out[prior.index]
+				task.Error = fmt.Sprintf("裂变相似度 %.1f%%，与方向 %d（%s）超过 75%%（pHash）", fissionSimilarity(sig.Hash, prior.sig.Hash), peer.Index, filepath.Base(peer.Results[0]))
 				break
 			}
 		}
@@ -76,7 +111,7 @@ type fissionCandidate struct {
 }
 
 // pickBestFissionCandidate 在多候选结果中选出与已接受裂变结果（以及母图）视觉结构差异最大的一张，
-// 优先非平坦有效图且满足与所有已保存结果 pHash 距离 >= 26（相似度 <= 60%），无先验哈希时按距离母图更远择优。
+// 优先非平坦有效图且与所有已保存结果、母图的 pHash 距离都 >= fissionMinDistance，无先验哈希时按距离母图更远择优。
 func pickBestFissionCandidate(candidates []fissionCandidate, priorHashes []uint64, motherSig *dedup.Signature) int {
 	if len(candidates) == 0 {
 		return -1
@@ -102,11 +137,11 @@ func pickBestFissionCandidate(candidates []fissionCandidate, priorHashes []uint6
 				}
 			}
 		}
-		pass := valid && (!hasPrior || minPrior >= 26)
 		motherDist := 0
 		if hasMother && valid {
 			motherDist = bits.OnesCount64(c.sig.Hash ^ motherSig.Hash)
 		}
+		pass := valid && (!hasPrior || minPrior >= fissionMinDistance) && (!hasMother || motherDist >= fissionMinDistance)
 		if pos == 0 ||
 			(valid && !bestValid) ||
 			(valid == bestValid && pass && !bestPass) ||

@@ -12,6 +12,7 @@ type PageView struct {
 	conn    *SliderConn
 	target  string
 	session string
+	home    string
 	pressed *PageInput
 }
 
@@ -67,7 +68,7 @@ func AttachPageView(ctx context.Context, endpoint, home string) (*PageView, erro
 		conn.Close()
 		return nil, err
 	}
-	return &PageView{conn: conn, target: id, session: session}, nil
+	return &PageView{conn: conn, target: id, session: session, home: home}, nil
 }
 
 func (v *PageView) Close() {
@@ -100,14 +101,12 @@ func (v *PageView) Frame(ctx context.Context) (PageFrame, error) {
 }
 
 func (v *PageView) LoginState(ctx context.Context) (string, error) {
-	var result loginProbeResult
-	err := v.conn.evalJSON(ctx, v.target, loginProbeJS, &result, true, true)
+	result, err := v.conn.readLoginTarget(ctx, v.target, v.home, loginProbeJS)
 	return NormalizeLoginState(result.State), err
 }
 
 func (v *PageView) AccountUsername(ctx context.Context) (string, error) {
-	var result accountUsernameResult
-	err := v.conn.evalJSON(ctx, v.target, accountUsernameJS, &result, true, true)
+	result, err := v.conn.readLoginTarget(ctx, v.target, v.home, accountUsernameJS)
 	return SanitizeAccountUsername(result.Username), err
 }
 

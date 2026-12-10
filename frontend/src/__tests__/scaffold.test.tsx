@@ -509,4 +509,65 @@ describe("App shell contracts", () => {
       openSpy.mockRestore();
     }
   });
+
+  it("renders standalone window and reload controls plus headless verify tip in BrowserDrawer", () => {
+    const standaloneSpy = vi.spyOn(Browser, "openBrowserStandalone").mockResolvedValue(undefined);
+    const inputSpy = vi.spyOn(Browser, "sendBrowserDrawerInput").mockResolvedValue(true);
+    try {
+      act(() => {
+        useAppStore.setState((st) => ({
+          browserDrawer: {
+            ...st.browserDrawer,
+            open: true,
+            accountId: 18,
+            name: "MM",
+            platform: "豆包",
+            loading: false,
+            manual: true,
+            awaitingVerify: true,
+            headless: true,
+            canOpenStandalone: true,
+          },
+        }));
+      });
+
+      const { rerender } = render(<App />);
+
+      const standaloneBtn = screen.getByTestId("browser-drawer-standalone");
+      expect(standaloneBtn).toHaveTextContent("独立窗口");
+      expect(standaloneBtn).not.toBeDisabled();
+      fireEvent.click(standaloneBtn);
+      expect(standaloneSpy).toHaveBeenCalledWith(18);
+
+      const reloadBtn = screen.getByTestId("browser-drawer-reload");
+      expect(reloadBtn).not.toBeDisabled();
+      fireEvent.click(reloadBtn);
+      expect(inputSpy).toHaveBeenCalledWith({ kind: "reload" });
+
+      expect(screen.getByTestId("browser-drawer-verify-banner")).toHaveTextContent(
+        "若验证码图片加载失败，可点右上角「独立窗口」处理",
+      );
+
+      act(() => {
+        useAppStore.setState((st) => ({
+          browserDrawer: {
+            ...st.browserDrawer,
+            headless: false,
+            canOpenStandalone: false,
+          },
+        }));
+      });
+      rerender(<App />);
+
+      const disabledStandalone = screen.getByTestId("browser-drawer-standalone");
+      expect(disabledStandalone).toHaveTextContent("切到窗口");
+      expect(disabledStandalone).toBeDisabled();
+      expect(screen.getByTestId("browser-drawer-verify-banner")).not.toHaveTextContent(
+        "若验证码图片加载失败",
+      );
+    } finally {
+      standaloneSpy.mockRestore();
+      inputSpy.mockRestore();
+    }
+  });
 });

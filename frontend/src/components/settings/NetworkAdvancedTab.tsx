@@ -11,6 +11,7 @@ import { formatBytes, normalizeInstallProgress } from "@/lib/browserRuntime";
 import { Browser, invokeIpc, isMyGoRuntime } from "@/lib/ipc";
 import type { BrowserRuntimeUpdateDTO } from "@/mygo";
 import { refreshBrowser, type BrowserStateDTO, type SettingsStateDTO } from "@/store";
+import { McpServiceCard } from "./McpServiceCard";
 import { SyncedSettingInput, type FlushRegistrar } from "./SyncedSettingInput";
 
 // Exact Go backend contract (`internal/ui/bridge_settings.go:201`): "free" | "custom" | "ikunocr"
@@ -316,6 +317,8 @@ export function NetworkAdvancedTab({
           ) : null}
         </div>
       </BentoCard>
+
+      <McpServiceCard st={st} commitSetting={commitSetting} registerFlush={registerFlush} />
     </div>
   );
 }

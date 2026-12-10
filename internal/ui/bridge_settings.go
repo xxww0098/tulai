@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/xxww0098/tulai/internal/logging"
+	"github.com/xxww0098/tulai/internal/mcpserver"
 	"github.com/xxww0098/tulai/internal/provider"
 	"github.com/xxww0098/tulai/internal/tasks"
 )
@@ -65,6 +66,13 @@ type SettingsStateDTO struct {
 	UpdateErr          string `json:"updateErr"`
 	UpdateNotice       string `json:"updateNotice"`
 	DotMatrixEffect    string `json:"dotMatrixEffect"`
+	McpEnabled         bool   `json:"mcpEnabled"`
+	McpPort            int    `json:"mcpPort"`
+	McpURL             string `json:"mcpUrl"`
+	McpToken           string `json:"mcpToken"`
+	McpStatus          string `json:"mcpStatus"`
+	McpError           string `json:"mcpError"`
+	McpConfig          string `json:"mcpConfig"`
 }
 
 func (a *App) buildProviderSettingsDTO() map[string]ProviderSettingDTO {
@@ -138,6 +146,13 @@ func (s *SettingsService) GetSettingsState(ctx context.Context) SettingsStateDTO
 			UpdateErr:          a.updateErr,
 			UpdateNotice:       a.updateNotice,
 			DotMatrixEffect:    a.resolvedDotMatrixEffect(),
+			McpEnabled:         a.mcp.enabled,
+			McpPort:            a.mcp.port,
+			McpURL:             mcpserver.URL(a.mcp.port),
+			McpToken:           a.mcp.token,
+			McpStatus:          a.mcpStatusLabel(),
+			McpError:           a.mcp.err,
+			McpConfig:          a.mcpClientConfig(),
 		}
 	})
 	if err != nil {
@@ -170,6 +185,10 @@ func (a *App) setProviderSetting(spec provider.Spec, kind provider.SettingKind, 
 }
 
 func (a *App) setSettingFieldInternal(field, value string) {
+	if a.setMCPField(field, value) {
+		a.emit("settings")
+		return
+	}
 	emitBrowsers := false
 	switch field {
 	case "tab":

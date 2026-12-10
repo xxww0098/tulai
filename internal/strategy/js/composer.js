@@ -368,6 +368,17 @@
 
   function fileCount() { return document.querySelectorAll('input[type=file]').length; }
 
+  // Gemini「上传和工具」菜单里的「上传文件」项：新版 gem-menu-item 或旧版本地上传按钮。
+  function geminiUploadItem(panel) {
+    if (!panel || !panel.querySelectorAll) return null;
+    return Array.from(panel.querySelectorAll('gem-menu-item[role="menuitem"],gem-menu-item,button[data-test-id="local-images-files-uploader-button"]')).find(function (el) {
+      if (!visible(el) || isDisabledItem(el)) return false;
+      if (el.closest && el.closest('.hidden-uploader')) return false;
+      if (el.querySelector && el.querySelector('mat-icon[fonticon="attach_file"],mat-icon[data-mat-icon-name="attach_file"]')) return true;
+      return /^(?:上传文件|上传图片|Upload files?|Upload images?)$/i.test(normText(el));
+    }) || null;
+  }
+
   function attachmentScope(comp, uploadEntry) {
     var surface = comp.closest('[data-testid="dreamina.generator"]') || comp.closest('.guidance-input-surface') || comp.closest('.message-input-container') || comp.closest('input-area-v2') || comp.closest('input-container');
     if (surface && (!uploadEntry || surface.contains(uploadEntry))) return surface;
@@ -424,7 +435,7 @@
     var comp = findComposer(), log = [];
     window.__tulaiUploadDiagnostic = log;
     if (!comp) throw new Error('未找到输入框');
-    var entry = null, directFileButton = false;
+    var entry = null, directFileButton = false, geminiEntry = false;
     for (var scope = comp.parentElement; scope && scope !== document.body; scope = scope.parentElement) {
       var exact = scope.querySelector('button[data-testid="upload_file_button"]');
       if (visible(exact)) { entry = exact; break; }
@@ -444,6 +455,7 @@
       if (visible(gemBtn)) {
         entry = gemBtn;
         directFileButton = false;
+        geminiEntry = true;
         break;
       }
     }
@@ -610,12 +622,7 @@
               }
             }
             if (retryPanel && !window.__tulaiChooserOpened) {
-              var retryGem = Array.from(retryPanel.querySelectorAll('gem-menu-item[role="menuitem"],gem-menu-item,button[data-test-id="local-images-files-uploader-button"]')).find(function (el) {
-                if (!visible(el) || isDisabledItem(el)) return false;
-                if (el.closest && el.closest('.hidden-uploader')) return false;
-                if (el.querySelector && el.querySelector('mat-icon[fonticon="attach_file"],mat-icon[data-mat-icon-name="attach_file"]')) return true;
-                return /^(?:上传文件|上传图片|Upload files?|Upload images?)$/i.test(normText(el));
-              });
+              var retryGem = geminiUploadItem(retryPanel);
               if (retryGem) {
                 log.push('menu-item=gemini-menu-upload-after-consent');
                 await clickEl(retryGem);
@@ -623,6 +630,29 @@
             }
           }
         }
+      }
+      // Gemini 页面刚加载时「上传和工具」菜单可能晚于 1.8 秒才出现，或首次展开时缺少上传项。
+      // 没点到上传项就不会弹文件选择窗口，收起菜单重开一次；仍找不到时立即报错，不让驱动空等 25 秒。
+      if (geminiEntry && !menuClicked && !window.__tulaiChooserOpened) {
+        log.push('menu-retry=gemini');
+        try { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); } catch (e) {}
+        await sleep(150);
+        await waitClosingMenus(400);
+        var reopenSeen = new Set(Array.from(document.querySelectorAll('[role=menu],[role=listbox],[role=dialog],[data-radix-popper-content-wrapper],[popover],.qwen-chat-v2-dropdown-menu-popup,.mat-mdc-menu-panel')).filter(visible));
+        if (visible(entry) && await openUploadEntry(entry, false, log)) {
+          for (var reopenUntil = Date.now() + 3000; Date.now() < reopenUntil && !window.__tulaiChooserOpened;) {
+            var reopenPanel = findUploadPanel(comp, reopenSeen);
+            var reopenItem = reopenPanel && geminiUploadItem(reopenPanel);
+            if (reopenItem) {
+              log.push('menu-item=gemini-menu-upload-reopen');
+              if (!await clickEl(reopenItem)) throw new Error('点击上传菜单失败');
+              menuClicked = true;
+              break;
+            }
+            await sleep(40);
+          }
+        }
+        if (!menuClicked && !window.__tulaiChooserOpened) throw new Error('Gemini 上传菜单里没有找到「上传文件」');
       }
       return JSON.stringify({ opened: true });
     } finally {

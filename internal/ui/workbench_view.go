@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/xxww0098/tulai/internal/browser"
+	"github.com/xxww0098/tulai/internal/prompts"
 	"github.com/xxww0098/tulai/internal/provider"
 	"github.com/xxww0098/tulai/internal/store"
 	"github.com/xxww0098/tulai/internal/tasks"
@@ -37,12 +38,15 @@ func emptyWorkbenchState() WorkbenchStateDTO {
 		ConcurrencyMax:    tasks.PlatformInFlight,
 		GalleryItems:      []SourceItemDTO{},
 		RepeatCount:       1,
+		FissionCount:      prompts.DefaultFissionCount,
 		ImagePromptMode:   "unified",
 	}
 }
 
 func (a *App) buildWorkbenchStartLabel(canStart bool, plannedTasks int) string {
 	switch {
+	case a.mcpRunning():
+		return "停止 MCP 任务"
 	case a.running:
 		return "停止任务"
 	case a.washing():
@@ -506,6 +510,8 @@ func (a *App) buildWorkbenchState() WorkbenchStateDTO {
 		CanUndoRewash:         canUndoRewash,
 		RewashUndoCount:       rewashUndoCount,
 		RepeatCount:           a.currentRepeatCount(),
+		FissionCount:          prompts.ClampFissionCount(a.fissionCount),
+		FissionKeepStyle:      a.fissionKeepStyle,
 		ImagePromptMode:       normalizeImagePromptMode(a.imagePromptMode),
 		PlannedTasks:          plannedTasks,
 		PromptUnitCount:       promptUnitCount,

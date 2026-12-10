@@ -672,7 +672,7 @@ type statusPollConfig[T any] struct {
 	resolveName      func(context.Context, string, *T) string
 }
 
-func pollProviderStatus[T any](ctx context.Context, endpoint string, cfg statusPollConfig[T]) (T, string, error) {
+func pollProviderStatus[T any](ctx context.Context, endpoint, home string, cfg statusPollConfig[T]) (T, string, error) {
 	var zero T
 	startedAt := time.Now()
 	deadline := startedAt.Add(cfg.budget)
@@ -704,7 +704,7 @@ func pollProviderStatus[T any](ctx context.Context, endpoint string, cfg statusP
 			scraped = cfg.resolveName(ctx, endpoint, &st)
 		} else {
 			nameCtx, nameCancel := context.WithTimeout(ctx, 4*time.Second)
-			if name, nErr := cdp.ProbeAccountUsername(nameCtx, endpoint); nErr == nil {
+			if name, nErr := cdp.ProbeAccountUsername(nameCtx, endpoint, home); nErr == nil {
 				scraped = cdp.SanitizeAccountUsername(name)
 			}
 			nameCancel()
@@ -717,7 +717,7 @@ func pollProviderStatus[T any](ctx context.Context, endpoint string, cfg statusP
 			return zero, "", ctx.Err()
 		}
 		loginCtx, loginCancel := context.WithTimeout(ctx, min(6*time.Second, max(time.Second, time.Until(deadline))))
-		state, err := cdp.ProbeLogin(loginCtx, endpoint)
+		state, err := cdp.ProbeLogin(loginCtx, endpoint, home)
 		loginCancel()
 		if err != nil {
 			lastErr = err
@@ -770,7 +770,7 @@ func pollProviderStatus[T any](ctx context.Context, endpoint string, cfg statusP
 }
 
 func (a *App) pollQwenStatus(ctx context.Context, endpoint string) (cdp.QwenStatus, string, error) {
-	return pollProviderStatus(ctx, endpoint, statusPollConfig[cdp.QwenStatus]{
+	return pollProviderStatus(ctx, endpoint, provider.MustByID(provider.Qianwen).HomeURL, statusPollConfig[cdp.QwenStatus]{
 		budget:         20 * time.Second,
 		probeTimeout:   8 * time.Second,
 		timeoutMessage: "读取千问状态超时，请稍后重试",
@@ -780,7 +780,7 @@ func (a *App) pollQwenStatus(ctx context.Context, endpoint string) (cdp.QwenStat
 }
 
 func (a *App) pollDoubaoStatus(ctx context.Context, endpoint string) (cdp.DoubaoStatus, string, error) {
-	return pollProviderStatus(ctx, endpoint, statusPollConfig[cdp.DoubaoStatus]{
+	return pollProviderStatus(ctx, endpoint, provider.MustByID(provider.Doubao).HomeURL, statusPollConfig[cdp.DoubaoStatus]{
 		budget:         20 * time.Second,
 		probeTimeout:   8 * time.Second,
 		timeoutMessage: "读取豆包状态超时，请稍后重试",
@@ -798,7 +798,8 @@ func geminiStatusHasIdentityOrMeter(st cdp.GeminiStatus) bool {
 }
 
 func (a *App) pollGeminiStatus(ctx context.Context, endpoint string) (cdp.GeminiStatus, string, error) {
-	return pollProviderStatus(ctx, endpoint, statusPollConfig[cdp.GeminiStatus]{
+	home := provider.MustByID(provider.Gemini).HomeURL
+	return pollProviderStatus(ctx, endpoint, home, statusPollConfig[cdp.GeminiStatus]{
 		budget:           30 * time.Second,
 		probeTimeout:     12 * time.Second,
 		timeoutMessage:   "读取 Gemini 状态超时，请稍后重试",
@@ -811,7 +812,7 @@ func (a *App) pollGeminiStatus(ctx context.Context, endpoint string) (cdp.Gemini
 			scraped := cdp.SanitizeAccountUsername(st.Username)
 			if scraped == "" {
 				nameCtx, nameCancel := context.WithTimeout(ctx, 4*time.Second)
-				if name, nErr := cdp.ProbeAccountUsername(nameCtx, endpoint); nErr == nil {
+				if name, nErr := cdp.ProbeAccountUsername(nameCtx, endpoint, home); nErr == nil {
 					scraped = cdp.SanitizeAccountUsername(name)
 				}
 				nameCancel()
@@ -828,7 +829,8 @@ func (a *App) pollGeminiStatus(ctx context.Context, endpoint string) (cdp.Gemini
 }
 
 func (a *App) pollJimengStatus(ctx context.Context, endpoint string) (cdp.JimengStatus, string, error) {
-	return pollProviderStatus(ctx, endpoint, statusPollConfig[cdp.JimengStatus]{
+	home := provider.MustByID(provider.Jimeng).HomeURL
+	return pollProviderStatus(ctx, endpoint, home, statusPollConfig[cdp.JimengStatus]{
 		budget:         25 * time.Second,
 		probeTimeout:   8 * time.Second,
 		timeoutMessage: "读取即梦状态超时，请稍后重试",
@@ -842,7 +844,7 @@ func (a *App) pollJimengStatus(ctx context.Context, endpoint string) (cdp.Jimeng
 			scraped := cdp.SanitizeAccountUsername(st.Username)
 			if scraped == "" {
 				nameCtx, nameCancel := context.WithTimeout(ctx, 4*time.Second)
-				if name, nErr := cdp.ProbeAccountUsername(nameCtx, endpoint); nErr == nil {
+				if name, nErr := cdp.ProbeAccountUsername(nameCtx, endpoint, home); nErr == nil {
 					scraped = cdp.SanitizeAccountUsername(name)
 				}
 				nameCancel()

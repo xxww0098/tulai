@@ -23,7 +23,7 @@ func TestLoginProbeWaitsForLoginRegisterButton(t *testing.T) {
 	var state string
 	for state == "" || state == "unknown" {
 		var err error
-		state, err = ProbeLogin(ctx, endpoint)
+		state, err = ProbeLogin(ctx, endpoint, server.URL)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -39,7 +39,7 @@ func TestLoginProbeWaitsForLoginRegisterButton(t *testing.T) {
 	}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if state, err := ProbeLogin(ctx, endpoint); err != nil || state != "in" {
+	if state, err := ProbeLogin(ctx, endpoint, server.URL); err != nil || state != "in" {
 		t.Fatalf("logged in: state=%q err=%v", state, err)
 	}
 }
@@ -140,7 +140,7 @@ func TestProbeAccountUsernameDoubaoAndQwen(t *testing.T) {
 				}
 				time.Sleep(25 * time.Millisecond)
 			}
-			got, err := ProbeAccountUsername(ctx, endpoint)
+			got, err := ProbeAccountUsername(ctx, endpoint, server.URL)
 			if err != nil {
 				t.Fatalf("ProbeAccountUsername(%s): %v", path, err)
 			}

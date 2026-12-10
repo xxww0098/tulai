@@ -32,7 +32,7 @@ export function AccountsTasksTab({
           <InsetPillRow>
             <FormRow
               label="自动化开关"
-              hint="「成功后自动删对话」仅在图片保存成功后清理本次网页对话；发送未确认或失败时会保留供核对"
+              hint="开启「执行时显示浏览器」后任务在独立窗口运行（无头模式验证码图片无法显示时建议开启）；「成功后自动删对话」仅在图片保存成功后清理本次网页对话；发送未确认或失败时会保留供核对"
             >
               <div className="flex flex-wrap items-center gap-4">
                 <Switch

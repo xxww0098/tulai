@@ -294,3 +294,104 @@ func TestTaskBudgetIncludesOneHumanWait(t *testing.T) {
 		t.Fatalf("budget = %s", e.taskBudget())
 	}
 }
+
+func TestReleaseAwaitingVerifyExitsHoldCleanlyAcrossSubmissionBoundary(t *testing.T) {
+	t.Run("direct hold exits with errHumanGaveUp", func(t *testing.T) {
+		saveCaptchaHooks(t)
+		humanVerifyLimit = 5 * time.Second
+		captchaVisible = func(*cdp.Session) (bool, error) { return true, nil }
+		e := NewEngine(nil, nil, nil, "")
+		entered := make(chan struct{})
+		captchaAlert = func(string, string) { close(entered) }
+		done := make(chan error, 1)
+		go func() {
+			done <- e.holdForHuman(context.Background(), nil, &Task{Index: 1, Platform: "豆包", BrowserID: 7})
+		}()
+		<-entered
+		if !e.AccountAwaitingUser(7) {
+			t.Fatal("expected account 7 to be awaiting verification")
+		}
+		if !e.ReleaseAwaitingVerify(7) {
+			t.Fatal("expected ReleaseAwaitingVerify(7) to signal active waiter")
+		}
+		if e.ReleaseAwaitingVerify(7) {
+			t.Fatal("second ReleaseAwaitingVerify(7) should return false")
+		}
+		select {
+		case err := <-done:
+			if !errors.Is(err, errHumanGaveUp) {
+				t.Fatalf("err = %v, want errHumanGaveUp", err)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("holdForHuman did not exit after ReleaseAwaitingVerify")
+		}
+		if e.AccountAwaitingUser(7) {
+			t.Fatal("AccountAwaitingUser(7) should clear on exit")
+		}
+	})
+
+	t.Run("unsubmitted task rotates to healthy sibling", func(t *testing.T) {
+		saveCaptchaHooks(t)
+		humanVerifyLimit = 5 * time.Second
+		captchaVisible = func(*cdp.Session) (bool, error) { return true, nil }
+		st := openRotateStore(t)
+		first := addNamed(t, st, "豆包", "豆包1")
+		second := addNamed(t, st, "豆包", "豆包2")
+		eng := NewEngine(st, nil, nil, "")
+		captchaAlert = func(string, string) {
+			go eng.ReleaseAwaitingVerify(first.ID)
+		}
+		var used []int64
+		runErr := eng.run(context.Background(), Options{
+			Platforms: []string{"豆包"}, Prompts: []string{"一只猫"}, Concurrency: 1,
+		}, func(Task) {}, func(Progress) {}, func(ctx context.Context, task *Task) error {
+			used = append(used, task.BrowserID)
+			if task.BrowserID == first.ID {
+				return eng.holdForHuman(ctx, nil, task)
+			}
+			return nil
+		})
+		if runErr != nil {
+			t.Fatal(runErr)
+		}
+		queue := eng.View().Snapshot()
+		if len(queue) != 1 || queue[0].Status != StatusSuccess || queue[0].BrowserID != second.ID {
+			t.Fatalf("expected unsubmitted task to rotate to second account and succeed: queue=%+v used=%v", queue, used)
+		}
+		health := browserByID(t, st, first.ID)
+		if health.Usable(time.Now()) || !strings.Contains(health.LastError, "需要人工验证") {
+			t.Fatalf("first account should be cooled for verification: %+v", health)
+		}
+	})
+
+	t.Run("submitted task never rotates or resends", func(t *testing.T) {
+		saveCaptchaHooks(t)
+		humanVerifyLimit = 5 * time.Second
+		captchaVisible = func(*cdp.Session) (bool, error) { return true, nil }
+		st := openRotateStore(t)
+		first := addNamed(t, st, "豆包", "豆包1")
+		_ = addNamed(t, st, "豆包", "豆包2")
+		eng := NewEngine(st, nil, nil, "")
+		captchaAlert = func(string, string) {
+			go eng.ReleaseAwaitingVerify(first.ID)
+		}
+		var used []int64
+		runErr := eng.run(context.Background(), Options{
+			Platforms: []string{"豆包"}, Prompts: []string{"一只猫"}, Concurrency: 1,
+		}, func(Task) {}, func(Progress) {}, func(ctx context.Context, task *Task) error {
+			used = append(used, task.BrowserID)
+			task.submitted = true
+			return eng.holdForHuman(ctx, nil, task)
+		})
+		if runErr != nil {
+			t.Fatal(runErr)
+		}
+		queue := eng.View().Snapshot()
+		if len(queue) != 1 || queue[0].Status != StatusNeedsUser || !queue[0].submitted || queue[0].BrowserID != first.ID {
+			t.Fatalf("submitted task must stay on first account with StatusNeedsUser: queue=%+v used=%v", queue, used)
+		}
+		if len(used) != 1 || used[0] != first.ID {
+			t.Fatalf("submitted task must not retry or rotate: used=%v", used)
+		}
+	})
+}

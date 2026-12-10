@@ -292,6 +292,40 @@ export function BrowserDrawer() {
               onClick={() => fireIpc(() => Browser.resumeBrowserDrawer())}
             />
           ) : null}
+          {st.accountId > 0 ? (
+            <Tooltip
+              content={
+                !st.canOpenStandalone && !st.loading && !st.busy
+                  ? "当前账号正在出图中，请等待本单结束或出现验证后再切换独立窗口"
+                  : st.headless
+                    ? "用有窗口的浏览器打开该账号（验证码图片无法显示时请使用此项）"
+                    : "将该账号的独立浏览器窗口切到前台"
+              }
+              side="bottom"
+            >
+              <Button
+                data-testid="browser-drawer-standalone"
+                text={st.headless ? "独立窗口" : "切到窗口"}
+                icon="external-link"
+                size="small"
+                variant="outline"
+                busy={Boolean(st.busy)}
+                disabled={Boolean(st.loading || st.busy || !st.canOpenStandalone)}
+                onClick={() => fireIpc(() => Browser.openBrowserStandalone(st.accountId))}
+              />
+            </Tooltip>
+          ) : null}
+          <Tooltip content="刷新当前网页" side="bottom">
+            <IconButton
+              data-testid="browser-drawer-reload"
+              icon="refresh-cw"
+              size="small"
+              variant="ghost"
+              aria-label="刷新当前网页"
+              disabled={Boolean(st.loading || st.err || !st.manual || st.busy)}
+              onClick={() => fireIpc(() => Browser.sendBrowserDrawerInput({ kind: "reload" }))}
+            />
+          </Tooltip>
           <Tooltip content={maximized ? "还原窗口大小" : "最大化窗口"} side="bottom">
             <IconButton
               data-testid="browser-drawer-maximize"
@@ -339,7 +373,9 @@ export function BrowserDrawer() {
           className="mx-3.5 my-2 flex shrink-0 items-center justify-between gap-2 rounded-[10px] border border-[var(--status-warn-border)] bg-[var(--status-warn-bg)] px-3 py-1.5"
         >
           <span className="text-xs font-medium text-status-warn">
-            请先在下方完成验证（超时计时已暂停），完成后点击「我已完成，继续任务」
+            {st.headless
+              ? "请先在下方完成验证（超时计时已暂停），完成后点击「我已完成，继续任务」；若验证码图片加载失败，可点右上角「独立窗口」处理"
+              : "请先在下方完成验证（超时计时已暂停），完成后点击「我已完成，继续任务」"}
           </span>
         </div>
       ) : null}

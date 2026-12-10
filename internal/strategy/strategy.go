@@ -450,11 +450,33 @@ type liveShot struct {
 // ErrPlatformReply 是平台回了一行报错、没有图卡。等到超时也不会出图，换新对话或换号。
 var ErrPlatformReply = errors.New("平台回复异常")
 
+// geminiTextOnlyCheck 跟踪 Gemini 回复已完成却没有图的时长。since 为零表示尚未进入这种状态；
+// 持续 geminiTextOnlyAfter 后返回 ErrPlatformReply，让任务换新对话重试，而不是等满出图超时。
+func geminiTextOnlyCheck(platform string, live liveShot, since, now time.Time) (time.Time, error) {
+	if platform != provider.NameGemini || live.Reason != "no-new-image" || !live.Bar || live.Busy || len(live.Images) > 0 {
+		return time.Time{}, nil
+	}
+	if since.IsZero() {
+		return now, nil
+	}
+	if now.Sub(since) < geminiTextOnlyAfter {
+		return since, nil
+	}
+	preview := strings.TrimSpace(live.Fault)
+	if preview == "" {
+		preview = "无回复文字"
+	}
+	return since, fmt.Errorf("%w：Gemini 只回复了文字，没有生成图片（%s）", ErrPlatformReply, preview)
+}
+
 var (
 	doubaoTextOnlyProbeAfter    = 2 * time.Second
 	doubaoTextOnlyProbeInterval = 3 * time.Second
 	doubaoTextOnlyFallbackAfter = 8 * time.Second
 	inspectDoubaoRouteFn        = inspectDoubaoRoute
+	// geminiTextOnlyAfter：Gemini 回复已完成（出现操作栏）却没有图时，再等这么久仍无图就判定只回了文字。
+	// 实测正常出图时图片在回复完成后 1.6～2.6 秒内出现。
+	geminiTextOnlyAfter = 20 * time.Second
 )
 
 func formatDoubaoDegradedErr(psm, preview string) error {
@@ -540,7 +562,7 @@ func waitForResultFor(s *cdp.Session, platform string, timeout time.Duration, wa
 	var key string
 	var held []Result
 	var lastDetect, lastFail string
-	var offSince, faultSince, degradedSince, textOnlySince, nextRouteProbe time.Time
+	var offSince, faultSince, degradedSince, textOnlySince, nextRouteProbe, geminiTextSince time.Time
 	routeCheckedCreation := false
 	reopened := false
 	tick := 0
@@ -677,6 +699,11 @@ func waitForResultFor(s *cdp.Session, platform string, timeout time.Duration, wa
 				textOnlySince = time.Time{}
 				nextRouteProbe = time.Time{}
 				routeCheckedCreation = false
+			}
+			var textErr error
+			if geminiTextSince, textErr = geminiTextOnlyCheck(platform, live, geminiTextSince, time.Now()); textErr != nil {
+				logging.Log.Debugf("%s", detectLine(live, 0))
+				return nil, textErr
 			}
 			if len(live.Images) > 0 {
 				held = live.Images

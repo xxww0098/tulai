@@ -472,7 +472,7 @@ func checkDoubaoProbeLogin(ctx context.Context, ws string, wait time.Duration) *
 			return &doubaoImageProbeOutcome{Status: doubaoProbeFailed, Message: "已停止"}
 		}
 		probeCtx, cancel := context.WithTimeout(ctx, min(5*time.Second, max(time.Second, time.Until(deadline))))
-		state, err := cdp.ProbeLogin(probeCtx, ws)
+		state, err := cdp.ProbeLogin(probeCtx, ws, strategy.Doubao{}.HomeURL())
 		cancel()
 		if err == nil {
 			switch cdp.NormalizeLoginState(state) {
@@ -520,7 +520,7 @@ func detectDoubaoPostSendLogout(ctx context.Context, ws string, sess *cdp.Sessio
 	}
 	if ws != "" {
 		probeCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
-		state, err := cdp.ProbeLogin(probeCtx, ws)
+		state, err := cdp.ProbeLogin(probeCtx, ws, strategy.Doubao{}.HomeURL())
 		cancel()
 		if err == nil && cdp.NormalizeLoginState(state) == "out" {
 			return &doubaoImageProbeOutcome{Status: doubaoProbeLoggedOut, Message: "发送消息后登录态失效（被服务端退出登录），请重新登录"}

@@ -2,6 +2,7 @@ package tasks
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -42,6 +43,8 @@ func TestClassifyFailure(t *testing.T) {
 		{StatusFailed, "1 张未匹配结果保存在 /目录/E_SEND_UNCERTAIN/待核对", FailUnmatched, "查看待核对"},
 		{StatusFailed, "未匹配结果保存在 ", FailUnmatched, "查看待核对"},
 		{StatusFailed, "豆包未提供完整的源图关联，未按源图保存", FailUnknown, "重试"},
+		{StatusFailed, "出图超时：已发送，请先在 Gemini 网页核对是否已出图", FailReview, "核对后重试"},
+		{StatusFailed, "出图超时：已发送，请先在豆包网页核对是否已出图", FailReview, "核对后重试"},
 		{StatusFailed, "something broke", FailUnknown, "重试"},
 		{StatusFailed, "", FailUnknown, "重试"},
 	}
@@ -61,6 +64,8 @@ func TestClassifyFailureNamesTheCategory(t *testing.T) {
 	}{
 		{StatusFailed, "出图超时", "出图超时，请重试", FailUnknown},
 		{StatusFailed, "失败: 出图超时", "出图超时，请重试", FailUnknown},
+		{StatusFailed, "出图超时：已发送，请先在 Gemini 网页核对是否已出图", "已发送，请先在 Gemini 网页核对是否已出图", FailReview},
+		{StatusFailed, "出图超时：已发送，请先在豆包网页核对是否已出图", "已发送，请先在豆包网页核对是否已出图", FailReview},
 		{StatusFailed, "额度不足", "额度不足，请重试", FailQuota},
 		{StatusFailed, "需登录", "需登录，请重试", FailAuth},
 		{StatusFailed, strategy.ErrSubmissionUncertain.Error(), "发送状态未确认，请先检查原账号网页", FailReview},
@@ -157,11 +162,44 @@ func TestBatchRetryEligibility(t *testing.T) {
 		{Task{Status: StatusFailed, Error: "E_SEND_UNCERTAIN: 网络中断"}, false},
 		{Task{Status: StatusFailed, Error: "发送状态未确认：需登录"}, false},
 		{Task{Status: StatusFailed, Error: "图片未匹配结果保存在 /tmp/待核对"}, false},
+		{Task{Status: StatusFailed, Error: "出图超时"}, true},
+		{Task{Status: StatusFailed, Error: "出图超时：已发送，请先在 Gemini 网页核对是否已出图"}, false},
 		{Task{Status: StatusPending}, false},
 		{Task{Status: StatusSuccess}, false},
 	} {
 		if got := tc.task.CanRetryInBatch(); got != tc.want {
 			t.Errorf("%+v: CanRetryInBatch() = %v, want %v", tc.task, got, tc.want)
 		}
+	}
+}
+
+func TestExecuteSubmittedTimeoutHintsWebCheck(t *testing.T) {
+	e := NewEngine(nil, nil, nil, "")
+
+	gotSubmittedErr := e.execute(context.Background(), Task{Index: 1, Platform: "Gemini", submitted: true}, func(context.Context, *Task) error {
+		return errors.New("出图超时，没有可保存的图片")
+	})
+	if gotSubmittedErr.Status != StatusFailed || gotSubmittedErr.Error != "出图超时：已发送，请先在 Gemini 网页核对是否已出图" {
+		t.Fatalf("submitted wait timeout = %+v", gotSubmittedErr)
+	}
+	if gotSubmittedErr.CanRetryInBatch() || gotSubmittedErr.FailureHint().Button != "核对后重试" {
+		t.Fatalf("submitted timeout hint = %+v", gotSubmittedErr.FailureHint())
+	}
+
+	expiredCtx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+	gotSubmittedDeadline := e.execute(expiredCtx, Task{Index: 2, Platform: "豆包", submitted: true}, func(context.Context, *Task) error {
+		t.Fatal("expired deadline must not invoke attempt")
+		return nil
+	})
+	if gotSubmittedDeadline.Status != StatusFailed || gotSubmittedDeadline.Error != "出图超时：已发送，请先在豆包网页核对是否已出图" {
+		t.Fatalf("submitted deadline timeout = %+v", gotSubmittedDeadline)
+	}
+
+	gotUnsubmittedErr := e.execute(context.Background(), Task{Index: 3, Platform: "Gemini", submitted: false}, func(context.Context, *Task) error {
+		return errors.New("出图超时，没有可保存的图片")
+	})
+	if gotUnsubmittedErr.Status != StatusFailed || gotUnsubmittedErr.Error != "出图超时，没有可保存的图片" || !gotUnsubmittedErr.CanRetryInBatch() {
+		t.Fatalf("unsubmitted timeout = %+v", gotUnsubmittedErr)
 	}
 }

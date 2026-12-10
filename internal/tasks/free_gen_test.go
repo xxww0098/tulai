@@ -73,3 +73,40 @@ func TestResultStemImageToImageFallbackWithoutPrompt(t *testing.T) {
 		t.Fatalf("img2img with prompt stem = %q, want 多啦A梦", got)
 	}
 }
+
+func TestBuildQueueCombineImagesKeepsAllReferencesInOneTask(t *testing.T) {
+	browsers := map[string][]int64{"豆包": {1, 2}}
+	queue := BuildQueue(Options{
+		Platforms:     []string{"豆包"},
+		Prompts:       []string{"把两张图融合成海报"},
+		Images:        []string{"a.png", "b.png", "c.png"},
+		RepeatCount:   2,
+		CombineImages: true,
+	}, browsers)
+	if len(queue) != 2 {
+		t.Fatalf("combined RepeatCount=2 len=%d, want 2", len(queue))
+	}
+	for i, task := range queue {
+		if task.Prompt != "把两张图融合成海报" {
+			t.Fatalf("#%d prompt=%q", i+1, task.Prompt)
+		}
+		if len(task.Images) != 3 || task.Images[0] != "a.png" || task.Images[2] != "c.png" {
+			t.Fatalf("#%d images=%v, want all three references", i+1, task.Images)
+		}
+	}
+	queue[0].Images[0] = "mutated.png"
+	if queue[1].Images[0] != "a.png" {
+		t.Fatal("combined tasks must not share one Images backing array")
+	}
+
+	// 洗图忽略 CombineImages，仍然每张源图一单。
+	wash := BuildQueue(Options{
+		Platforms:     []string{"豆包"},
+		Images:        []string{"a.png", "b.png"},
+		Wash:          true,
+		CombineImages: true,
+	}, browsers)
+	if len(wash) != 2 || len(wash[0].Images) != 1 {
+		t.Fatalf("wash with CombineImages = %+v, want one task per source", wash)
+	}
+}

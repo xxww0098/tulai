@@ -273,6 +273,49 @@ func TestFissionSkipImagesLifecyclePersistenceAndMotherImport(t *testing.T) {
 	}
 }
 
+func TestFissionCountFieldPersistsAndDrivesQueue(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "config.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	st.Set("workspace_page", store.PageFission)
+
+	a := NewApp(st, nil, nil, "")
+	SetTestApp(a)
+	defer SetTestApp(nil)
+	if got := a.buildWorkbenchState().FissionCount; got != prompts.DefaultFissionCount {
+		t.Fatalf("default fission count = %d, want %d", got, prompts.DefaultFissionCount)
+	}
+	setWorkbenchFieldBridge("fissionCount", "7")
+	a.addLoaded(pageFission, []sourceImage{{Path: "/tmp/mother.png", Hash: "abc"}})
+	if wb := a.buildWorkbenchState(); wb.FissionCount != 7 || wb.PlannedTasks != 7 {
+		t.Fatalf("fission count 7 not applied: count=%d planned=%d", wb.FissionCount, wb.PlannedTasks)
+	}
+	list := a.taskPromptList()
+	opts := a.taskOptions([]string{"豆包"}, list, []string{"/tmp/mother.png"})
+	if queue := tasks.BuildQueue(opts, map[string][]int64{"豆包": {1}}); len(queue) != 7 {
+		t.Fatalf("fission queue len = %d, want 7", len(queue))
+	}
+	setWorkbenchFieldBridge("fissionCount", "99")
+	if a.fissionCount != prompts.FissionMaxCount || st.Get("fission_count_doubao") != "10" {
+		t.Fatalf("fission count should clamp to max: app=%d store=%q", a.fissionCount, st.Get("fission_count_doubao"))
+	}
+	setWorkbenchFieldBridge("fissionCount", "3")
+	setWorkbenchFieldBridge("fissionKeepStyle", "true")
+	if wb := a.buildWorkbenchState(); !wb.FissionKeepStyle {
+		t.Fatal("keep-style toggle not reflected in workbench state")
+	}
+	if list := a.taskPromptList(); len(list) != 3 || !strings.Contains(list[0], "沿用母图的画风") {
+		t.Fatalf("keep-style prompts not applied: %q", list)
+	}
+	a.saveSettings()
+	restarted := NewApp(st, nil, nil, "")
+	if restarted.fissionCount != 3 || !restarted.fissionKeepStyle {
+		t.Fatalf("restart did not restore fission settings: count=%d keepStyle=%v", restarted.fissionCount, restarted.fissionKeepStyle)
+	}
+}
+
 func TestQualityNotePersistsAcrossRestartAndClearsOnRewashOrReplace(t *testing.T) {
 	dir := t.TempDir()
 	st, err := store.Open(filepath.Join(dir, "config.db"))
@@ -563,5 +606,11 @@ func TestWashStylesAndHumanReasonHaveNoSizeConflicts(t *testing.T) {
 	}
 	if got := HumanReason("设置豆包输出比例 16:9 失败: 未找到「比例」入口"); got != "网页端输出比例设置失败，请重试" {
 		t.Fatalf("HumanReason misclassified ratio click error: %q", got)
+	}
+	if got := HumanReason("出图超时：已发送，请先在 Gemini 网页核对是否已出图"); got != "已发送，请先在 Gemini 网页核对是否已出图" {
+		t.Fatalf("HumanReason submitted timeout = %q", got)
+	}
+	if got := HumanReason("出图超时"); got != "出图超时" {
+		t.Fatalf("HumanReason plain timeout = %q", got)
 	}
 }

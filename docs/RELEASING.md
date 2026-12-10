@@ -1,6 +1,10 @@
-# 发布 tulai 0.1.47
+# 发布 tulai 0.1.48
 
-当前桌面端版本是 **0.1.47**，标签 **`v0.1.47`**。受管浏览器页面脚本与下载助手已随桌面端内置嵌入，不再单独发布外部浏览器扩展。
+当前桌面端版本是 **0.1.48**，标签 **`v0.1.48`**。受管浏览器页面脚本与下载助手已随桌面端内置嵌入，不再单独发布外部浏览器扩展。
+
+## 0.1.48
+
+新增本机回环 MCP 服务供外部 agent（Claude Code、Codex、Cursor 等）调用生图；「裂变图片」支持 2–10 张自定义张数、画风保持开关、过大母图上传前自动压缩与母图相似度核对；内置浏览器抽屉支持一键切换「独立窗口」处理验证与刷新页面，并改进 Gemini 纯文字回复提前判定、千问国际/Google 登录探测、图片去重色块布局校验及 Pinterest 封面采集。完整说明见 [CHANGELOG.md](../CHANGELOG.md)。
 
 ## 0.1.47
 
@@ -212,8 +216,8 @@ Windows 更新改为先写临时副本再替换，替换失败会重试并保留
 
 | 东西 | 当前版本 | 写在哪 | 作用 |
 |---|---|---|---|
-| 桌面端 | `0.1.47` | 根目录 `mygo.json` 的 `version` 和 `cmd/tulai/version.go` 的 `ProductVersion` | 安装包文件名、系统版本信息和应用内版本。`TestProductVersionMatchesConfig` 检查两处版本是否一致。 |
-| Go 模块 | `v0.1.47` | git 标签，模块路径为 `github.com/xxww0098/tulai` | 推送标签后，该标签即为模块版本。 |
+| 桌面端 | `0.1.48` | 根目录 `mygo.json` 的 `version` 和 `cmd/tulai/version.go` 的 `ProductVersion` | 安装包文件名、系统版本信息和应用内版本。`TestProductVersionMatchesConfig` 检查两处版本是否一致。 |
+| Go 模块 | `v0.1.48` | git 标签，模块路径为 `github.com/xxww0098/tulai` | 推送标签后，该标签即为模块版本。 |
 
 ## 流水线
 
@@ -246,8 +250,8 @@ git push origin vX.Y.Z
 
 | 系统 | 文件 | 怎么用 |
 |---|---|---|
-| Windows 安装器 | `tulai.Setup.0.1.47.amd64.exe`、`tulai.Setup.0.1.47.arm64.exe` | 选择与系统架构相符的文件，安装到当前用户目录。 |
-| Windows 便携版 | `tulai-0.1.47-windows-amd64.exe`、`tulai-0.1.47-windows-arm64.exe` | 选择与系统架构相符的文件，直接运行。 |
+| Windows 安装器 | `tulai.Setup.0.1.48.amd64.exe`、`tulai.Setup.0.1.48.arm64.exe` | 选择与系统架构相符的文件，安装到当前用户目录。 |
+| Windows 便携版 | `tulai-0.1.48-windows-amd64.exe`、`tulai-0.1.48-windows-arm64.exe` | 选择与系统架构相符的文件，直接运行。 |
 
 `SHA256SUMS` 覆盖上表所有附件，格式是 `sha256sum` 的两空格文本行，Windows 安装器使用上传前带空格的原名。Actions artifact 另有 `SHA256SUMS.txt`。
 

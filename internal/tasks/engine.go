@@ -21,6 +21,7 @@ import (
 	"github.com/xxww0098/tulai/internal/dedup"
 	"github.com/xxww0098/tulai/internal/download"
 	"github.com/xxww0098/tulai/internal/logging"
+	"github.com/xxww0098/tulai/internal/prompts"
 	"github.com/xxww0098/tulai/internal/store"
 	"github.com/xxww0098/tulai/internal/strategy"
 )
@@ -193,11 +194,11 @@ func (e *Engine) run(ctx context.Context, opts Options, onTask func(Task), onPro
 		if opts.FissionTextOnly {
 			validImages = len(opts.Images) == 0
 		}
-		if !validImages || len(opts.Prompts) != 4 || len(opts.Platforms) != 1 {
+		if !validImages || !validFissionCount(len(opts.Prompts)) || len(opts.Platforms) != 1 {
 			if opts.FissionTextOnly {
-				return fmt.Errorf("纯提示词裂变需要四个方向和一个服务商")
+				return fmt.Errorf("纯提示词裂变需要 %d–%d 个方向和一个服务商", prompts.FissionMinCount, prompts.FissionMaxCount)
 			}
-			return fmt.Errorf("裂变图片需要一张母图、四个方向和一个服务商")
+			return fmt.Errorf("裂变图片需要一张母图、%d–%d 个方向和一个服务商", prompts.FissionMinCount, prompts.FissionMaxCount)
 		}
 	}
 	for _, platform := range opts.Platforms {

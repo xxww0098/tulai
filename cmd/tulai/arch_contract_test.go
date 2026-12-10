@@ -116,6 +116,8 @@ func TestPackageDependencyBoundaries(t *testing.T) {
 		"internal/prompts": true,
 		"internal/images":  true,
 		"internal/dedup":   true,
+		// MCP 服务只负责传输、鉴权与排队，执行经 Runner 接口交给 internal/ui。
+		"internal/mcpserver": true,
 	}
 	forbiddenFromLeafOrStore := map[string]bool{
 		"internal/ui":       true,

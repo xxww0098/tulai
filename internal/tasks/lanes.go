@@ -142,13 +142,14 @@ type LaneFact struct {
 }
 
 type laneClock struct {
-	busy       map[int64]int64
-	jobs       map[int64]LaneJob
-	ready      map[int64]SendWindow
-	verify     map[int64]bool
-	holdStart  map[int64]time.Time
-	held       map[int64]time.Duration
-	budgetWake chan struct{}
+	busy          map[int64]int64
+	jobs          map[int64]LaneJob
+	ready         map[int64]SendWindow
+	verify        map[int64]bool
+	verifyHandoff map[int64]chan struct{}
+	holdStart     map[int64]time.Time
+	held          map[int64]time.Duration
+	budgetWake    chan struct{}
 }
 
 func (c laneClock) snapshot() LaneLive {

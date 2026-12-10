@@ -170,3 +170,12 @@ func TestProviderSpecificOutputCapsDefaultsLiveSyncAndResolution(t *testing.T) {
 		t.Fatal("expected SyncOutputCaps(豆包) to fail cleanly when no Doubao account is configured")
 	}
 }
+
+func TestOutputPresetsListRatiosFromTallestToWidest(t *testing.T) {
+	caps := store.ProviderOutputCaps{SupportsAuto: true, AutoLabel: "默认比例", Ratios: []string{"1:1", "9:16", "3:4", "4:3", "16:9"}}
+	got := outputPresetLabelsForCaps(caps)
+	want := []string{"默认比例", "9:16（竖屏）", "3:4（标准竖）", "1:1（正方形）", "4:3（标准横）", "16:9（宽屏）"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("presets = %v, want %v", got, want)
+	}
+}

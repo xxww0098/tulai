@@ -165,3 +165,78 @@ ctx.tulaiCleanComposer().then((ok) => {
 		t.Fatalf("node verification failed: err=%v out=%s", err, string(out))
 	}
 }
+
+func TestHookAndRawPreserveNativeToStringAcrossLoadOrders(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node not installed")
+	}
+	rawJS, err := os.ReadFile(filepath.Join("..", "..", "extension", "doubao", "raw.js"))
+	if err != nil {
+		t.Fatalf("read raw.js: %v", err)
+	}
+	script := `
+const assert = require('assert');
+const fs = require('fs');
+const vm = require('vm');
+const hookJS = fs.readFileSync(process.argv[2], 'utf8');
+const rawJS = fs.readFileSync(process.argv[3], 'utf8');
+
+for (const [first, second, label] of [[rawJS, hookJS, 'raw->hook'], [hookJS, rawJS, 'hook->raw']]) {
+  const ctx = vm.createContext({
+    URL,
+    CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init && init.detail; } },
+    location: { hostname: 'www.doubao.com', href: 'https://www.doubao.com/chat/' },
+    setTimeout,
+    clearTimeout,
+    fetch: function fetch() { return Promise.resolve({ headers: { get: () => '' } }); },
+    XMLHttpRequest: class { open() {} send() {} },
+    Response: class { json() { return Promise.resolve({}); } },
+    MutationObserver: class { observe() {} },
+    document: {
+      readyState: 'complete',
+      body: { innerText: '' },
+      images: [],
+      addEventListener() {},
+      dispatchEvent() { return true; },
+      querySelectorAll() { return []; },
+    },
+  });
+  ctx.window = ctx;
+  ctx.globalThis = ctx;
+
+  const before = vm.runInContext('({ fetch: Function.prototype.toString.call(window.fetch), open: Function.prototype.toString.call(XMLHttpRequest.prototype.open), send: Function.prototype.toString.call(XMLHttpRequest.prototype.send), parse: Function.prototype.toString.call(JSON.parse), respJson: Function.prototype.toString.call(Response.prototype.json), toStrSelf: Function.prototype.toString.call(Function.prototype.toString) })', ctx);
+
+  vm.runInContext(first, ctx);
+  vm.runInContext(second, ctx);
+
+  const after = vm.runInContext('({ fetch: Function.prototype.toString.call(window.fetch), open: Function.prototype.toString.call(XMLHttpRequest.prototype.open), send: Function.prototype.toString.call(XMLHttpRequest.prototype.send), parse: Function.prototype.toString.call(JSON.parse), respJson: Function.prototype.toString.call(Response.prototype.json), toStrSelf: Function.prototype.toString.call(Function.prototype.toString) })', ctx);
+  assert.deepStrictEqual(after, before, label + ': Function.prototype.toString mismatch');
+  assert.strictEqual(
+    vm.runInContext('(() => { try { Function.prototype.toString.call(null); return ""; } catch (e) { return e.name; } })()', ctx),
+    'TypeError',
+    label + ': non-function thisArg should still throw TypeError'
+  );
+}
+console.log('hook stealth toString ok');
+`
+	dir := t.TempDir()
+	hookPath := filepath.Join(dir, "hook.js")
+	rawPath := filepath.Join(dir, "raw.js")
+	harnessPath := filepath.Join(dir, "hook_stealth_harness.cjs")
+	for _, f := range []struct {
+		path string
+		body []byte
+	}{
+		{hookPath, []byte(hookJS)},
+		{rawPath, rawJS},
+		{harnessPath, []byte(script)},
+	} {
+		if err := os.WriteFile(f.path, f.body, 0o600); err != nil {
+			t.Fatalf("write %s: %v", filepath.Base(f.path), err)
+		}
+	}
+	out, err := exec.Command("node", harnessPath, hookPath, rawPath).CombinedOutput()
+	if err != nil || !strings.Contains(string(out), "hook stealth toString ok") {
+		t.Fatalf("node verification failed: err=%v out=%s", err, string(out))
+	}
+}

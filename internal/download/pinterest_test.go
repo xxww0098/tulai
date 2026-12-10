@@ -121,6 +121,23 @@ func TestPinterestSearchSnapshotDownloadsPinImagesOnly(t *testing.T) {
 	}
 }
 
+func TestPinterestSearchPreviewCards(t *testing.T) {
+	page, _ := url.Parse("https://www.pinterest.com/search/pins/?q=landscape")
+	const preview = "https://i.pinimg.com/236x/19/89/87/landscape.jpg"
+	const original = "https://i.pinimg.com/originals/19/89/87/landscape.png"
+	const picture = `<div data-test-id="gated-pin-image"><img src="` + preview + `" srcset="` + preview + ` 1x, ` + original + ` 4x"></div>`
+	const card = `<div data-test-id="gated-pin-rep"><div role="button">` + picture + `</div><img src="https://i.pinimg.com/60x60/author.jpg"></div>`
+	markup := card + strings.ReplaceAll(picture, "landscape", "outside") +
+		`<a href="https://other.test/pin/12345/">` + strings.ReplaceAll(card, "landscape", "external") + `</a>`
+	var result Discovery
+	if err := addRenderedSnapshot(&result, map[string]bool{}, page, renderedSnapshot{HTML: []string{markup}}); err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Items) != 1 || result.Items[0].URL != original {
+		t.Fatalf("Pinterest 搜索预览图 = %+v", result.Items)
+	}
+}
+
 func TestPinterestPinIdentityAndOriginal(t *testing.T) {
 	root, _ := url.Parse("https://www.pinterest.com/pin/" + pinterestSampleID + "/?token=private")
 	getter := GetterFunc(func(_ context.Context, raw string, _ func(*http.Request)) (*Response, error) {

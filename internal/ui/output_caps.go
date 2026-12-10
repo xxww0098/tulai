@@ -191,10 +191,10 @@ func (a *App) syncOneOutputCaps(ctx context.Context, platform string, row store.
 		return store.ProviderOutputCaps{}, err
 	}
 	defer cleanup()
-	return a.pollOutputCaps(ctx, platform, ws)
+	return a.pollOutputCaps(ctx, platform, ws, accountHomeURL(row))
 }
 
-func (a *App) pollOutputCaps(ctx context.Context, platform, endpoint string) (store.ProviderOutputCaps, error) {
+func (a *App) pollOutputCaps(ctx context.Context, platform, endpoint, home string) (store.ProviderOutputCaps, error) {
 	deadline := time.Now().Add(25 * time.Second)
 	outCount := 0
 	var lastErr error
@@ -203,7 +203,7 @@ func (a *App) pollOutputCaps(ctx context.Context, platform, endpoint string) (st
 			return store.ProviderOutputCaps{}, ctx.Err()
 		}
 		loginCtx, loginCancel := context.WithTimeout(ctx, min(6*time.Second, max(time.Second, time.Until(deadline))))
-		state, err := cdp.ProbeLogin(loginCtx, endpoint)
+		state, err := cdp.ProbeLogin(loginCtx, endpoint, home)
 		loginCancel()
 		if err == nil {
 			state = cdp.NormalizeLoginState(state)

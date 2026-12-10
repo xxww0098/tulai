@@ -371,6 +371,18 @@ async function run() {
     assert.strictEqual(genImg.loading, 'eager')
     assert.deepStrictEqual(Array.from(shot.images, (i) => i.url), ['blob:https://gemini.google.com/15d3fa16-f1e0-4109-870a-799f5ee05837'])
 
+    // 只回了文字：回复带操作栏但没有图，应报 no-new-image 并附回复开头，供 Go 端提前结束等待
+    resp.removeChild(genBox)
+    const textP = el('p', { text: '我可以帮你描述这幅橘猫在花丛中睡觉的画面，但这次没有生成图片。' })
+    resp.appendChild(textP)
+    shot = ctx.__tulaiLiveImages()
+    assert.strictEqual(shot.busy, false)
+    assert.strictEqual(shot.bar, true)
+    assert.strictEqual(shot.reason, 'no-new-image')
+    assert.ok(shot.fault.includes('没有生成图片'), '只回文字时应带上回复开头')
+    resp.removeChild(textP)
+    resp.appendChild(genBox)
+
     // 绑定对话后偏离页面应报 off-chat
     ctx.__tulaiQwenURL = 'new-conv-99'
     location.href = 'https://gemini.google.com/app'
@@ -532,6 +544,66 @@ async function run() {
       assert.strictEqual(res3.opened, true)
       assert.strictEqual(agreed, true, '首次上传应自动点击 Agree 同意上传声明弹窗')
       assert.strictEqual(uploadClicks >= 1, true)
+    }
+
+    // 2d) 首次点「上传和工具」菜单没出现：应收起后重开一次，再点「上传文件」
+    {
+      const env4 = makeEnv('https://gemini.google.com/app')
+      const area4 = el('input-area-v2')
+      const rich4 = el('rich-textarea')
+      rich4.appendChild(el('div', { className: 'ql-editor', attrs: { contenteditable: 'true' } }))
+      area4.appendChild(rich4)
+      let plusClicks = 0
+      let uploadClicked = false
+      const wrap4 = el('simplified-input-menu')
+      const plus4 = el('button', {
+        attrs: { 'aria-haspopup': 'menu', 'aria-label': '上传和工具' },
+        onClick() {
+          plusClicks++
+          if (plusClicks < 2) return
+          const ov = el('div', { className: 'cdk-overlay-container' })
+          const gm = el('gem-menu', { className: 'gem-menu', attrs: { role: 'menu' }, width: 240, height: 220 })
+          const item = el('gem-menu-item', {
+            attrs: { role: 'menuitem', 'aria-label': '上传文件' },
+            text: '上传文件',
+            width: 224,
+            height: 39,
+            onClick() {
+              uploadClicked = true
+              env4.ctx.__tulaiChooserOpened = true
+            },
+          })
+          gm.appendChild(item)
+          ov.appendChild(gm)
+          env4.body.appendChild(ov)
+        },
+      })
+      wrap4.appendChild(plus4)
+      area4.appendChild(wrap4)
+      env4.body.appendChild(area4)
+
+      const res4 = JSON.parse(await env4.ctx.tulaiOpenUpload())
+      assert.strictEqual(res4.opened, true)
+      assert.strictEqual(plusClicks, 2, '菜单没出现时应重开一次')
+      assert.strictEqual(uploadClicked, true, '重开后应点击「上传文件」')
+      assert.ok(env4.ctx.__tulaiUploadDiagnostic.includes('menu-item=gemini-menu-upload-reopen'))
+    }
+
+    // 2e) 菜单始终没有「上传文件」：应在几秒内报错，而不是返回已打开让驱动空等 25 秒
+    {
+      const env5 = makeEnv('https://gemini.google.com/app')
+      const area5 = el('input-area-v2')
+      const rich5 = el('rich-textarea')
+      rich5.appendChild(el('div', { className: 'ql-editor', attrs: { contenteditable: 'true' } }))
+      area5.appendChild(rich5)
+      const wrap5 = el('simplified-input-menu')
+      wrap5.appendChild(el('button', { attrs: { 'aria-haspopup': 'menu', 'aria-label': '上传和工具' } }))
+      area5.appendChild(wrap5)
+      env5.body.appendChild(area5)
+
+      const started = Date.now()
+      await assert.rejects(() => env5.ctx.tulaiOpenUpload(), /没有找到「上传文件」/)
+      assert.ok(Date.now() - started < 8000, '找不到上传项时应尽快失败')
     }
 
     // 额度 / 限流 / 审核识别

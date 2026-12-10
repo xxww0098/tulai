@@ -223,6 +223,8 @@ function makeWorkbench(overrides: Partial<WorkbenchStateDTO> = {}): WorkbenchSta
     canUndoRewash: false,
     rewashUndoCount: 0,
     repeatCount: 1,
+    fissionCount: 4,
+    fissionKeepStyle: false,
     imagePromptMode: "unified",
     plannedTasks: 0,
     promptUnitCount: 0,
@@ -1275,7 +1277,7 @@ describe("GenerationStageCard (DotMatrix) & ResultGrid pipeline, density, Shift+
     const issueRows = [{ key: "review", header: false, issue: true, title: "需核对", summary: "", tiles: [tile] }];
     renderWorkbench(makeWorkbench({ issueRows, needsCount: 1, totalCount: 1 }));
     expect(screen.queryByRole("button", { name: "重试失败" })).not.toBeInTheDocument();
-    fireEvent.click(screen.getAllByRole("button", { name: "核对后重新生成" })[0]);
+    fireEvent.click(screen.getByRole("button", { name: "核对后重新生成" }));
     expect(retry).toHaveBeenCalledWith(6, "review-key");
 
     act(() => { useAppStore.setState({ workbench: makeWorkbench({ issueRows, batchRetryKey: "bulk-key" }) }); });
@@ -1286,6 +1288,30 @@ describe("GenerationStageCard (DotMatrix) & ResultGrid pipeline, density, Shift+
     expect(screen.queryByRole("menuitem", { name: "核对后重新生成" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "重试失败" }));
     expect(retry).toHaveBeenCalledWith(0, "bulk-key");
+  });
+
+  it("renders the review copy once for a 需核对 tile without output (dot-matrix overlay owns reason & action)", () => {
+    const retry = vi.spyOn(Workbench, "applyResultAction").mockResolvedValue(undefined);
+    const reason = "上次任务已中断，请先核对后再重新生成。";
+    const tile = makeTile({
+      taskIndex: 6,
+      status: "需核对",
+      fileUrl: "",
+      reason,
+      actionText: "核对后重新生成",
+      actionKey: "review-key",
+    });
+    const issueRows = [{ key: "review", header: false, issue: true, title: "需核对", summary: "", tiles: [tile] }];
+    renderWorkbench(makeWorkbench({ issueRows, needsCount: 1, totalCount: 1 }));
+
+    const card = screen.getByTestId("result-tile-card-6");
+    const actions = within(card).getAllByRole("button", { name: "核对后重新生成" });
+    expect(actions).toHaveLength(1);
+    expect(screen.getByTestId("issue-dotmatrix-6")).toContainElement(actions[0]);
+    expect(within(card).getAllByText(reason)).toHaveLength(1);
+
+    fireEvent.click(actions[0]);
+    expect(retry).toHaveBeenCalledWith(6, "review-key");
   });
 
   it("renders procedural dot-matrix generation stage, moving-sheen status progression, issue frozen dots, and pending queue without animation pause toggle", () => {
@@ -1414,6 +1440,10 @@ describe("GenerationStageCard (DotMatrix) & ResultGrid pipeline, density, Shift+
     const issueBox = screen.getByTestId("issue-dotmatrix-9");
     expect(issueBox).toHaveAttribute("data-phase", "error");
     expect(issueBox).toHaveTextContent("上游模型超时");
+    // The overlay owns both the reason copy and its action; the footer must not repeat them
+    const issueCard = screen.getByTestId("result-tile-card-9");
+    expect(within(issueCard).getAllByRole("button", { name: "重试" })).toHaveLength(1);
+    expect(within(issueCard).getAllByText("上游模型超时")).toHaveLength(1);
     fireEvent.click(within(issueBox).getByRole("button", { name: "重试" }));
     expect(Workbench.applyResultAction).toHaveBeenCalledWith(9, "retry-key");
 
@@ -2095,6 +2125,41 @@ describe("WorkbenchDialogs & Upgraded Lightbox", () => {
       "placeholder",
       "输入裂变主题（自动展开为 4 个方向），或每行 1 个方向共 4 行...",
     );
+  });
+
+  it("lets fission choose 2-10 variants and reflects the count in text-only copy", () => {
+    renderWorkbench(makeWorkbench({ mode: "fission", skipImages: true, prompts: "", fissionCount: 7 }));
+
+    expect(screen.getByTestId("wb-fission-count-value")).toHaveTextContent("7 张");
+    expect(screen.getByTestId("wb-prompt-editor")).toHaveAttribute(
+      "placeholder",
+      "输入裂变主题（自动展开为 7 个方向），或每行 1 个方向共 7 行...",
+    );
+    fireEvent.click(screen.getByTestId("wb-fission-count-inc"));
+    expect(Workbench.setWorkbenchField).toHaveBeenCalledWith("fissionCount", "8");
+    fireEvent.click(screen.getByTestId("wb-fission-count-dec"));
+    expect(Workbench.setWorkbenchField).toHaveBeenCalledWith("fissionCount", "6");
+  });
+
+  it("toggles fission keep-style and labels it for mother-image and text-only modes", () => {
+    const { unmount } = renderWorkbench(makeWorkbench({ mode: "fission", fissionKeepStyle: false }));
+    expect(screen.getByRole("switch", { name: "保持母图画风" })).toHaveAttribute("aria-checked", "false");
+    expect(screen.getByText("画风也随方向变化")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("wb-fission-keep-style"));
+    expect(Workbench.setWorkbenchField).toHaveBeenCalledWith("fissionKeepStyle", "true");
+    unmount();
+    renderWorkbench(makeWorkbench({ mode: "fission", skipImages: true, prompts: "", fissionKeepStyle: true }));
+    expect(screen.getByRole("switch", { name: "整组统一画风" })).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByText("只改构图、视角与场景")).toBeInTheDocument();
+  });
+
+  it("disables the fission count stepper at its bounds", () => {
+    const { unmount } = renderWorkbench(makeWorkbench({ mode: "fission", fissionCount: 2 }));
+    expect(screen.getByTestId("wb-fission-count-dec")).toBeDisabled();
+    expect(screen.getByTestId("wb-fission-count-inc")).toBeEnabled();
+    unmount();
+    renderWorkbench(makeWorkbench({ mode: "fission", fissionCount: 10 }));
+    expect(screen.getByTestId("wb-fission-count-inc")).toBeDisabled();
   });
 
   it("hides rewash controls and batch select when canRewash is false (free/fission modes)", () => {

@@ -207,6 +207,8 @@ type WorkbenchStateDTO struct {
 	CanUndoRewash         bool              `json:"canUndoRewash"`
 	RewashUndoCount       int               `json:"rewashUndoCount"`
 	RepeatCount           int               `json:"repeatCount"`
+	FissionCount          int               `json:"fissionCount"`
+	FissionKeepStyle      bool              `json:"fissionKeepStyle"`
 	ImagePromptMode       string            `json:"imagePromptMode"`
 	PlannedTasks          int               `json:"plannedTasks"`
 	PromptUnitCount       int               `json:"promptUnitCount"`
@@ -254,7 +256,7 @@ func (s *WorkbenchService) SetWorkbenchField(ctx context.Context, field, value s
 		switch field {
 		case "batchMode", "repeatCount", "imagePromptMode", "detachTemplate":
 			target = pageHome
-		case "resetFissionPrompt":
+		case "resetFissionPrompt", "fissionCount", "fissionKeepStyle":
 			target = pageFission
 		case "resetWashPrompt":
 			target = pageWash
@@ -333,6 +335,22 @@ func (s *WorkbenchService) SetWorkbenchField(ctx context.Context, field, value s
 				} else {
 					a.clearEditedPromptChoice(a.statePage, value)
 				}
+			}
+		case "fissionCount":
+			if a.running && a.runPage == pageFission {
+				break
+			}
+			a.fissionCount = prompts.ClampFissionCount(parseIntDefault(value, prompts.DefaultFissionCount))
+			if a.store != nil {
+				a.store.SetInt(platformSettingKey(a.selectedPlatform(), "fission_count"), a.fissionCount)
+			}
+		case "fissionKeepStyle":
+			if a.running && a.runPage == pageFission {
+				break
+			}
+			a.fissionKeepStyle = value == "true" || value == "1"
+			if a.store != nil {
+				a.store.SetInt(platformSettingKey(a.selectedPlatform(), "fission_keep_style"), boolInt(a.fissionKeepStyle))
 			}
 		case "resetWashPrompt":
 			if !(a.running && a.runPage == pageWash) {

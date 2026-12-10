@@ -138,7 +138,7 @@ func (a *App) needsAutoAccountName(id int64, fallback store.Browser) bool {
 	return !fallback.IsLoggedIn && isDefaultPlatformName(fallback.Platform, fallback.Name)
 }
 
-func (a *App) probeAccountUsername(ctx context.Context, endpoint string) (string, error) {
+func (a *App) probeAccountUsername(ctx context.Context, endpoint, home string) (string, error) {
 	if a == nil {
 		return "", nil
 	}
@@ -148,10 +148,10 @@ func (a *App) probeAccountUsername(ctx context.Context, endpoint string) (string
 	if a.wizardProbe != nil {
 		return "", nil
 	}
-	return cdp.ProbeAccountUsername(ctx, endpoint)
+	return cdp.ProbeAccountUsername(ctx, endpoint, home)
 }
 
-func (a *App) waitAccountUsername(endpoint string, stale func() bool) string {
+func (a *App) waitAccountUsername(endpoint, home string, stale func() bool) string {
 	if a == nil || endpoint == "" {
 		return ""
 	}
@@ -174,7 +174,7 @@ func (a *App) waitAccountUsername(endpoint string, stale func() bool) string {
 			return ""
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		raw, err := a.probeAccountUsername(ctx, endpoint)
+		raw, err := a.probeAccountUsername(ctx, endpoint, home)
 		cancel()
 		if err == nil {
 			if name := cdp.SanitizeAccountUsername(raw); name != "" {
@@ -212,7 +212,8 @@ func (a *App) applyAutoAccountName(id int64, rawName string) string {
 			a.clearAutoName(id)
 			return ""
 		}
-	} else if !isDefaultPlatformName(target.Platform, target.Name) {
+	} else if !isDefaultPlatformName(target.Platform, target.Name) && !cdp.IsGoogleAccountLabel(target.Name) {
+		// 旧版本可能把「Google 账号：姓名 (邮箱)」原文存成了名字，这种名字仍允许自动改正。
 		return ""
 	}
 	var samePlatform []string
@@ -325,6 +326,7 @@ func (a *App) watchLogin(b store.Browser, endpoint string) {
 		poll = 2 * time.Second
 	}
 	needsLogin := accountNeedsLogin(b)
+	home := accountHomeURL(b)
 	go func() {
 		outCount := 0
 		for {
@@ -336,7 +338,7 @@ func (a *App) watchLogin(b store.Browser, endpoint string) {
 				return
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
-			state, err := a.probeWizardLogin(ctx, endpoint)
+			state, err := a.probeWizardLogin(ctx, endpoint, home)
 			cancel()
 			if err != nil {
 				continue
@@ -351,7 +353,7 @@ func (a *App) watchLogin(b store.Browser, endpoint string) {
 			}
 			var scraped string
 			if a.needsAutoAccountName(b.ID, b) {
-				scraped = a.waitAccountUsername(endpoint, func() bool {
+				scraped = a.waitAccountUsername(endpoint, home, func() bool {
 					a.mu.Lock()
 					s := a.quitting || a.loginWatchGen[b.ID] != gen
 					a.mu.Unlock()

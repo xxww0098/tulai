@@ -41,6 +41,11 @@ import {
   type WorkbenchStateDTO,
 } from "@/store";
 
+// 与 Go 端 prompts.FissionMinCount / FissionMaxCount / DefaultFissionCount 保持一致；后端会再次收敛。
+const FISSION_MIN_COUNT = 2;
+const FISSION_MAX_COUNT = 10;
+const FISSION_DEFAULT_COUNT = 4;
+
 function buildFallbackWorkbench(shell: ShellStateDTO): WorkbenchStateDTO {
   const mode =
     shell.tab === TAB_GEN ? "free" : shell.tab === TAB_FISSION ? "fission" : "wash";
@@ -126,6 +131,8 @@ function buildFallbackWorkbench(shell: ShellStateDTO): WorkbenchStateDTO {
     canUndoRewash: false,
     rewashUndoCount: 0,
     repeatCount: 1,
+    fissionCount: FISSION_DEFAULT_COUNT,
+    fissionKeepStyle: false,
     imagePromptMode: "unified",
     plannedTasks: 0,
     promptUnitCount: 0,
@@ -380,6 +387,10 @@ export function WorkbenchPage() {
   const sources = wb.sources ?? [];
   const sourceCount = wb.sourcesTotal || sources.length;
   const repeatCount = Math.max(1, Math.min(10, wb.repeatCount || 1));
+  const fissionCount = Math.max(
+    FISSION_MIN_COUNT,
+    Math.min(FISSION_MAX_COUNT, wb.fissionCount || FISSION_DEFAULT_COUNT),
+  );
   const imagePromptMode = wb.imagePromptMode === "per_line" ? "per_line" : "unified";
   const draftLines = useMemo(() => splitNonEmptyLines(promptDraft.value), [promptDraft.value]);
   const hasDuplicateDraftLines = useMemo(() => {
@@ -562,7 +573,7 @@ export function WorkbenchPage() {
     ? "提取主画，去掉载体与边框，输出纯 2D 画面；可补充其他要求..."
     : isFission
       ? wb.skipImages
-        ? "输入裂变主题（自动展开为 4 个方向），或每行 1 个方向共 4 行..."
+        ? `输入裂变主题（自动展开为 ${fissionCount} 个方向），或每行 1 个方向共 ${fissionCount} 行...`
         : "输入多角度/多场景裂变要求，留空按默认方向重构母图..."
       : isFreeImage
         ? imagePromptMode === "per_line"
@@ -795,12 +806,85 @@ export function WorkbenchPage() {
                   </>
                 ) : null}
 
-                {/* 裂变图片：输出尺寸 + 跳过参考图开关 */}
+                {/* 裂变图片：输出尺寸 + 裂变张数 + 画风开关 + 跳过参考图开关 */}
                 {isFission ? (
                   <>
                     {outputSizeSection ? (
                       <div className="shrink-0">{outputSizeSection}</div>
                     ) : null}
+                    <div
+                      data-testid="wb-fission-count-row"
+                      className="flex shrink-0 items-center gap-2"
+                    >
+                      <span className="w-[48px] shrink-0 text-[11px] font-medium text-muted">
+                        裂变张数
+                      </span>
+                      <div className="inline-flex h-[26px] items-center rounded-[8px] border border-hairline bg-sunken p-0.5">
+                        <button
+                          type="button"
+                          data-testid="wb-fission-count-dec"
+                          aria-label="减少裂变张数"
+                          disabled={Boolean(wb.running) || fissionCount <= FISSION_MIN_COUNT}
+                          onClick={() =>
+                            fireIpc(() =>
+                              Workbench.setWorkbenchField(
+                                "fissionCount",
+                                String(Math.max(FISSION_MIN_COUNT, fissionCount - 1)),
+                              ),
+                            )
+                          }
+                          className="flex size-5 cursor-pointer items-center justify-center rounded-[6px] text-muted transition-colors hover:bg-card hover:text-ink disabled:cursor-not-allowed disabled:opacity-35"
+                        >
+                          <Icon name="minus" size={11} />
+                        </button>
+                        <span
+                          data-testid="wb-fission-count-value"
+                          className="tnum min-w-[38px] text-center text-xs font-medium text-ink select-none"
+                        >
+                          {`${fissionCount} 张`}
+                        </span>
+                        <button
+                          type="button"
+                          data-testid="wb-fission-count-inc"
+                          aria-label="增加裂变张数"
+                          disabled={Boolean(wb.running) || fissionCount >= FISSION_MAX_COUNT}
+                          onClick={() =>
+                            fireIpc(() =>
+                              Workbench.setWorkbenchField(
+                                "fissionCount",
+                                String(Math.min(FISSION_MAX_COUNT, fissionCount + 1)),
+                              ),
+                            )
+                          }
+                          className="flex size-5 cursor-pointer items-center justify-center rounded-[6px] text-muted transition-colors hover:bg-card hover:text-ink disabled:cursor-not-allowed disabled:opacity-35"
+                        >
+                          <Icon name="plus" size={11} />
+                        </button>
+                      </div>
+                    </div>
+                    <div className="flex shrink-0 items-center justify-between gap-2">
+                      <span className="flex-1 text-xs text-ink">
+                        {wb.skipImages ? "整组统一画风" : "保持母图画风"}
+                        <span className="ml-1.5 text-[11px] text-muted">
+                          {wb.fissionKeepStyle ? "只改构图、视角与场景" : "画风也随方向变化"}
+                        </span>
+                      </span>
+                      <Switch
+                        size="small"
+                        data-testid="wb-fission-keep-style"
+                        checked={Boolean(wb.fissionKeepStyle)}
+                        disabled={Boolean(wb.running)}
+                        aria-label={wb.skipImages ? "整组统一画风" : "保持母图画风"}
+                        onCheckedChange={(checked) =>
+                          fireIpc(() =>
+                            Workbench.setWorkbenchField(
+                              "fissionKeepStyle",
+                              checked ? "true" : "false",
+                            ),
+                          )
+                        }
+                      />
+                    </div>
                     <div className="flex shrink-0 items-center justify-between gap-2">
                       <span className="flex-1 text-xs text-ink">
                         跳过参考图直接按提示词裂变
@@ -1083,7 +1167,7 @@ export function WorkbenchPage() {
                       {isFission ? (
                         <span className="text-[11px] text-muted">
                           {wb.skipImages
-                            ? "已跳过参考图：在上方输入裂变主题或 4 行方向即可开始"
+                            ? `已跳过参考图：在上方输入裂变主题或 ${fissionCount} 行方向即可开始`
                             : "单图裂变：支持拖入 1 张主图"}
                         </span>
                       ) : isFreeImage ? (

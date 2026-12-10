@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"cmp"
 	"slices"
 	"strings"
 
@@ -81,12 +82,27 @@ func outputPresetsForCaps(caps store.ProviderOutputCaps) []outputPresetSpec {
 		}
 		out = append(out, outputPresetSpec{label: lbl, ratio: "", isAuto: true})
 	}
+	ratios := make([]string, 0, len(caps.Ratios))
 	for _, r := range caps.Ratios {
 		if norm := store.CanonicalRatioToken(r); norm != "" {
-			out = append(out, outputPresetSpec{label: outputRatioLabel(norm), ratio: norm})
+			ratios = append(ratios, norm)
 		}
 	}
+	// 网页菜单顺序各家不同（Gemini 是 1:1、9:16、3:4…），下拉统一按从竖到横排列，方便查找。
+	slices.SortStableFunc(ratios, func(a, b string) int { return cmp.Compare(ratioValue(a), ratioValue(b)) })
+	for _, norm := range ratios {
+		out = append(out, outputPresetSpec{label: outputRatioLabel(norm), ratio: norm})
+	}
 	return out
+}
+
+// ratioValue 返回 W:H 的宽高比数值；解析失败时返回 0。
+func ratioValue(ratio string) float64 {
+	w, h, err := tasks.ParseRatioLine(ratio)
+	if err != nil {
+		return 0
+	}
+	return float64(w) / float64(h)
 }
 
 func outputPresetLabelsForCaps(caps store.ProviderOutputCaps) []string {

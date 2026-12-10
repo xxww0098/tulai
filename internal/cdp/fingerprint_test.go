@@ -639,7 +639,7 @@ func TestFingerprintHeadedLaunchAndPageView(t *testing.T) {
 	if err := OpenURL(endpoint, srv.URL); err != nil {
 		t.Fatalf("OpenURL headed: %v", err)
 	}
-	state, err := ProbeLogin(t.Context(), endpoint)
+	state, err := ProbeLogin(t.Context(), endpoint, srv.URL)
 	if err != nil || state != "in" {
 		t.Fatalf("ProbeLogin headed = %q, err=%v", state, err)
 	}

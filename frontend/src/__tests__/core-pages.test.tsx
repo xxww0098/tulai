@@ -290,6 +290,13 @@ function makeSettingsState(overrides: Partial<SettingsStateDTO> = {}): SettingsS
     updateErr: "",
     updateNotice: "",
     dotMatrixEffect: "grain",
+    mcpEnabled: false,
+    mcpPort: 47631,
+    mcpUrl: "http://127.0.0.1:47631/mcp",
+    mcpToken: "",
+    mcpStatus: "未开启",
+    mcpError: "",
+    mcpConfig: "",
     ...overrides,
   };
 }
@@ -1997,6 +2004,44 @@ describe("SettingsPage", () => {
     });
     rerender(<SettingsPage />);
     expect(screen.getByTestId("settings-captcha-ikunocr-fields")).toBeInTheDocument();
+  });
+
+  it("renders the MCP service card and commits toggle, token reset and config copy", async () => {
+    const setFieldSpy = vi.spyOn(ipc.Settings, "setSettingField").mockResolvedValue(undefined);
+    const copySpy = vi.spyOn(ipc.Core, "copyText").mockResolvedValue(undefined);
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 1280 });
+    useAppStore.setState({ settings: makeSettingsState({ tab: 2 }) });
+
+    const { rerender } = renderPage(<SettingsPage />);
+    const card = screen.getByTestId("settings-mcp-card");
+    expect(card).toHaveTextContent("未开启");
+    expect(screen.getByTestId("settings-mcp-copy-config")).toBeDisabled();
+
+    fireEvent.click(screen.getByRole("switch", { name: "启用 MCP 服务" }));
+    expect(setFieldSpy).toHaveBeenCalledWith("mcpEnabled", "true");
+    await waitFor(() => {
+      expect(screen.getByTestId("settings-autosave-status")).toHaveTextContent("已自动保存");
+    });
+
+    act(() => {
+      useAppStore.setState({
+        settings: makeSettingsState({
+          tab: 2,
+          mcpEnabled: true,
+          mcpStatus: "运行中",
+          mcpToken: "tok_123",
+          mcpConfig: '{"mcpServers":{}}',
+        }),
+      });
+    });
+    rerender(<SettingsPage />);
+    expect(screen.getByTestId("settings-mcp-card")).toHaveTextContent("运行中");
+    expect(screen.getByLabelText("MCP 访问令牌")).toHaveAttribute("type", "password");
+
+    fireEvent.click(screen.getByTestId("settings-mcp-copy-config"));
+    expect(copySpy).toHaveBeenCalledWith('{"mcpServers":{}}');
+    fireEvent.click(screen.getByRole("button", { name: "重置" }));
+    expect(setFieldSpy).toHaveBeenCalledWith("mcpResetToken", "");
   });
 
   it("renders and commits Gemini daily cap on Tab 1", () => {

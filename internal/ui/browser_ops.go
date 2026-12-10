@@ -975,7 +975,7 @@ func (a *App) syncOneAccountUsername(ctx context.Context, b store.Browser) (stri
 	if err != nil {
 		return "", fmt.Errorf("打开平台页面失败: %w", err)
 	}
-	name, pollErr := a.pollSyncedAccountUsername(ctx, ws)
+	name, pollErr := a.pollSyncedAccountUsername(ctx, ws, plat.HomeURL())
 	if ctx.Err() == nil {
 		switch b.Platform {
 		case "千问":
@@ -1026,7 +1026,7 @@ func (a *App) syncOneAccountUsername(ctx context.Context, b store.Browser) (stri
 	return name, pollErr
 }
 
-func (a *App) pollSyncedAccountUsername(ctx context.Context, endpoint string) (string, error) {
+func (a *App) pollSyncedAccountUsername(ctx context.Context, endpoint, home string) (string, error) {
 	a.mu.Lock()
 	nameWait := a.accountNameWait
 	poll := a.accountNamePoll
@@ -1045,7 +1045,7 @@ func (a *App) pollSyncedAccountUsername(ctx context.Context, endpoint string) (s
 			return "", ctx.Err()
 		}
 		probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		state, err := cdp.ProbeLogin(probeCtx, endpoint)
+		state, err := cdp.ProbeLogin(probeCtx, endpoint, home)
 		if err == nil {
 			state = cdp.NormalizeLoginState(state)
 			switch state {
@@ -1066,7 +1066,7 @@ func (a *App) pollSyncedAccountUsername(ctx context.Context, endpoint string) (s
 				if inSince.IsZero() {
 					inSince = time.Now()
 				}
-				name, nameErr := cdp.ProbeAccountUsername(probeCtx, endpoint)
+				name, nameErr := cdp.ProbeAccountUsername(probeCtx, endpoint, home)
 				cancel()
 				if nameErr == nil {
 					if clean := cdp.SanitizeAccountUsername(name); clean != "" {
@@ -1362,15 +1362,4 @@ func (a *App) saveAccountProxy(id int64, raw string) error {
 	}
 	a.refreshBrowsers()
 	return nil
-}
-
-func (a *App) showAccountWindow(row store.Browser) {
-	if a.accountOpen != nil {
-		if err := a.accountOpen(row); err != nil {
-			logging.Log.Errorf("%s 打开窗口失败: %v", accountLabel(row), err)
-		}
-		return
-	}
-	a.selectBrowserID(row.ID)
-	a.launchBrowserInstance(row, nil)
 }

@@ -3,6 +3,7 @@ package tasks
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -271,6 +272,32 @@ func TestExecuteWaitsOnlyBetweenRetries(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestExecuteRetriesUnsentUploadFailureOnce(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := NewEngine(nil, nil, nil, "")
+		calls := 0
+		got := e.execute(context.Background(), Task{}, func(context.Context, *Task) error {
+			calls++
+			return fmt.Errorf("上传: %w", uploadFailure{errors.New("filechooser 超时")})
+		})
+		if got.Status != StatusFailed || calls != 2 || got.Attempts != 2 || !strings.Contains(got.Error, "filechooser 超时") {
+			t.Fatalf("发送前上传失败应自动重试一次: calls=%d task=%+v", calls, got)
+		}
+	})
+	synctest.Test(t, func(t *testing.T) {
+		e := NewEngine(nil, nil, nil, "")
+		calls := 0
+		got := e.execute(context.Background(), Task{}, func(_ context.Context, task *Task) error {
+			calls++
+			task.everSent = true
+			return fmt.Errorf("上传: %w", uploadFailure{errors.New("发送后的上传错误")})
+		})
+		if calls != 1 || got.Attempts != 1 {
+			t.Fatalf("已经尝试发送后不能自动重试: calls=%d task=%+v", calls, got)
+		}
+	})
 }
 
 func TestExecuteCancellationDuringRetryWait(t *testing.T) {

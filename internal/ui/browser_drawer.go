@@ -109,7 +109,8 @@ func (a *App) openBrowserDrawer(row store.Browser) {
 			return
 		}
 		defer page.Close()
-		s.held.Store(true)
+		s.holdManual(a.engine)
+		defer s.releaseManual(a.engine)
 		a.runBrowserDrawer(ctx, s, page)
 	}()
 }
@@ -176,9 +177,24 @@ func (a *App) startDrawerBrowser(ctx context.Context, row store.Browser, root, h
 	return endpoint, err
 }
 
+func (s *browserDrawerState) holdManual(engine *tasks.Engine) {
+	if s == nil {
+		return
+	}
+	if !s.held.Swap(true) && engine != nil && s.row.ID > 0 {
+		engine.SetAccountManual(s.row.ID, true)
+	}
+}
+
 func (s *browserDrawerState) releaseManual(engine *tasks.Engine) {
-	s.held.Store(false)
+	if s == nil {
+		return
+	}
+	wasHeld := s.held.Swap(false)
 	if engine != nil {
+		if wasHeld && s.row.ID > 0 {
+			engine.SetAccountManual(s.row.ID, false)
+		}
 		engine.Wake()
 	}
 }
@@ -245,6 +261,16 @@ func (a *App) browserDrawerBusy(id int64) bool {
 	}
 	_, ok := a.browserPending[id]
 	return ok
+}
+
+func (a *App) canOpenBrowserStandalone(id int64) bool {
+	if a == nil || id <= 0 || a.browserDrawerBusy(id) {
+		return false
+	}
+	if a.manager != nil && a.manager.IsHeadless(id) && a.engine != nil {
+		return !a.engine.ActiveAccounts()[id] || a.engine.AccountAwaitingUser(id)
+	}
+	return true
 }
 
 const (
@@ -331,15 +357,32 @@ func (a *App) runBrowserDrawer(ctx context.Context, s *browserDrawerState, page 
 			return
 		case in := <-s.inputs:
 			if in.Kind == "resume" {
-				s.releaseManual(a.engine)
-				a.browserDrawerUpdate(s, func() { s.resuming = false })
+				probeCtx, stopProbe := context.WithTimeout(ctx, 3*time.Second)
+				state, stateErr := page.LoginState(probeCtx)
+				stopProbe()
+				stateIn := stateErr == nil && state == "in"
+				a.postUI(func() {
+					if stateIn {
+						a.acceptLogin(rowSnap.ID)
+					}
+					s.releaseManual(a.engine)
+					if a.browserDrawer == s {
+						s.resuming = false
+						a.emit("browserDrawer")
+					}
+					a.emit("workbench", "browsers")
+				})
 				continue
 			}
 			if ctx.Err() != nil || !s.held.Load() || a.browserDrawerBusy(rowSnap.ID) {
 				continue
 			}
 			s.lastInput.Store(time.Now().UnixNano())
-			opCtx, stop := context.WithTimeout(ctx, 3*time.Second)
+			inputTimeout := 3 * time.Second
+			if in.Kind == "reload" {
+				inputTimeout = 25 * time.Second
+			}
+			opCtx, stop := context.WithTimeout(ctx, inputTimeout)
 			text, err := page.Input(opCtx, in)
 			stop()
 			if err != nil {
@@ -352,7 +395,7 @@ func (a *App) runBrowserDrawer(ctx context.Context, s *browserDrawerState, page 
 					s.copyText, s.copyReady = text, true
 				})
 			}
-			if (in.Kind == "mousePressed" || in.Kind == "mouseReleased") && time.Since(lastFrame) >= 50*time.Millisecond {
+			if in.Kind == "reload" || ((in.Kind == "mousePressed" || in.Kind == "mouseReleased") && time.Since(lastFrame) >= 50*time.Millisecond) {
 				resetTimer(12 * time.Millisecond)
 			}
 		case <-timer.C:
@@ -404,7 +447,7 @@ func (a *App) runBrowserDrawer(ctx context.Context, s *browserDrawerState, page 
 // BrowserInputDTO is a framework-free pointer/wheel/keyboard event sent from
 // the frontend BrowserStage component to the active CDP PageView.
 type BrowserInputDTO struct {
-	Kind    string  `json:"kind"` // mousePressed | mouseReleased | mouseMoved | mouseWheel | keyDown | text | copy | cut
+	Kind    string  `json:"kind"` // mousePressed | mouseReleased | mouseMoved | mouseWheel | keyDown | text | copy | cut | reload
 	Button  string  `json:"button,omitempty"`
 	Buttons int64   `json:"buttons,omitempty"`
 	X       float64 `json:"x,omitempty"`
@@ -515,7 +558,7 @@ func (a *App) handleBrowserDrawerInput(in BrowserInputDTO) bool {
 			return false
 		}
 		return a.browserDrawerSend(s, cdp.PageInput{Kind: "text", Text: in.Text})
-	case "copy", "cut":
+	case "copy", "cut", "reload":
 		if !s.held.Load() {
 			return false
 		}

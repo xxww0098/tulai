@@ -55,6 +55,13 @@ export const DEFAULT_SETTINGS_STATE: SettingsStateDTO = {
   updateErr: "",
   updateNotice: "",
   dotMatrixEffect: "grain",
+  mcpEnabled: false,
+  mcpPort: 47631,
+  mcpUrl: "http://127.0.0.1:47631/mcp",
+  mcpToken: "",
+  mcpStatus: "未开启",
+  mcpError: "",
+  mcpConfig: "",
 };
 
 export type FlushRegistrar = (fn: () => void) => () => void;

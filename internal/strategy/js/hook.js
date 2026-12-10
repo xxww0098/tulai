@@ -528,11 +528,38 @@
     return r;
   }
 
+  var hookOriginals = new WeakMap();
+  var origFnToString = Function.prototype.toString;
+  function unwrapHookFn(fn) {
+    var cur = fn;
+    while (cur && (typeof cur === 'object' || typeof cur === 'function') && hookOriginals.has(cur)) {
+      cur = hookOriginals.get(cur);
+    }
+    return cur;
+  }
+  var toStringDesc = Object.getOwnPropertyDescriptor(Function.prototype, 'toString');
+  if (!toStringDesc || toStringDesc.configurable) {
+    var wrappedFnToString = new Proxy(origFnToString, {
+      apply: function (target, thisArg, args) {
+        return Reflect.apply(target, unwrapHookFn(thisArg), args);
+      }
+    });
+    hookOriginals.set(wrappedFnToString, origFnToString);
+    try {
+      Object.defineProperty(Function.prototype, 'toString', {
+        value: wrappedFnToString,
+        writable: toStringDesc ? toStringDesc.writable : true,
+        enumerable: toStringDesc ? toStringDesc.enumerable : false,
+        configurable: true
+      });
+    } catch (e) {}
+  }
+
   // ---- fetch 拦截 ----
   var origFetch = window.fetch;
   if (origFetch) {
     // Preserve the original function metadata while observing responses.
-    window.fetch = new Proxy(origFetch, {apply: function (target, receiver, args) {
+    var wrappedFetch = new Proxy(origFetch, {apply: function (target, receiver, args) {
       var input = args[0];
       var url = (typeof input === 'string') ? input : (input && input.url) || (input && typeof input.href === 'string' ? input.href : '') || '';
       var requestTask = taskNumber, isJimengAPI = jimengAPIURL(url), relevant = generationURL(url), ticket = relevant ? beginGeneration() : null, p;
@@ -581,17 +608,21 @@
       }
       return p;
     }});
+    hookOriginals.set(wrappedFetch, origFetch);
+    window.fetch = wrappedFetch;
   }
 
   // ---- XHR 拦截 ----
   var xhrURLs = new WeakMap();
   var origOpen = XMLHttpRequest.prototype.open;
-  XMLHttpRequest.prototype.open = new Proxy(origOpen, {apply: function (target, receiver, args) {
+  var wrappedOpen = new Proxy(origOpen, {apply: function (target, receiver, args) {
     xhrURLs.set(receiver, String(args[1] || ''));
     return Reflect.apply(target, receiver, args);
   }});
+  hookOriginals.set(wrappedOpen, origOpen);
+  XMLHttpRequest.prototype.open = wrappedOpen;
   var origSend = XMLHttpRequest.prototype.send;
-  XMLHttpRequest.prototype.send = new Proxy(origSend, {apply: function (target, xhr, args) {
+  var wrappedSend = new Proxy(origSend, {apply: function (target, xhr, args) {
     var url = xhrURLs.get(xhr) || '', requestTask = taskNumber, isJimengAPI = jimengAPIURL(url), ticket = generationURL(url) ? beginGeneration() : null;
     if (isJimengAPI) observeJimengRequest(url, args[0], requestTask);
     xhr.addEventListener('loadend', function () { finishGeneration(ticket); }, { once: true });
@@ -619,6 +650,8 @@
     });
     try { return Reflect.apply(target, xhr, args); } catch (e) { finishGeneration(ticket); throw e; }
   }});
+  hookOriginals.set(wrappedSend, origSend);
+  XMLHttpRequest.prototype.send = wrappedSend;
 
   // ---- DOM 观察兜底：消息列表新增的图片 ----
   var mo = new MutationObserver(function (muts) {
@@ -1260,8 +1293,15 @@
     }
     var done = !busy && images.length > 0 && (hasFooter || pendingGeneration === 0);
     var fault = '';
+    var replyText = '';
     if (!busy && !images.length) {
       replies.forEach(function (root) { if (!fault) fault = geminiFault(root); });
+      if (!fault && hasFooter) {
+        // 回复已完成却没有图：带上回复开头，Go 端据此判断「只回了文字」并提前结束等待。
+        replies.forEach(function (root) {
+          if (!replyText) replyText = String(root.innerText || root.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+        });
+      }
     }
     var reason = 'no-reply';
     if (!replies.length && !images.length) reason = 'no-reply';
@@ -1270,7 +1310,7 @@
     else if (!images.length) reason = 'no-new-image';
     else if (!done) reason = 'unfinished';
     else reason = 'images-ready';
-    return { busy: busy, done: done, expect: 0, bar: hasFooter, replies: replies.length, reason: reason, fault: fault, here: window.__tulaiConversationKey(location.href), images: images };
+    return { busy: busy, done: done, expect: 0, bar: hasFooter, replies: replies.length, reason: reason, fault: fault || replyText, here: window.__tulaiConversationKey(location.href), images: images };
   }
   function qwenIntlReplies() {
     var all = qwenIntlTopReplies();

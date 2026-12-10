@@ -15,6 +15,43 @@ import (
 	"github.com/xxww0098/tulai/internal/strategy"
 )
 
+// prepTimer 记录发送前各步骤耗时，汇总成一行调试日志，用来找出拖慢出图的步骤。
+type prepTimer struct {
+	start, last time.Time
+	parts       []string
+}
+
+func newPrepTimer() *prepTimer {
+	now := time.Now()
+	return &prepTimer{start: now, last: now}
+}
+
+// mark 记下从上一步结束到现在的耗时；不足 50 毫秒的步骤不记，避免日志被零耗时步骤占满。
+func (p *prepTimer) mark(step string) {
+	now := time.Now()
+	if d := now.Sub(p.last); d >= 50*time.Millisecond {
+		p.parts = append(p.parts, fmt.Sprintf("%s %.1fs", step, d.Seconds()))
+	}
+	p.last = now
+}
+
+func (p *prepTimer) summary() string {
+	total := fmt.Sprintf("共 %.1fs", time.Since(p.start).Seconds())
+	if len(p.parts) == 0 {
+		return total
+	}
+	return total + "（" + strings.Join(p.parts, " · ") + "）"
+}
+
+// errUploadFailed 标记发送前上传源图失败，可以安全地自动重试。
+var errUploadFailed = errors.New("上传源图失败")
+
+// uploadFailure 保留原错误文案，同时让 errors.Is 识别出上传失败。
+type uploadFailure struct{ err error }
+
+func (u uploadFailure) Error() string   { return u.err.Error() }
+func (u uploadFailure) Unwrap() []error { return []error{u.err, errUploadFailed} }
+
 // execute 执行单个任务（含重试）。
 func (e *Engine) execute(ctx context.Context, t Task, attempt func(context.Context, *Task) error) Task {
 	maxAttempts := 1 + e.opts.RetryCount
@@ -76,7 +113,11 @@ func (e *Engine) execute(ctx context.Context, t Task, attempt func(context.Conte
 		}
 		if endedByTimeout(ctx, err) {
 			t.Status = StatusFailed
-			t.Error = "出图超时"
+			if t.submitted {
+				t.Error = submittedTimeoutError(t.Platform)
+			} else {
+				t.Error = "出图超时"
+			}
 			return t
 		}
 		if err == nil {
@@ -153,7 +194,11 @@ func (e *Engine) execute(ctx context.Context, t Task, attempt func(context.Conte
 			}
 			continue
 		}
-		t.Error = err.Error()
+		if t.submitted && strings.Contains(err.Error(), "出图超时") {
+			t.Error = submittedTimeoutError(t.Platform)
+		} else {
+			t.Error = err.Error()
+		}
 		kind := classifyFault(err)
 		if errors.Is(err, captcha.ErrVerificationRequired) {
 			t.Status = StatusNeedsUser
@@ -162,6 +207,12 @@ func (e *Engine) execute(ctx context.Context, t Task, attempt func(context.Conte
 		if kind == faultQuota || kind == faultRate || kind == faultAuth || kind == faultDegraded {
 			t.Status = StatusFailed
 			return t
+		}
+		if errors.Is(err, errUploadFailed) && !t.everSent && !t.submitted && !t.presendRetried && t.Attempts >= maxAttempts {
+			// 上传源图失败时还没有发出任何内容（如上传窗口没弹出），自动再试一次不会重复发送。
+			t.presendRetried = true
+			maxAttempts = t.Attempts + 1
+			logging.Log.Info("#%d 尚未发送就失败（%s），自动重试一次", t.Index, err)
 		}
 		prevSlot := e.slotKey(t.slot)
 		switched := ""
@@ -211,7 +262,11 @@ func endedByTimeout(ctx context.Context, err error) bool {
 func stoppedTask(ctx context.Context, t Task) Task {
 	if endedByTimeout(ctx, nil) {
 		t.Status = StatusFailed
-		t.Error = "出图超时"
+		if t.submitted {
+			t.Error = submittedTimeoutError(t.Platform)
+		} else {
+			t.Error = "出图超时"
+		}
 		return t
 	}
 	if ctx.Err() != nil {
@@ -221,6 +276,24 @@ func stoppedTask(ctx context.Context, t Task) Task {
 	}
 	t.Status = StatusFailed
 	return t
+}
+
+func submittedTimeoutError(platform string) string {
+	platform = strings.TrimSpace(platform)
+	if platform == "" {
+		return "出图超时：已发送，请先在网页核对是否已出图"
+	}
+	ascii := true
+	for i := 0; i < len(platform); i++ {
+		if platform[i] >= 0x80 {
+			ascii = false
+			break
+		}
+	}
+	if ascii {
+		return fmt.Sprintf("出图超时：已发送，请先在 %s 网页核对是否已出图", platform)
+	}
+	return fmt.Sprintf("出图超时：已发送，请先在%s网页核对是否已出图", platform)
 }
 
 // setTaskPhase 更新运行中任务的执行子阶段并刷新队列快照，供前端在真正开始网页生图后再播放点阵动效。
@@ -426,6 +499,8 @@ func (e *Engine) submitOnce(t *Task, strat strategy.Strategy, sess *cdp.Session)
 	if t.submitted {
 		return nil
 	}
+	prep := newPrepTimer()
+	defer func() { logging.Log.Debugf("#%d 发送前耗时 %s", t.Index, prep.summary()) }()
 	reuse := e.reuseWashChat(t, sess)
 	_, intlWash := strat.(*strategy.QwenIntlWash)
 	// 同一账号只留这一张标签，前面任务漏关的豆包页在这里关掉。
@@ -452,6 +527,7 @@ func (e *Engine) submitOnce(t *Task, strat strategy.Strategy, sess *cdp.Session)
 			return fmt.Errorf("新对话: %w", err)
 		}
 	}
+	prep.mark("新对话")
 	// 清理上个任务残留
 	cleanComposer := strat.CleanComposer
 	if gemini, ok := strat.(*strategy.Gemini); ok && e.opts.Wash {
@@ -460,6 +536,7 @@ func (e *Engine) submitOnce(t *Task, strat strategy.Strategy, sess *cdp.Session)
 	if err := cleanComposer(sess); err != nil {
 		return fmt.Errorf("清理输入区: %w", err)
 	}
+	prep.mark("清理输入区")
 	files := t.Images
 	if e.opts.Wash && len(files) > 0 && !(t.Platform == "豆包" && len(t.batch) > 1) {
 		prepared, cleanup, err := prepareWashUploads(t)
@@ -468,11 +545,21 @@ func (e *Engine) submitOnce(t *Task, strat strategy.Strategy, sess *cdp.Session)
 		}
 		defer cleanup()
 		files = prepared
+	} else if e.opts.Fission && len(files) > 0 {
+		prepared, cleanup, err := prepareFissionUploads(t)
+		if err != nil {
+			return fmt.Errorf("准备裂变参考图: %w", err)
+		}
+		defer cleanup()
+		files = prepared
+		prep.mark("压缩母图")
 	}
 	upload := func() error {
 		e.setTaskPhase(t, PhaseUploading)
-		if err := strat.UploadFiles(sess, files); err != nil {
-			return fmt.Errorf("上传: %w", err)
+		err := strat.UploadFiles(sess, files)
+		prep.mark("上传")
+		if err != nil {
+			return fmt.Errorf("上传: %w", uploadFailure{err})
 		}
 		e.traceTask(t, "upload", fmt.Sprintf("#%d 已上传 %d 张源图", t.Index, len(files)), len(files), 0, nil)
 		return nil
@@ -483,6 +570,7 @@ func (e *Engine) submitOnce(t *Task, strat strategy.Strategy, sess *cdp.Session)
 		}
 	}
 	targetRatio, targetRes, explicitRatio, err := e.applyOutputRatio(t, strat, sess, files)
+	prep.mark("设置比例")
 	if err != nil {
 		return err
 	}
@@ -501,6 +589,7 @@ func (e *Engine) submitOnce(t *Task, strat strategy.Strategy, sess *cdp.Session)
 					return fmt.Errorf("确认图像模式: %w", err)
 				}
 			}
+			prep.mark("确认图像模式")
 		}
 		if err := upload(); err != nil {
 			return err
@@ -511,6 +600,7 @@ func (e *Engine) submitOnce(t *Task, strat strategy.Strategy, sess *cdp.Session)
 				return fmt.Errorf("确认图像模式: %w", err)
 			}
 		}
+		prep.mark("上传后确认模式")
 		if targetRatio != "" || targetRes != "" {
 			var applied bool
 			var why string
@@ -548,6 +638,7 @@ func (e *Engine) submitOnce(t *Task, strat strategy.Strategy, sess *cdp.Session)
 	if e.opts.Wash && t.Platform == "即梦" && len(files) > 1 {
 		prompt += fmt.Sprintf("\n按本条消息的附件顺序返回 %d 张独立画作，每张只对应一张原图。", len(files))
 	}
+	prep.mark("上传后设置比例")
 	// 上传预览就绪后再标记，避免把源图回显当作生成结果。
 	if err := strat.MarkTask(sess); err != nil {
 		return err
@@ -558,7 +649,9 @@ func (e *Engine) submitOnce(t *Task, strat strategy.Strategy, sess *cdp.Session)
 		}
 	}
 	// 发送提示词
-	if err := strat.SendPrompt(sess, prompt); err != nil {
+	err = strat.SendPrompt(sess, prompt)
+	prep.mark("发送提示词")
+	if err != nil {
 		if adoptSentChat(t, sess) {
 			t.submitted = true
 			t.everSent = true

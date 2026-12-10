@@ -132,9 +132,9 @@ func promptOptionLabel(id string, options []prompts.Template) string {
 func (a *App) taskPromptList() []string {
 	if a.statePage == pageFission {
 		if a.skipImages {
-			return prompts.FissionTextPrompts(a.prompts)
+			return prompts.FissionTextPrompts(a.prompts, a.fissionCount, a.fissionKeepStyle)
 		}
-		return prompts.FissionPrompts(a.fissionPrompt())
+		return prompts.FissionPrompts(a.fissionPrompt(), a.fissionCount, a.fissionKeepStyle)
 	}
 	if a.statePage == pageWash {
 		return []string{a.washPrompt()}

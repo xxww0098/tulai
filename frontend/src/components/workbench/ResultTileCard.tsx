@@ -239,7 +239,11 @@ export const ResultTileCard = memo(
       [tile, running, mode, batchMode],
     );
     const hasContextActions = !live && menuItems.length > 0;
-    const hasFooterActions = Boolean(tile.actionText || (kind === "active" && tile.accountId > 0));
+    // Issue cards without output render their reason & action inside the dot-matrix
+    // error overlay, so the footer must not repeat the same copy.
+    const stageOwnsIssueCopy = isIssueWithoutOutput;
+    const footerActionText = stageOwnsIssueCopy ? "" : tile.actionText;
+    const hasFooterActions = Boolean(footerActionText || (kind === "active" && tile.accountId > 0));
 
     const subtitleText = [
       tile.accountName || tile.platform,
@@ -371,7 +375,7 @@ export const ResultTileCard = memo(
                 {metaText ? (
                   <span className="tnum truncate text-[10px] text-subtle">{metaText}</span>
                 ) : null}
-                {tile.reason ? (
+                {tile.reason && !stageOwnsIssueCopy ? (
                   <span className="select-text truncate text-[10px] text-status-danger">
                     {tile.reason}
                   </span>
@@ -390,9 +394,9 @@ export const ResultTileCard = memo(
 
               {hasFooterActions ? (
                 <div className="flex shrink-0 items-center gap-0.5">
-                  {tile.actionText ? (
+                  {footerActionText ? (
                     <Button
-                      text={tile.actionText}
+                      text={footerActionText}
                       size="xs"
                       variant="outline"
                       onClick={() => fireIpc(() => Workbench.applyResultAction(tile.taskIndex, tile.actionKey))}

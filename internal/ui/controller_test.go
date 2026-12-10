@@ -1268,3 +1268,109 @@ func TestAppShutdownStopsEngineAndManagerCleanly(t *testing.T) {
 		t.Fatal("App.shutdown hung")
 	}
 }
+
+func TestBrowserDrawerManualReloadAndStandaloneRouting(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "config.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	row, err := st.AddManagedBrowser("豆包", "豆包测试号", filepath.Join(t.TempDir(), "p1"), browser.KindFingerprint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bm := browser.NewManager()
+	eng := tasks.NewEngine(st, bm, nil, "")
+	defer eng.Shutdown()
+
+	// 1. reload input gate + holdManual/releaseManual idempotency
+	drawer := &browserDrawerState{
+		row:    row,
+		inputs: make(chan cdp.PageInput, 4),
+	}
+	a := &App{
+		store:         st,
+		manager:       bm,
+		engine:        eng,
+		browserDrawer: drawer,
+		loginPoll:     5 * time.Millisecond,
+	}
+	defer func() {
+		a.mu.Lock()
+		a.quitting = true
+		a.mu.Unlock()
+	}()
+
+	if a.handleBrowserDrawerInput(BrowserInputDTO{Kind: "reload"}) {
+		t.Fatal("reload input should be rejected when manual hold is inactive")
+	}
+	drawer.holdManual(eng)
+	if !drawer.held.Load() || !eng.AccountManual(row.ID) {
+		t.Fatal("holdManual must set both drawer held flag and engine manual lock")
+	}
+	if !a.handleBrowserDrawerInput(BrowserInputDTO{Kind: "reload"}) || len(drawer.inputs) != 1 {
+		t.Fatal("reload input should be forwarded when manual hold is active")
+	}
+	if in := <-drawer.inputs; in.Kind != "reload" {
+		t.Fatalf("unexpected input queued for reload: %+v", in)
+	}
+	drawer.releaseManual(eng)
+	if drawer.held.Load() || eng.AccountManual(row.ID) {
+		t.Fatal("releaseManual must clear both drawer held flag and engine manual lock")
+	}
+	// If an external handoff re-arms manual lock after drawer release, a late duplicate releaseManual must not clobber it.
+	eng.SetAccountManual(row.ID, true)
+	drawer.releaseManual(eng)
+	if !eng.AccountManual(row.ID) {
+		t.Fatal("duplicate releaseManual must not clear external manual lock")
+	}
+	eng.SetAccountManual(row.ID, false)
+
+	// 2. canOpenBrowserStandalone & GetBrowserDrawerState projection
+	drawer.loading = true
+	svc := &BrowserService{app: a}
+	if dto := svc.GetBrowserDrawerState(context.Background()); dto.CanOpenStandalone {
+		t.Fatalf("CanOpenStandalone should be false while drawer is loading: %+v", dto)
+	}
+	drawer.loading = false
+	if dto := svc.GetBrowserDrawerState(context.Background()); !dto.CanOpenStandalone || dto.Headless {
+		t.Fatalf("unexpected GetBrowserDrawerState standalone flags: %+v", dto)
+	}
+	a.browserPending = map[int64]browserOperation{row.ID: {stopping: false}}
+	if a.canOpenBrowserStandalone(row.ID) {
+		t.Fatal("canOpenBrowserStandalone should be false while browser operation is pending")
+	}
+	a.browserPending = nil
+
+	// 3. TaskVisible routes OpenBrowserDrawer to standalone opener; OpenBrowserStandalone closes drawer and opens window
+	var opened []int64
+	a.accountOpen = func(b store.Browser) error {
+		opened = append(opened, b.ID)
+		return nil
+	}
+	a.closeBrowserDrawer()
+
+	bm.SetTaskVisible(true)
+	svc.OpenBrowserDrawer(context.Background(), row.ID)
+	if a.browserDrawer != nil {
+		t.Fatal("OpenBrowserDrawer with TaskVisible=true should open standalone window instead of drawer")
+	}
+	if len(opened) != 1 || opened[0] != row.ID {
+		t.Fatalf("TaskVisible OpenBrowserDrawer standalone calls = %v, want [%d]", opened, row.ID)
+	}
+
+	bm.SetTaskVisible(false)
+	opened = nil
+	svc.OpenBrowserDrawer(context.Background(), row.ID)
+	if a.browserDrawer == nil || a.browserDrawer.row.ID != row.ID {
+		t.Fatalf("OpenBrowserDrawer with TaskVisible=false did not open drawer: %+v", a.browserDrawer)
+	}
+	svc.OpenBrowserStandalone(context.Background(), row.ID)
+	if a.browserDrawer != nil {
+		t.Fatal("OpenBrowserStandalone should close the open drawer for that account")
+	}
+	if len(opened) != 1 || opened[0] != row.ID {
+		t.Fatalf("OpenBrowserStandalone calls = %v, want [%d]", opened, row.ID)
+	}
+}

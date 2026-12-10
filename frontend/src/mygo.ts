@@ -62,6 +62,8 @@ export interface BrowserDrawerDTO {
   loading: boolean;
   manual: boolean;
   awaitingVerify: boolean;
+  headless: boolean;
+  canOpenStandalone: boolean;
   resuming: boolean;
   busy: boolean;
   err: string;
@@ -87,7 +89,7 @@ export interface BrowserFingerprintDTO {
  * the frontend BrowserStage component to the active CDP PageView.
  */
 export interface BrowserInputDTO {
-  /** mousePressed | mouseReleased | mouseMoved | mouseWheel | keyDown | text | copy | cut */
+  /** mousePressed | mouseReleased | mouseMoved | mouseWheel | keyDown | text | copy | cut | reload */
   kind: string;
   button?: string;
   buttons?: number;
@@ -710,6 +712,13 @@ export interface SettingsStateDTO {
   updateErr: string;
   updateNotice: string;
   dotMatrixEffect: string;
+  mcpEnabled: boolean;
+  mcpPort: number;
+  mcpUrl: string;
+  mcpToken: string;
+  mcpStatus: string;
+  mcpError: string;
+  mcpConfig: string;
 }
 
 /** SharedExitHintDTO describes a same-platform shared-exit warning in the account pool. */
@@ -897,6 +906,8 @@ export interface WorkbenchStateDTO {
   canUndoRewash: boolean;
   rewashUndoCount: number;
   repeatCount: number;
+  fissionCount: number;
+  fissionKeepStyle: boolean;
   imagePromptMode: string;
   plannedTasks: number;
   promptUnitCount: number;
@@ -1078,8 +1089,16 @@ export const Browser = {
   getBrowserState: bind<[], BrowserStateDTO>("Browser.GetBrowserState", () => []),
   /** InstallBrowserRuntime triggers installation of the project-managed Fingerprint browser runtime. */
   installBrowserRuntime: bind<[], void>("Browser.InstallBrowserRuntime", () => []),
-  /** OpenBrowserDrawer opens the floating interactive CDP preview drawer for an account. */
+  /**
+   * OpenBrowserDrawer opens the floating interactive CDP preview drawer for an account,
+   * or brings up / launches its standalone visible window when taskBrowserVisible is enabled.
+   */
   openBrowserDrawer: bind<[number], void>("Browser.OpenBrowserDrawer", (id: number) => [id]),
+  /**
+   * OpenBrowserStandalone switches an account browser to a visible standalone Chromium window
+   * (or brings an already open visible window to front).
+   */
+  openBrowserStandalone: bind<[number], void>("Browser.OpenBrowserStandalone", (id: number) => [id]),
   /** PreviewBrowserRuntimeUpdate checks for a newer release without downloading it. */
   previewBrowserRuntimeUpdate: bind<[], BrowserRuntimeUpdateDTO>("Browser.PreviewBrowserRuntimeUpdate", () => []),
   /**

@@ -338,7 +338,7 @@ func (a *App) wizardLoop(gen int, stop <-chan struct{}) {
 				return
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-			raw, probeErr := a.probeWizardLogin(ctx, ws)
+			raw, probeErr := a.probeWizardLogin(ctx, ws, page)
 			cancel()
 			var scraped string
 			var qwenSt cdp.QwenStatus
@@ -347,7 +347,7 @@ func (a *App) wizardLoop(gen int, stop <-chan struct{}) {
 			var jimengSt cdp.JimengStatus
 			if probeErr == nil && wizardLoggedIn(raw) {
 				if a.needsAutoAccountName(account.ID, account) {
-					scraped = a.waitAccountUsername(ws, func() bool {
+					scraped = a.waitAccountUsername(ws, page, func() bool {
 						return a.wizardStale(gen, stop)
 					})
 				}
@@ -498,11 +498,11 @@ func (a *App) openWizardPage(ws, rawURL string) error {
 	return cdp.OpenURLContext(context.Background(), ws, rawURL)
 }
 
-func (a *App) probeWizardLogin(ctx context.Context, endpoint string) (string, error) {
+func (a *App) probeWizardLogin(ctx context.Context, endpoint, home string) (string, error) {
 	if a.wizardProbe != nil {
 		return a.wizardProbe(ctx, endpoint)
 	}
-	return cdp.ProbeLogin(ctx, endpoint)
+	return cdp.ProbeLogin(ctx, endpoint, home)
 }
 
 // closeLoginWindow 登录成功后关闭这次打开的可见登录窗口。

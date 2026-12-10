@@ -101,6 +101,7 @@ func defaultPlatformWorkspace(platform string) platformWorkspace {
 		fissionPromptChoice: choosePromptLabel,
 		textRepeat:          1,
 		imageRepeat:         1,
+		fissionCount:        prompts.DefaultFissionCount,
 		imagePromptMode:     "unified",
 	}
 }
@@ -148,6 +149,8 @@ func (a *App) capturePlatformWorkspace() platformWorkspace {
 		fissionPromptChoice: a.fissionPromptChoice,
 		textRepeat:          clampRepeat(a.textRepeat),
 		imageRepeat:         clampRepeat(a.imageRepeat),
+		fissionCount:        prompts.ClampFissionCount(a.fissionCount),
+		fissionKeepStyle:    a.fissionKeepStyle,
 		imagePromptMode:     normalizeImagePromptMode(a.imagePromptMode),
 		genSession:          a.genSession,
 		washSession:         a.washSession,
@@ -183,6 +186,8 @@ func (a *App) restorePlatformWorkspace(ws platformWorkspace, platform string) {
 	a.fissionPromptChoice = ws.fissionPromptChoice
 	a.textRepeat = clampRepeat(ws.textRepeat)
 	a.imageRepeat = clampRepeat(ws.imageRepeat)
+	a.fissionCount = prompts.ClampFissionCount(ws.fissionCount)
+	a.fissionKeepStyle = ws.fissionKeepStyle
 	a.imagePromptMode = normalizeImagePromptMode(ws.imagePromptMode)
 	a.genSession = ws.genSession
 	a.washSession = ws.washSession
@@ -301,14 +306,15 @@ func (a *App) plannedTaskCount() (units, total int) {
 		n := len(a.washPendingPaths())
 		return n, n
 	case pageFission:
+		n := prompts.ClampFissionCount(a.fissionCount)
 		if a.skipImages {
-			if len(a.taskPromptList()) == 4 {
-				return 4, 4
+			if len(a.taskPromptList()) == n {
+				return n, n
 			}
 			return 0, 0
 		}
 		if len(a.batchImages()) == 1 {
-			return 4, 4
+			return n, n
 		}
 		return 0, 0
 	default:
@@ -899,7 +905,7 @@ func (a *App) workbenchPlan(rows []store.Browser) WorkbenchPlan {
 		hasImages = len(sources) > 0
 	case pageFission:
 		if a.skipImages {
-			hasPrompts = len(promptList) == 4
+			hasPrompts = len(promptList) == prompts.ClampFissionCount(a.fissionCount)
 		} else {
 			sources = a.batchImages()
 			hasImages = len(sources) == 1

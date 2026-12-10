@@ -172,7 +172,7 @@ func mustOpen(t *testing.T, path string) *os.File {
 	return f
 }
 
-func TestGroupIntoPicksLargestAndChains(t *testing.T) {
+func TestGroupIntoPicksLargest(t *testing.T) {
 	sigs := []Signature{
 		{Path: "/x/small.png", Width: 40, Height: 40, Bytes: 100, Pixels: "p1", Hash: 0x00},
 		{Path: "/x/big.png", Width: 400, Height: 400, Bytes: 300, Pixels: "p1", Hash: 0x00},
@@ -193,6 +193,47 @@ func TestGroupIntoPicksLargestAndChains(t *testing.T) {
 	// 阈值 2 时 other（差 64 位）不该被并进来。
 	if len(GroupInto(sigs, Options{MaxDistance: 0})) != 1 {
 		t.Fatal("阈值 0 时也应保留像素完全相同的那一组")
+	}
+}
+
+// TestGroupIntoDoesNotChain 是回归测试：早先用并查集，A 像 B、B 像 C 就三张同组，
+// 宽松档下一批 32 张不同形状的洗图塌成了 25 张一组。现在每张重复图都必须直接像保留图。
+func TestGroupIntoDoesNotChain(t *testing.T) {
+	sigs := []Signature{
+		{Path: "/x/a.png", Width: 800, Height: 800, Pixels: "a", Hash: 0b0000},
+		{Path: "/x/b.png", Width: 400, Height: 400, Pixels: "b", Hash: 0b0011},
+		{Path: "/x/c.png", Width: 200, Height: 200, Pixels: "c", Hash: 0b1111},
+	}
+	groups := GroupInto(sigs, Options{MaxDistance: 2})
+	if len(groups) != 1 {
+		t.Fatalf("组数 = %d, want 1: %+v", len(groups), groups)
+	}
+	if g := groups[0]; g.Keep != 0 || len(g.Dups) != 1 || g.Dups[0] != 1 || g.Distance != 2 {
+		t.Fatalf("分组 = %+v, want a 留下、只并进 b", g)
+	}
+	// 中间那张最大时，a、c 都直接像它，三张同组没问题。
+	sigs[1].Width, sigs[1].Height = 1600, 1600
+	groups = GroupInto(sigs, Options{MaxDistance: 2})
+	if len(groups) != 1 || groups[0].Keep != 1 || len(groups[0].Dups) != 2 {
+		t.Fatalf("分组 = %+v, want b 留下、a 和 c 都是重复", groups)
+	}
+	for _, g := range groups {
+		if g.Distance > 2 {
+			t.Fatalf("组内离保留图最远 %d 位，超过阈值 2", g.Distance)
+		}
+	}
+}
+
+// TestGroupIntoJoinsNearestKeep 一张图同时像两张保留图时，并进差得少的那组。
+func TestGroupIntoJoinsNearestKeep(t *testing.T) {
+	sigs := []Signature{
+		{Path: "/x/far.png", Width: 900, Height: 900, Pixels: "f", Hash: 0b000000},
+		{Path: "/x/near.png", Width: 800, Height: 800, Pixels: "n", Hash: 0b111100},
+		{Path: "/x/q.png", Width: 100, Height: 100, Pixels: "q", Hash: 0b111000},
+	}
+	groups := GroupInto(sigs, Options{MaxDistance: 3})
+	if len(groups) != 1 || groups[0].Keep != 1 || len(groups[0].Dups) != 1 || groups[0].Dups[0] != 2 {
+		t.Fatalf("分组 = %+v, want q 并进 near（差 1 位）而不是 far（差 3 位）", groups)
 	}
 }
 
@@ -454,10 +495,18 @@ func TestPixelDigestAndMeanColorFastPathsMatchGeneric(t *testing.T) {
 		if got, want := pixelDigest(tc.img), pixelDigest(genericImage{tc.img}); got != want {
 			t.Fatalf("%s pixelDigest fast path mismatch: got=%s want=%s", tc.name, got, want)
 		}
-		gr, gg, gb := meanColor(tc.img)
-		wr, wg, wb := meanColor(genericImage{tc.img})
+		gr, gg, gb, gl := colorStats(tc.img)
+		wr, wg, wb, wl := colorStats(genericImage{tc.img})
 		if gr != wr || gg != wg || gb != wb {
-			t.Fatalf("%s meanColor fast path mismatch: got=(%d,%d,%d) want=(%d,%d,%d)", tc.name, gr, gg, gb, wr, wg, wb)
+			t.Fatalf("%s colorStats mean fast path mismatch: got=(%d,%d,%d) want=(%d,%d,%d)", tc.name, gr, gg, gb, wr, wg, wb)
+		}
+		if len(gl) != layoutLen || len(wl) != layoutLen {
+			t.Fatalf("%s colorStats layout len = %d/%d, want %d", tc.name, len(gl), len(wl), layoutLen)
+		}
+		for i := range gl {
+			if d := int(gl[i]) - int(wl[i]); d < -1 || d > 1 {
+				t.Fatalf("%s colorStats layout[%d] fast=%d generic=%d", tc.name, i, gl[i], wl[i])
+			}
 		}
 	}
 }
@@ -468,5 +517,78 @@ func BenchmarkPixelDigest2048(b *testing.B) {
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		_ = pixelDigest(img)
+	}
+}
+
+// shapeOnWhite 画白底上居中的一块带明暗的色块，模拟白底商品主图。
+func shapeOnWhite(w, h int, c color.RGBA, circle bool) *image.RGBA {
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			fx, fy := float64(x)/float64(w), float64(y)/float64(h)
+			in := (fx > 0.3 && fx < 0.7 && fy > 0.25 && fy < 0.85) || (fy > 0.25 && fy < 0.45 && fx > 0.15 && fx < 0.85)
+			if circle {
+				dx, dy := fx-0.5, fy-0.55
+				in = dx*dx+dy*dy < 0.09
+			}
+			if !in {
+				img.SetRGBA(x, y, color.RGBA{R: 255, G: 255, B: 255, A: 255})
+				continue
+			}
+			k := 0.8 + 0.2*fy
+			img.SetRGBA(x, y, color.RGBA{R: uint8(float64(c.R) * k), G: uint8(float64(c.G) * k), B: uint8(float64(c.B) * k), A: 255})
+		}
+	}
+	return img
+}
+
+// TestColorVariantsAreNotDuplicates 是回归测试：pHash 只看灰度，白底上同一款式的红色和蓝色
+// 只差 2 位，严格档都会判成同一张；色块布局要把它们分开。
+func TestColorVariantsAreNotDuplicates(t *testing.T) {
+	red := HashImage(shapeOnWhite(300, 400, color.RGBA{R: 200, G: 30, B: 30, A: 255}, false))
+	blue := HashImage(shapeOnWhite(300, 400, color.RGBA{R: 30, G: 60, B: 200, A: 255}, false))
+	if d := Hamming(red.Hash, blue.Hash); d > 6 {
+		t.Fatalf("前提不成立：红蓝两款 pHash 差 %d 位，本该很近", d)
+	}
+	if Similar(red, blue, Options{MaxDistance: 12}) {
+		t.Fatal("同款不同色不该判重复")
+	}
+	if got := len(GroupInto([]Signature{red, blue}, Options{MaxDistance: 12})); got != 0 {
+		t.Fatalf("同款不同色分出 %d 组, want 0", got)
+	}
+}
+
+// TestLayoutKeepsBrightnessShiftedAndResizedCopy 是布局比较不能误伤的场景：
+// 同一张图整体压暗一半、缩小一半，照样判成重复。
+func TestLayoutKeepsBrightnessShiftedAndResizedCopy(t *testing.T) {
+	src := shapeOnWhite(400, 400, color.RGBA{R: 40, G: 90, B: 210, A: 255}, true)
+	dark := image.NewRGBA(src.Bounds())
+	for i := range src.Pix {
+		dark.Pix[i] = src.Pix[i]
+		if i%4 != 3 {
+			dark.Pix[i] = src.Pix[i] / 2
+		}
+	}
+	small := image.NewRGBA(image.Rect(0, 0, 200, 200))
+	for y := 0; y < 200; y++ {
+		for x := 0; x < 200; x++ {
+			small.Set(x, y, src.At(2*x, 2*y))
+		}
+	}
+	orig := HashImage(src)
+	for name, img := range map[string]image.Image{"压暗": dark, "缩小": small} {
+		sig := HashImage(img)
+		if !Similar(orig, sig, Options{MaxDistance: 6}) {
+			t.Fatalf("%s后的同一张图没判成重复：pHash 差 %d 位", name, Hamming(orig.Hash, sig.Hash))
+		}
+	}
+}
+
+// TestPixelDigestIncludesSize 同色纯色图换个宽高，像素字节一样，摘要也必须不同。
+func TestPixelDigestIncludesSize(t *testing.T) {
+	tall := image.NewGray(image.Rect(0, 0, 100, 200))
+	wide := image.NewGray(image.Rect(0, 0, 200, 100))
+	if pixelDigest(tall) == pixelDigest(wide) {
+		t.Fatal("100×200 和 200×100 的纯色图像素摘要相同")
 	}
 }

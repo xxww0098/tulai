@@ -82,7 +82,7 @@ async function main() {
     return { ok: true, message: '已加入 tulai 下载列表' }
   }
 
-  function page(id, href, initialCards) {
+  function page(id, href, initialCards, metadata = {}) {
     const state = { cards: initialCards, blocked: false }
     const location = new URL(href)
     tabs.set(id, href)
@@ -94,9 +94,9 @@ async function main() {
     const root = new Element('html')
     root.scrollHeight = 3000
     const document = {
-      documentElement: root, baseURI: 'https://www.temu.com/', title: '搜索', images: [], listeners: {},
+      documentElement: root, baseURI: href, title: '搜索', images: [], listeners: {},
       createElement: tag => new Element(tag),
-      querySelector: selector => selector === '.js-search-goodsList' ? list : null,
+      querySelector: selector => selector === '.js-search-goodsList' ? list : metadata[selector] || null,
       addEventListener(type, fn) { this.listeners[type] = fn },
     }
     const timers = new Map()
@@ -218,6 +218,20 @@ async function main() {
   const beforeChildren = unavailable.root.children.length
   unavailable.refresh()
   assert.strictEqual(unavailable.root.children.length, beforeChildren + 1, '宿主被移除后应自动重新挂载')
+
+  const pinImage = { content: 'https://i.pinimg.com/736x/ab/cd/ef/landscape.jpg' }
+  const pin = page(4, 'https://www.pinterest.com/pin/12345/', [], {
+    'meta[property="og:url"], meta[name="og:url"]': { content: 'https://www.pinterest.com/pin/landscape--12345/' },
+    'meta[property="og:image"], meta[name="og:image"]': pinImage,
+  })
+  assert.strictEqual(pin.host.style.display, 'block', 'Pin 仅有公开主图元数据时应显示下载按钮')
+  pinImage.content = 'https://s.pinimg.com/images/facebook_share_image.png'
+  pin.refresh()
+  assert.strictEqual(pin.host.style.display, 'none', '站点分享图不能充当 Pin 主图')
+  pinImage.content = 'https://i.pinimg.com/736x/ab/cd/ef/landscape.jpg'
+  pin.location.href = 'https://www.pinterest.com/pin/67890/'
+  pin.refresh()
+  assert.strictEqual(pin.host.style.display, 'none', '切换 Pin 后不能使用上一张图的元数据')
 
   // Verify open Shadow DOM image detection and multi-layer CSS background-image detection.
   testShadowAndMultiLayerBackground()

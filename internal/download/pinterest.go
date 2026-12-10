@@ -141,13 +141,21 @@ func pinterestSearchPinImage(page *url.URL, node *html.Node) bool {
 	if node.Type != html.ElementNode || (node.Data != "img" && node.Data != "source") {
 		return false
 	}
+	var inPreviewImage, inPreviewCard bool
 	for parent := node.Parent; parent != nil; parent = parent.Parent {
 		if parent.Type == html.ElementNode && parent.Data == "a" {
 			link, err := crawlURL(page, attribute(parent, "href"))
 			return err == nil && sameOrigin(page, link) && pinterestPageRef(link).pin != ""
 		}
+		// Logged-out search cards show the Pin image inside a button without a permalink.
+		switch attribute(parent, "data-test-id") {
+		case "gated-pin-image":
+			inPreviewImage = true
+		case "gated-pin-rep":
+			inPreviewCard = inPreviewImage
+		}
 	}
-	return false
+	return inPreviewCard
 }
 
 func discoverPinterest(ctx context.Context, getter Getter, root *url.URL) (Discovery, error) {

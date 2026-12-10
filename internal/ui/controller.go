@@ -136,6 +136,8 @@ type platformWorkspace struct {
 	fissionPromptChoice string
 	textRepeat          int
 	imageRepeat         int
+	fissionCount        int
+	fissionKeepStyle    bool
 	imagePromptMode     string
 	genSession          int64
 	washSession         int64
@@ -225,33 +227,36 @@ type App struct {
 	downloadRetries   float64
 	downloadRateKB    float64
 
-	batchMode       int
-	textRepeat      int
-	imageRepeat     int
-	imagePromptMode string
-	platformAuto    bool
-	logPaused       bool
-	logPick         int
-	logQuery        string
-	logSource       string
-	logExpanded     map[int]bool
+	batchMode        int
+	textRepeat       int
+	imageRepeat      int
+	fissionCount     int
+	fissionKeepStyle bool
+	imagePromptMode  string
+	platformAuto     bool
+	logPaused        bool
+	logPick          int
+	logQuery         string
+	logSource        string
+	logExpanded      map[int]bool
 
-	stageTab         int
-	stagePicked      bool
-	outputNote       string
-	skipImages       bool
-	galleryOn        bool
-	galleryTitle     string
-	gallerySelected  map[string]bool
-	previewOn        bool
-	previewPath      string
-	statePage        int
-	parked           map[int]pageState
-	platformSpaces   map[string]platformWorkspace
+	stageTab        int
+	stagePicked     bool
+	outputNote      string
+	skipImages      bool
+	galleryOn       bool
+	galleryTitle    string
+	gallerySelected map[string]bool
+	previewOn       bool
+	previewPath     string
+	statePage       int
+	parked          map[int]pageState
+	platformSpaces  map[string]platformWorkspace
 	retryBase       []tasks.Task
 	resultRunSerial uint64
-	runPage          int
-	runPlatform      string
+	runPage         int
+	runPlatform     string
+	mcp             mcpState
 
 	// Captcha & proxy
 	captchaEnabled bool
@@ -266,17 +271,17 @@ type App struct {
 	proxySaved     string
 
 	// Workbench sources & subpages
-	sources         []sourceImage
-	srcSel          int
-	dedup           dedupState
-	fileRename      renameState
-	edit            imageEditState
-	uiUpdates       []func()
+	sources              []sourceImage
+	srcSel               int
+	dedup                dedupState
+	fileRename           renameState
+	edit                 imageEditState
+	uiUpdates            []func()
 	unreadableWorkspaces map[workspaceSlot]string
-	workspaceWrites int
-	runPersistTimer *time.Timer
-	runPersistDirty map[workspaceSlot]struct{}
-	runEmitPending  bool
+	workspaceWrites      int
+	runPersistTimer      *time.Timer
+	runPersistDirty      map[workspaceSlot]struct{}
+	runEmitPending       bool
 
 	// Queue & workspace state
 	queue           []tasks.Task
@@ -349,6 +354,7 @@ func NewApp(st *store.Store, bm *browser.Manager, eng *tasks.Engine, dataRoot st
 	if bm != nil {
 		bm.SetExitHandler(a.handleBrowserExit)
 	}
+	a.loadMCPSettings()
 	if st != nil {
 		a.loadSettings()
 		a.applyWizardGate()
@@ -370,6 +376,7 @@ func Run(st *store.Store, bm *browser.Manager, eng *tasks.Engine, dataRoot strin
 	stopPump := a.startEventPump(host)
 
 	RegisterBindings(a)
+	_ = a.call(context.Background(), a.startMCPFromSettings)
 	if err := mygo.Protocol.Handle(MediaScheme, a.media); err != nil {
 		logging.Log.Errorf("注册本地媒体协议失败: %v", err)
 	}
@@ -523,6 +530,7 @@ func (a *App) shutdown(loginStop context.CancelFunc, loginWG *sync.WaitGroup) {
 	if a == nil {
 		return
 	}
+	a.stopMCPForShutdown()
 	a.StopActor()
 	a.mu.Lock()
 	alreadyQuitting := a.quitting
@@ -1021,6 +1029,8 @@ func (a *App) loadPlatformWorkspaceFromStore(platform string, s *store.Store) {
 	}
 	a.textRepeat = clampRepeat(s.GetInt(platformSettingKey(platform, "free_text_repeat")))
 	a.imageRepeat = clampRepeat(s.GetInt(platformSettingKey(platform, "free_image_repeat")))
+	a.fissionCount = prompts.ClampFissionCount(s.GetInt(platformSettingKey(platform, "fission_count")))
+	a.fissionKeepStyle = s.Get(platformSettingKey(platform, "fission_keep_style")) == "1"
 	a.imagePromptMode = normalizeImagePromptMode(s.Get(platformSettingKey(platform, "image_prompt_mode")))
 	wash := pageState{srcSel: -1, prompts: s.Get(platformSettingKey(platform, "wash_prompt"))}
 	if strings.TrimSpace(wash.prompts) == "" {
@@ -1164,6 +1174,8 @@ func (a *App) saveSettings() {
 			s.SetInt(platformSettingKey(platform, "fission_stage"), fission.stageTab)
 			s.SetInt(platformSettingKey(platform, "fission_stage_picked"), boolInt(fission.stagePicked))
 			s.SetInt(platformSettingKey(platform, "fission_skip_images"), boolInt(fission.skipImages))
+			s.SetInt(platformSettingKey(platform, "fission_count"), prompts.ClampFissionCount(ws.fissionCount))
+			s.SetInt(platformSettingKey(platform, "fission_keep_style"), boolInt(ws.fissionKeepStyle))
 		}
 		if a.workspaceReadError(platform, pageHome) != "" {
 			return
@@ -1315,34 +1327,15 @@ func (a *App) taskOptions(platforms, promptList, paths []string) tasks.Options {
 			concPlatform = platforms[0]
 		}
 	}
-	opts := tasks.Options{
-		Platforms:           platforms,
-		Prompts:             promptList,
-		PromptSuffix:        a.promptSuffix,
-		UseSuffix:           a.useSuffix,
-		StructuredPrompt:    a.promptExtras(a.statePage, a.currentPromptParts()),
-		Images:              paths,
-		Concurrency:         a.taskConcurrencyFor(concPlatform),
-		RetryCount:          int(a.retryCount),
-		SendWait:            int(a.sendWait),
-		WaitBeforeSend:      int(a.waitBefore),
-		WaitResult:          a.waitResult,
-		WaitResultSeconds:   int(a.waitResultS),
-		TaskSwitching:       a.taskSwitch,
-		TaskSwitchingCount:  int(a.switchCount),
-		StartBrowserIndex:   int(a.startBrowserIdx),
-		OutputPath:          a.outputPath,
-		Numbering:           a.numberingFor(a.statePage),
-		OutputSize:          a.outputSizeFor(concPlatform),
-		RepeatCount:         a.currentRepeatCount(),
-		AutoDeleteHistory:   a.autoDeleteHistory,
-		DownloadConcurrency: int(a.downloadConc),
-		DownloadRetries:     int(a.downloadRetries),
-		DownloadRateKBps:    int(a.downloadRateKB),
-		DailyCap:            a.shownDailyCap(),
-		DailyCaps:           a.dailyCaps(),
-		RiskyWords:          tasks.ParseWords(a.riskyWords),
-	}
+	opts := a.baseTaskOptions(concPlatform)
+	opts.Platforms = platforms
+	opts.Prompts = promptList
+	opts.PromptSuffix = a.promptSuffix
+	opts.UseSuffix = a.useSuffix
+	opts.StructuredPrompt = a.promptExtras(a.statePage, a.currentPromptParts())
+	opts.Images = paths
+	opts.Numbering = a.numberingFor(a.statePage)
+	opts.RepeatCount = a.currentRepeatCount()
 	switch a.statePage {
 	case pageWash:
 		opts.Wash = true
@@ -1356,6 +1349,31 @@ func (a *App) taskOptions(platforms, promptList, paths []string) tasks.Options {
 		opts.WaitResult = true
 	}
 	return opts
+}
+
+// baseTaskOptions holds the global scheduling, output and download settings for
+// a run on platform, without any workbench page state (prompts, sources, mode).
+func (a *App) baseTaskOptions(platform string) tasks.Options {
+	return tasks.Options{
+		Concurrency:         a.taskConcurrencyFor(platform),
+		RetryCount:          int(a.retryCount),
+		SendWait:            int(a.sendWait),
+		WaitBeforeSend:      int(a.waitBefore),
+		WaitResult:          a.waitResult,
+		WaitResultSeconds:   int(a.waitResultS),
+		TaskSwitching:       a.taskSwitch,
+		TaskSwitchingCount:  int(a.switchCount),
+		StartBrowserIndex:   int(a.startBrowserIdx),
+		OutputPath:          a.outputPath,
+		OutputSize:          a.outputSizeFor(platform),
+		AutoDeleteHistory:   a.autoDeleteHistory,
+		DownloadConcurrency: int(a.downloadConc),
+		DownloadRetries:     int(a.downloadRetries),
+		DownloadRateKBps:    int(a.downloadRateKB),
+		DailyCap:            a.shownDailyCap(),
+		DailyCaps:           a.dailyCaps(),
+		RiskyWords:          tasks.ParseWords(a.riskyWords),
+	}
 }
 
 func (a *App) resolvedOutputDir() string {

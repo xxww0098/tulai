@@ -1,14 +1,18 @@
 // Package dedup 找出重复图片，把不重复的那份复制到新文件夹。
 //
 // 判重分两级，都不看文件名和元数据：
-//   - 解码后像素的 SHA-256 相同，就是同一张图（换个编码、改个名也算）；
+//   - 解码后的尺寸和像素的 SHA-256 都相同，就是同一张图（换个编码、改个名也算）；
 //   - 否则按 pHash（32×32 灰度做 DCT 取低频 8×8）的汉明距离判近似，差得越少越像。
+//     pHash 只看灰度轮廓，白底上居中的蓝色圆和黄色六边形也可能只差几位，
+//     所以近似图还要过一道 8×8 色块布局比较，颜色分布对不上的不算重复。
 //
-// 分组用并查集，A 像 B、B 像 C 时三张归一组。组里留下分辨率最大的那张。
+// 分组时先按分辨率从大到小排，每张图只并进和「保留的那张」直接相像的组。
+// 组里每张重复图都和保留图相像，不会因为 A 像 B、B 像 C 就把差得很远的 A 和 C 并成一组。
 package dedup
 
 import (
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/csv"
 	"encoding/hex"
 	"fmt"
@@ -41,6 +45,21 @@ const flatVariance = 4
 // flatColorGap 是两张都平坦时允许的平均色差。纯白底和纯黑底差 255，必须挡住。
 const flatColorGap = 48
 
+// 色块布局：整图切成 8×8 格，每格记平均色，用来挡住灰度轮廓相近、颜色分布不同的两张图。
+//
+// 门槛按本机一批 32 张白底水彩色块洗图（10 种形状和颜色）和重存、缩放、压暗、提亮、
+// 裁 2%～4% 的副本实测：同一张图最多 3 格的单通道差超过 32，不同图至少 7 格。
+const (
+	layoutSide = 8
+	layoutLen  = layoutSide * layoutSide * 3
+	// layoutCellGap 是一格算「颜色不同」的单通道差。
+	layoutCellGap = 32
+	// layoutMaxCells 是最多允许几格颜色不同，给角标、轻微裁剪留余量。
+	layoutMaxCells = 3
+	// layoutMaxGain 是亮度对齐时最多把暗图放大几倍，再暗就不硬拉了。
+	layoutMaxGain = 4.0
+)
+
 // Signature 是一张图的判重指纹。
 type Signature struct {
 	Path   string
@@ -55,6 +74,9 @@ type Signature struct {
 	MeanR, MeanG, MeanB uint8
 	// Flat 表示这张图几乎没有纹理（纯色、纯白底、纯黑底）。
 	Flat bool
+	// Layout 是 8×8 格的平均色，按行排列，每格 R、G、B 三个字节。
+	// 为 nil 时不做布局比较：PerceptualHashImage 不算它，边长不到 8 像素的图也不算。
+	Layout []uint8
 }
 
 // Options 是一次去重的口径。
@@ -85,13 +107,13 @@ func Hash(path string) (Signature, error) {
 	return sig, nil
 }
 
-// HashImage 直接对已解码的图像计算感知哈希、平均色与平坦度，不读盘也不算整图像素 SHA-256。
+// HashImage 直接对已解码的图像计算感知哈希、平均色、色块布局与平坦度，不读盘也不算整图像素 SHA-256。
 func HashImage(img image.Image) Signature {
 	sig := PerceptualHashImage(img)
 	if img == nil {
 		return sig
 	}
-	sig.MeanR, sig.MeanG, sig.MeanB = meanColor(img)
+	sig.MeanR, sig.MeanG, sig.MeanB, sig.Layout = colorStats(img)
 	return sig
 }
 
@@ -128,7 +150,8 @@ func PerceptualHashFile(path string) (Signature, error) {
 	return sig, nil
 }
 
-// pixelDigest 按行流式计算整图像素 RGBA 摘要，避免为 2K/4K 大图分配数十 MB 临时缓冲与逐像素接口拆箱。
+// pixelDigest 按行流式计算尺寸加整图像素 RGBA 的摘要，避免为 2K/4K 大图分配数十 MB 临时缓冲与逐像素接口拆箱。
+// 尺寸要算进去：同色的 100×200 和 200×100 纯色图像素字节一模一样，却不是同一张图。
 func pixelDigest(img image.Image) string {
 	b := img.Bounds()
 	w := b.Dx()
@@ -137,6 +160,10 @@ func pixelDigest(img image.Image) string {
 		return hex.EncodeToString(sum[:])
 	}
 	h := sha256.New()
+	var dims [8]byte
+	binary.BigEndian.PutUint32(dims[:4], uint32(w))
+	binary.BigEndian.PutUint32(dims[4:], uint32(b.Dy()))
+	h.Write(dims[:])
 	rowBuf := make([]byte, w*4)
 	switch src := img.(type) {
 	case *image.RGBA:
@@ -217,74 +244,120 @@ func pixelDigest(img image.Image) string {
 	}
 }
 
-// meanColor 是整图的平均色，对常见像素格式走直接切片读取快路径。
-func meanColor(img image.Image) (uint8, uint8, uint8) {
+// colorStats 一次遍历算出整图平均色和 8×8 色块布局，对常见像素格式走直接切片读取快路径。
+// 边长不到 8 像素的图分不满格子，布局返回 nil。
+func colorStats(img image.Image) (uint8, uint8, uint8, []uint8) {
 	b := img.Bounds()
 	w, h := b.Dx(), b.Dy()
 	n := uint64(w) * uint64(h)
 	if n == 0 {
-		return 0, 0, 0
+		return 0, 0, 0, nil
 	}
-	var rs, gs, bs uint64
+	// cellX[x] 是第 x 列落在哪一格，按行加上 cellRow 就是格子下标。
+	cellX := make([]int, w)
+	for x := range cellX {
+		cellX[x] = x * layoutSide / w
+	}
+	cellRow := func(y int) int { return (y - b.Min.Y) * layoutSide / h * layoutSide }
+	var sums [layoutSide * layoutSide][3]uint64
 	switch src := img.(type) {
 	case *image.RGBA:
 		for y := b.Min.Y; y < b.Max.Y; y++ {
+			row := cellRow(y)
 			off := (y-src.Rect.Min.Y)*src.Stride + (b.Min.X-src.Rect.Min.X)*4
 			pix := src.Pix[off : off+w*4]
-			for i := 0; i < len(pix); i += 4 {
-				rs += uint64(pix[i])
-				gs += uint64(pix[i+1])
-				bs += uint64(pix[i+2])
+			for x := 0; x < w; x++ {
+				i, s := x*4, &sums[row+cellX[x]]
+				s[0] += uint64(pix[i])
+				s[1] += uint64(pix[i+1])
+				s[2] += uint64(pix[i+2])
 			}
 		}
 	case *image.NRGBA:
 		for y := b.Min.Y; y < b.Max.Y; y++ {
+			row := cellRow(y)
 			off := (y-src.Rect.Min.Y)*src.Stride + (b.Min.X-src.Rect.Min.X)*4
 			pix := src.Pix[off : off+w*4]
-			for i := 0; i < len(pix); i += 4 {
+			for x := 0; x < w; x++ {
+				i, s := x*4, &sums[row+cellX[x]]
 				a := uint32(pix[i+3])
 				if a == 255 {
-					rs += uint64(pix[i])
-					gs += uint64(pix[i+1])
-					bs += uint64(pix[i+2])
+					s[0] += uint64(pix[i])
+					s[1] += uint64(pix[i+1])
+					s[2] += uint64(pix[i+2])
 				} else if a > 0 {
-					rs += uint64(((uint32(pix[i]) * 0x101 * a) / 0xff) >> 8)
-					gs += uint64(((uint32(pix[i+1]) * 0x101 * a) / 0xff) >> 8)
-					bs += uint64(((uint32(pix[i+2]) * 0x101 * a) / 0xff) >> 8)
+					s[0] += uint64(((uint32(pix[i]) * 0x101 * a) / 0xff) >> 8)
+					s[1] += uint64(((uint32(pix[i+1]) * 0x101 * a) / 0xff) >> 8)
+					s[2] += uint64(((uint32(pix[i+2]) * 0x101 * a) / 0xff) >> 8)
 				}
 			}
 		}
 	case *image.YCbCr:
 		for y := b.Min.Y; y < b.Max.Y; y++ {
+			row := cellRow(y)
 			for x := b.Min.X; x < b.Max.X; x++ {
 				yi := src.YOffset(x, y)
 				ci := src.COffset(x, y)
 				r, g, bl := color.YCbCrToRGB(src.Y[yi], src.Cb[ci], src.Cr[ci])
-				rs += uint64(r)
-				gs += uint64(g)
-				bs += uint64(bl)
+				s := &sums[row+cellX[x-b.Min.X]]
+				s[0] += uint64(r)
+				s[1] += uint64(g)
+				s[2] += uint64(bl)
 			}
 		}
 	case *image.Gray:
 		for y := b.Min.Y; y < b.Max.Y; y++ {
+			row := cellRow(y)
 			off := (y-src.Rect.Min.Y)*src.Stride + (b.Min.X - src.Rect.Min.X)
 			pix := src.Pix[off : off+w]
-			for _, v := range pix {
-				rs += uint64(v)
+			for x, v := range pix {
+				s := &sums[row+cellX[x]]
+				s[0] += uint64(v)
+				s[1] += uint64(v)
+				s[2] += uint64(v)
 			}
 		}
-		gs, bs = rs, rs
 	default:
 		for y := b.Min.Y; y < b.Max.Y; y++ {
+			row := cellRow(y)
 			for x := b.Min.X; x < b.Max.X; x++ {
 				r, g, bl, _ := img.At(x, y).RGBA()
-				rs += uint64(r >> 8)
-				gs += uint64(g >> 8)
-				bs += uint64(bl >> 8)
+				s := &sums[row+cellX[x-b.Min.X]]
+				s[0] += uint64(r >> 8)
+				s[1] += uint64(g >> 8)
+				s[2] += uint64(bl >> 8)
 			}
 		}
 	}
-	return uint8(rs / n), uint8(gs / n), uint8(bs / n)
+	var total [3]uint64
+	for _, s := range sums {
+		total[0] += s[0]
+		total[1] += s[1]
+		total[2] += s[2]
+	}
+	meanR, meanG, meanB := uint8(total[0]/n), uint8(total[1]/n), uint8(total[2]/n)
+	if w < layoutSide || h < layoutSide {
+		return meanR, meanG, meanB, nil
+	}
+	// 每格的像素数等于落进这一格的列数乘行数。
+	var cols, rows [layoutSide]uint64
+	for _, c := range cellX {
+		cols[c]++
+	}
+	for y := 0; y < h; y++ {
+		rows[y*layoutSide/h]++
+	}
+	layout := make([]uint8, layoutLen)
+	for cy := 0; cy < layoutSide; cy++ {
+		for cx := 0; cx < layoutSide; cx++ {
+			cell := cy*layoutSide + cx
+			count := cols[cx] * rows[cy]
+			for c := 0; c < 3; c++ {
+				layout[cell*3+c] = uint8(sums[cell][c] / count)
+			}
+		}
+	}
+	return meanR, meanG, meanB, layout
 }
 
 // sampleGray 按面积平均把图缩到 32×32 灰度。区域平均比最近邻稳，缩放和压缩噪声不容易翻位。
@@ -580,6 +653,9 @@ func Hamming(a, b uint64) int {
 // 两张都是平坦图（纯色、纯白底、纯黑底）时，除非 opts.IgnoreFlatColor，
 // 否则还要求平均色接近：平坦图的低频系数本来就相同，不加这一条，
 // 纯白底主图和纯黑底主图会互相判重复。
+//
+// 其余情况 pHash 够近之后还要比色块布局：pHash 只看灰度轮廓，
+// 同样白底、同样位置的蓝色圆和黄色六边形可能只差几位。
 func Similar(a, b Signature, opts Options) bool {
 	if a.Pixels != "" && a.Pixels == b.Pixels {
 		return true
@@ -590,10 +666,50 @@ func Similar(a, b Signature, opts Options) bool {
 	if Hamming(a.Hash, b.Hash) > opts.MaxDistance {
 		return false
 	}
-	if !opts.IgnoreFlatColor && a.Flat && b.Flat && colorGap(a, b) > flatColorGap {
+	if a.Flat && b.Flat {
+		return opts.IgnoreFlatColor || colorGap(a, b) <= flatColorGap
+	}
+	return !layoutDiffers(a.Layout, b.Layout)
+}
+
+// layoutDiffers 比较两张图 8×8 格的平均色，任一张没有布局时不拦。
+//
+// 先按平均亮度把暗的那张提到和亮的一样（最多放大 layoutMaxGain 倍），
+// 整体压暗、提亮的同一张图就不会被挡；再数有几格某个通道差超过 layoutCellGap，
+// 超过 layoutMaxCells 格就算两张不同的图。
+func layoutDiffers(a, b []uint8) bool {
+	if len(a) != layoutLen || len(b) != layoutLen {
 		return false
 	}
-	return true
+	ka, kb := 1.0, 1.0
+	switch la, lb := layoutLuma(a), layoutLuma(b); {
+	case la > lb && lb > 0:
+		kb = min(la/lb, layoutMaxGain)
+	case lb > la && la > 0:
+		ka = min(lb/la, layoutMaxGain)
+	}
+	cells := 0
+	for i := 0; i < layoutLen; i += 3 {
+		for c := i; c < i+3; c++ {
+			if math.Abs(min(float64(a[c])*ka, 255)-min(float64(b[c])*kb, 255)) > layoutCellGap {
+				cells++
+				break
+			}
+		}
+		if cells > layoutMaxCells {
+			return true
+		}
+	}
+	return false
+}
+
+// layoutLuma 是布局各格的平均亮度（BT.601 加权）。
+func layoutLuma(layout []uint8) float64 {
+	var sum float64
+	for i := 0; i < len(layout); i += 3 {
+		sum += 0.299*float64(layout[i]) + 0.587*float64(layout[i+1]) + 0.114*float64(layout[i+2])
+	}
+	return sum / float64(len(layout)/3)
 }
 
 // colorGap 是两张图平均色差的最大通道值。
@@ -611,76 +727,68 @@ func colorGap(a, b Signature) int {
 type Group struct {
 	Keep int
 	Dups []int
-	// Distance 是组内离 Keep 最远的汉明距离，报告里写它。
+	// Distance 是组内离 Keep 最远的汉明距离，报告里写它。每张重复图都和 Keep 直接比过，不超过阈值。
 	Distance int
 }
 
-// Group 把指纹分组。用并查集，组与组之间连起来也算一组。
+// GroupInto 把指纹分组。
 //
-// 两两比较是 O(n²)，但一次只看异或后的位数：一万张约五千万次，几十毫秒。
-// 真到几十万张再按哈希分桶，现在不值当。
+// 先按 better 从好到差排好，每张图依次找和它直接相像的「保留图」，有几个就并进差得最少的那组，
+// 一个都不像就自己当一组的保留图。这样组里每张重复图都和保留图直接相像，Distance 不会超过阈值；
+// 并查集式的传递合并会让 A 像 B、B 像 C 时把差得很远的 A 和 C 并到一起，宽松档下一整批图能塌成一组。
+//
+// 每张图只和已有的保留图比，最坏 O(n²)，一次只看异或后的位数，一万张也在毫秒级。
 func GroupInto(sigs []Signature, opts Options) []Group {
 	n := len(sigs)
-	parent := make([]int, n)
-	for i := range parent {
-		parent[i] = i
+	order := make([]int, n)
+	for i := range order {
+		order[i] = i
 	}
-	var find func(int) int
-	find = func(i int) int {
-		for parent[i] != i {
-			parent[i] = parent[parent[i]]
-			i = parent[i]
-		}
-		return i
-	}
-	union := func(i, j int) {
-		ri, rj := find(i), find(j)
-		if ri != rj {
-			parent[rj] = ri
-		}
-	}
+	sort.SliceStable(order, func(x, y int) bool { return better(sigs[order[x]], sigs[order[y]]) })
+	keepOf := make([]int, n)
+	var keeps []int
 	exact := map[string]int{}
-	for i := range sigs {
-		if p := sigs[i].Pixels; p != "" {
-			if j, ok := exact[p]; ok {
-				union(i, j)
-				continue
-			}
-			exact[p] = i
-		}
-		for j := 0; j < i; j++ {
-			if find(j) == find(i) {
-				continue
-			}
-			if Similar(sigs[j], sigs[i], opts) {
-				union(i, j)
-			}
-		}
-	}
-	buckets := map[int][]int{}
-	var order []int
-	for i := range sigs {
-		r := find(i)
-		if _, ok := buckets[r]; !ok {
-			order = append(order, r)
-		}
-		buckets[r] = append(buckets[r], i)
-	}
-	sort.SliceStable(order, func(x, y int) bool { return order[x] < order[y] })
-	var groups []Group
-	for _, root := range order {
-		members := buckets[root]
-		if len(members) < 2 {
+	for _, i := range order {
+		p := sigs[i].Pixels
+		if k, ok := exact[p]; ok && p != "" {
+			keepOf[i] = k
 			continue
 		}
-		keep := members[0]
-		for _, m := range members[1:] {
-			if better(sigs[m], sigs[keep]) {
-				keep = m
+		best, bestDist := -1, 0
+		for _, k := range keeps {
+			if !Similar(sigs[k], sigs[i], opts) {
+				continue
+			}
+			if d := Hamming(sigs[k].Hash, sigs[i].Hash); best < 0 || d < bestDist {
+				best, bestDist = k, d
 			}
 		}
+		if best < 0 {
+			best = i
+			keeps = append(keeps, i)
+		}
+		keepOf[i] = best
+		if p != "" {
+			exact[p] = best
+		}
+	}
+	// 组按组内最小的输入下标排，组内重复图按输入顺序排，报告和界面顺序跟着输入走。
+	members := map[int][]int{}
+	var roots []int
+	for i := 0; i < n; i++ {
+		k := keepOf[i]
+		if _, ok := members[k]; !ok {
+			roots = append(roots, k)
+		}
+		members[k] = append(members[k], i)
+	}
+	var groups []Group
+	for _, keep := range roots {
+		if len(members[keep]) < 2 {
+			continue
+		}
 		g := Group{Keep: keep}
-		for _, m := range members {
+		for _, m := range members[keep] {
 			if m == keep {
 				continue
 			}

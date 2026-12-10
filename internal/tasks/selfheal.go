@@ -635,6 +635,12 @@ func (e *Engine) recoverBrowser(id int64, restart bool) {
 	}
 }
 
+// DropAccountSessions closes and clears cached page sessions for an account before
+// relaunching its browser in a different mode (such as switching to a visible window).
+func (e *Engine) DropAccountSessions(id int64) {
+	e.dropSessions(id)
+}
+
 func (e *Engine) dropSessions(id int64) {
 	if e == nil || id <= 0 {
 		return

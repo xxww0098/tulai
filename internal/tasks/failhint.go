@@ -134,6 +134,9 @@ func ClassifyFailure(status Status, raw string) FailHint {
 		return FailHint{FailUnknown, "已停止", "重试"}
 	}
 	if strings.Contains(text, "出图超时") {
+		if msg, ok := strings.CutPrefix(text, "出图超时："); ok && strings.Contains(msg, "已发送") {
+			return FailHint{FailReview, msg, "核对后重试"}
+		}
 		return FailHint{FailUnknown, "出图超时，请重试", "重试"}
 	}
 	if strings.Contains(text, "需登录") {

@@ -14,7 +14,7 @@ import (
 )
 
 func TestWatchLoginClosesFreshAccountAfterLogin(t *testing.T) {
-	for _, platform := range []string{"豆包", "千问"} {
+	for _, platform := range []string{"豆包", "千问", "千问国际"} {
 		t.Run(platform, func(t *testing.T) {
 			st, err := store.Open(filepath.Join(t.TempDir(), "config.db"))
 			if err != nil {

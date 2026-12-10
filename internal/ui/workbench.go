@@ -185,6 +185,9 @@ func HumanReason(raw string) string {
 	case strings.Contains(s, "已停止"):
 		return "已停止"
 	case strings.Contains(s, "出图超时"):
+		if msg, ok := strings.CutPrefix(s, "出图超时："); ok && strings.Contains(msg, "已发送") {
+			return msg
+		}
 		return "出图超时"
 	case strings.Contains(s, "等待生成结果超时") || strings.Contains(s, "交还浏览器超时"):
 		return "等太久了，没有拿到新图片"

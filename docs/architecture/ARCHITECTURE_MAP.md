@@ -28,6 +28,7 @@ Codebase footprint after Wave 6 (`10ce5cf`, tracked `.go`, `.ts`, `.tsx`, `.js`,
 | `internal/imageedit` | 6 / 1,214 | 3 / 478 | `processor.go` | Pure Go image crop, resize, rotate, color/blur adjustments, AVIF/WebP/PNG/JPEG encode |
 | `internal/images` | 2 / 757 | 2 / 404 | `watermark.go` (660) | Output validation, safe non-overwriting saves, watermark detection/removal |
 | `internal/dedup` | 1 / 888 | 1 / 472 | `dedup.go` (888) | Perceptual-hash (pHash) visual similarity grouping & highest-res export |
+| `internal/mcpserver` | 5 / 1049 | 1 / 381 | `jobs.go` (415), `tools.go` (227) | Loopback-only MCP Streamable HTTP service (`modelcontextprotocol/go-sdk`) with Bearer token auth, reference image staging (paths or base64, ≤6 × 20 MiB) and a FIFO job queue; execution goes through the `Runner` interface implemented by `internal/ui/mcp_ops.go`, so it imports only `images` and `logging` (leaf rule in `TestPackageDependencyBoundaries`) |
 | `internal/rename` | 10 / 861 | 4 / 551 | — | 5-mode batch file renaming (find/replace, insert, sequence, line-edit, AI naming) + conflict check + undo |
 | `internal/store` | 4 / 1,680 | 11 / 1,553 | `store.go` (1,026), `session.go` (315), `output_caps.go` (318) | Forward-only SQLite config & session persistence (`modernc.org/sqlite`, `sync.Mutex`), canonical `<key>_<id>` settings, `SessionPageKey`, account quota/health/output-caps |
 | `internal/fingerprint` | 12 / 3,377 | 9 / 2,615 | `install.go` (674), `process.go` (394), `driver/bridge.mjs` (1,629) | Managed `fingerprint-chromium` install, Node/Playwright private-pipe driver (`bridge.mjs`), canonical `Version`/`Endpoint`/`Supported`/`Installed`/`Ensure` API (all 5 legacy `Fingerprint*` aliases and `browser-path` fallback deleted) |
@@ -99,6 +100,7 @@ flowchart TD
     ui --> imageedit["internal/imageedit"]
     ui --> images["internal/images"]
     ui --> logging
+    ui --> mcpserver["internal/mcpserver"]
     ui --> prompts["internal/prompts"]
     ui --> provider["internal/provider"]
     ui --> rename["internal/rename"]
@@ -120,6 +122,8 @@ flowchart TD
     tasks --> strategy
 
     dedup --> images
+    mcpserver --> images
+    mcpserver --> logging
 
     strategy --> captcha
     strategy --> cdp

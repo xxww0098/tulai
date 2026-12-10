@@ -70,6 +70,7 @@ type Task struct {
 	retryAfter         time.Time // 失败换号后的非阻塞退避截止时间，不占用原账号和并发名额
 	pauseNote          string    // quota 或 login。换号日志已经写过时，不再补一句容易看错的说明
 	replyRetried       bool   // 平台回了报错后已经在新对话里重试过一次
+	presendRetried     bool   // 发送前就失败的任务已自动重试过一次
 	Reassigned         string // 改派到的账号名。卡片写「已改由…」，成功后也留着
 	ReassignWhy        string // 改派前的失败原因
 	soften             int    // 审核改写已经自动重试的次数
@@ -135,26 +136,29 @@ type Options struct {
 	Wash bool
 	// SoloImages 指定在洗图队列里单独发送（不参与多图合批）的源图路径。
 	SoloImages []string
-	// Fission 将一张母图（或 FissionTextOnly 时的纯提示词）和四条方向指令组成四个独立任务。
+	// Fission 将一张母图（或 FissionTextOnly 时的纯提示词）和 N 条方向指令组成 N 个独立任务，
+	// N 在 prompts.FissionMinCount..prompts.FissionMaxCount 之间。
 	Fission bool
-	// FissionTextOnly 开启后允许不传母图，仅按四条方向提示词直接裂变。
+	// FissionTextOnly 开启后允许不传母图，仅按方向提示词直接裂变。
 	FissionTextOnly bool
 	// FissionKeepPaths 裂变重试时已通过核对的结果路径，供多候选择优避让相似度碰撞。
 	FissionKeepPaths []string
 	// Numbering 开启后结果文件按「前缀+补零序号」自动编号命名，替代默认词根。
 	Numbering Numbering
+	// CombineImages 让自由生图把全部 Images 作为同一单的多张参考图一起上传，
+	// 不再按源图拆单（供 MCP 外部调用传入多参考图）。洗图与裂变忽略此项。
+	CombineImages bool
 	// 结果图不经页面、直接按地址下载时的设置。并发按站点算，整批任务共用。
 	DownloadConcurrency int // 每个站点同时下载几个，0 按 2
 	DownloadRetries     int // 失败重试次数
 	DownloadRateKBps    int // 限速，0 不限制
 }
 
-// queueUnit 是队列的一行原料。图生图带一张源图并循环提示词；文生图固定一条提示词且没有源图。
+// queueUnit 是队列的一行原料。图生图带源图并循环提示词；文生图固定一条提示词且没有源图。
 type queueUnit struct {
-	image    string
-	hasImage bool
-	prompt   string
-	fixed    bool
+	images []string
+	prompt string
+	fixed  bool
 }
 
 // BuildQueue 生成批量队列。
@@ -173,7 +177,7 @@ func BuildQueue(opts Options, browsersOf map[string][]int64) []Task {
 	}
 	var units []queueUnit
 	if opts.Fission {
-		if len(opts.Prompts) != 4 || len(opts.Platforms) != 1 {
+		if !validFissionCount(len(opts.Prompts)) || len(opts.Platforms) != 1 {
 			return nil
 		}
 		if opts.FissionTextOnly {
@@ -190,12 +194,15 @@ func BuildQueue(opts Options, browsersOf map[string][]int64) []Task {
 			if opts.FissionTextOnly {
 				units = append(units, queueUnit{prompt: prompt, fixed: true})
 			} else {
-				units = append(units, queueUnit{image: opts.Images[0], hasImage: true, prompt: prompt, fixed: true})
+				units = append(units, queueUnit{images: opts.Images[:1], prompt: prompt, fixed: true})
 			}
 		}
+	} else if len(opts.Images) > 0 && opts.CombineImages && !opts.Wash {
+		prompt := strings.TrimSpace(strings.Join(opts.Prompts, "\n"))
+		units = append(units, queueUnit{images: opts.Images, prompt: prompt, fixed: true})
 	} else if len(opts.Images) > 0 {
 		for _, img := range opts.Images {
-			units = append(units, queueUnit{image: img, hasImage: true})
+			units = append(units, queueUnit{images: []string{img}})
 		}
 	} else {
 		for _, prompt := range opts.Prompts {
@@ -242,8 +249,8 @@ func BuildQueue(opts Options, browsersOf map[string][]int64) []Task {
 					}
 				}
 				var images []string
-				if unit.hasImage {
-					images = []string{unit.image}
+				if len(unit.images) > 0 {
+					images = append([]string(nil), unit.images...)
 				}
 				t := Task{
 					Index:    idx,

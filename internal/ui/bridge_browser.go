@@ -118,24 +118,26 @@ type SharedExitHintDTO struct {
 
 // BrowserDrawerDTO represents the floating interactive CDP preview drawer state.
 type BrowserDrawerDTO struct {
-	Open           bool    `json:"open"`
-	AccountID      int64   `json:"accountId"`
-	Name           string  `json:"name"`
-	Platform       string  `json:"platform"`
-	Title          string  `json:"title"`
-	URL            string  `json:"url"`
-	Loading        bool    `json:"loading"`
-	Manual         bool    `json:"manual"`
-	AwaitingVerify bool    `json:"awaitingVerify"`
-	Resuming       bool    `json:"resuming"`
-	Busy           bool    `json:"busy"`
-	Err            string  `json:"err"`
-	Width          float64 `json:"width"`
-	Height         float64 `json:"height"`
-	CopyText       string  `json:"copyText"`
-	CopyReady      bool    `json:"copyReady"`
-	FrameVersion   uint64  `json:"frameVersion"`
-	FrameURL       string  `json:"frameUrl"`
+	Open              bool    `json:"open"`
+	AccountID         int64   `json:"accountId"`
+	Name              string  `json:"name"`
+	Platform          string  `json:"platform"`
+	Title             string  `json:"title"`
+	URL               string  `json:"url"`
+	Loading           bool    `json:"loading"`
+	Manual            bool    `json:"manual"`
+	AwaitingVerify    bool    `json:"awaitingVerify"`
+	Headless          bool    `json:"headless"`
+	CanOpenStandalone bool    `json:"canOpenStandalone"`
+	Resuming          bool    `json:"resuming"`
+	Busy              bool    `json:"busy"`
+	Err               string  `json:"err"`
+	Width             float64 `json:"width"`
+	Height            float64 `json:"height"`
+	CopyText          string  `json:"copyText"`
+	CopyReady         bool    `json:"copyReady"`
+	FrameVersion      uint64  `json:"frameVersion"`
+	FrameURL          string  `json:"frameUrl"`
 }
 
 func (a *App) buildBrowserState() BrowserStateDTO {
@@ -509,7 +511,11 @@ func (s *BrowserService) BrowserRowAction(ctx context.Context, id int64, action 
 		case "stop":
 			a.stopBrowserInstance(row, nil)
 		case "drawer":
-			a.openBrowserDrawer(row)
+			if a.manager != nil && a.manager.TaskVisible() {
+				a.openBrowserStandalone(row)
+			} else {
+				a.openBrowserDrawer(row)
+			}
 		case "restore":
 			a.restoreBrowserByRow(row)
 		case "toggleDisabled":
@@ -868,7 +874,8 @@ func (s *BrowserService) SaveAccountProxy(ctx context.Context, id int64, proxyUR
 	return opErr
 }
 
-// OpenBrowserDrawer opens the floating interactive CDP preview drawer for an account.
+// OpenBrowserDrawer opens the floating interactive CDP preview drawer for an account,
+// or brings up / launches its standalone visible window when taskBrowserVisible is enabled.
 func (s *BrowserService) OpenBrowserDrawer(ctx context.Context, id int64) {
 	if s.app == nil {
 		return
@@ -876,7 +883,27 @@ func (s *BrowserService) OpenBrowserDrawer(ctx context.Context, id int64) {
 	_ = s.app.call(ctx, func() {
 		for _, row := range s.app.configuredBrowsers() {
 			if row.ID == id {
+				if s.app.manager != nil && s.app.manager.TaskVisible() {
+					s.app.openBrowserStandalone(row)
+					return
+				}
 				s.app.openBrowserDrawer(row)
+				return
+			}
+		}
+	})
+}
+
+// OpenBrowserStandalone switches an account browser to a visible standalone Chromium window
+// (or brings an already open visible window to front).
+func (s *BrowserService) OpenBrowserStandalone(ctx context.Context, id int64) {
+	if s.app == nil {
+		return
+	}
+	_ = s.app.call(ctx, func() {
+		for _, row := range s.app.configuredBrowsers() {
+			if row.ID == id {
+				s.app.openBrowserStandalone(row)
 				return
 			}
 		}
@@ -939,24 +966,26 @@ func (s *BrowserService) GetBrowserDrawerState(ctx context.Context) BrowserDrawe
 		}
 		st := a.browserDrawer
 		return BrowserDrawerDTO{
-			Open:           true,
-			AccountID:      st.row.ID,
-			Name:           st.row.Name,
-			Platform:       st.row.Platform,
-			Title:          st.title,
-			URL:            st.url,
-			Loading:        st.loading,
-			Manual:         st.held.Load(),
-			AwaitingVerify: a.engine != nil && a.engine.AccountAwaitingUser(st.row.ID),
-			Resuming:       st.resuming,
-			Busy:           a.browserDrawerBusy(st.row.ID),
-			Err:            st.err,
-			Width:          st.width,
-			Height:         st.height,
-			CopyText:       st.copyText,
-			CopyReady:      st.copyReady,
-			FrameVersion:   st.frameVersion,
-			FrameURL:       a.ensureMedia().DrawerFrameURL(st.frameVersion),
+			Open:              true,
+			AccountID:         st.row.ID,
+			Name:              st.row.Name,
+			Platform:          st.row.Platform,
+			Title:             st.title,
+			URL:               st.url,
+			Loading:           st.loading,
+			Manual:            st.held.Load(),
+			AwaitingVerify:    a.engine != nil && a.engine.AccountAwaitingUser(st.row.ID),
+			Headless:          a.manager != nil && a.manager.IsHeadless(st.row.ID),
+			CanOpenStandalone: !st.loading && a.canOpenBrowserStandalone(st.row.ID),
+			Resuming:          st.resuming,
+			Busy:              a.browserDrawerBusy(st.row.ID),
+			Err:               st.err,
+			Width:             st.width,
+			Height:            st.height,
+			CopyText:          st.copyText,
+			CopyReady:         st.copyReady,
+			FrameVersion:      st.frameVersion,
+			FrameURL:          a.ensureMedia().DrawerFrameURL(st.frameVersion),
 		}
 	})
 	if err != nil {

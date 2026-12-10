@@ -898,3 +898,38 @@ func TestJimengTargetConfigMatchesStrategyAndOverwritesStaleCost(t *testing.T) {
 	}
 	t.Fatal("SyncJimengStatus batch did not finish in time")
 }
+
+func TestGeminiStatusRepairsRawGoogleAccountLabelName(t *testing.T) {
+	root := t.TempDir()
+	st, err := store.Open(filepath.Join(root, "config.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	raw, err := st.AddBrowser("Gemini", "Google 账号：wei xie (xiewei0098@gmail.com)", filepath.Join(root, "g1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	custom, err := st.AddBrowser("Gemini", "主账号", filepath.Join(root, "g2"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := NewApp(st, nil, nil, root)
+	status := cdp.GeminiStatus{OK: true, Source: "graphql", Username: "Google 账号：wei xie (xiewei0098@gmail.com)", HasFiveHour: true, FiveHourPctUsed: 10}
+	if _, ok := app.applyGeminiStatus(raw.ID, status); !ok {
+		t.Fatal("applyGeminiStatus failed")
+	}
+	if _, ok := app.applyGeminiStatus(custom.ID, status); !ok {
+		t.Fatal("applyGeminiStatus failed")
+	}
+	names := map[int64]string{}
+	for _, b := range st.Browsers() {
+		names[b.ID] = b.Name
+	}
+	if names[raw.ID] != "wei xie" {
+		t.Fatalf("raw Google label name should be repaired, got %q", names[raw.ID])
+	}
+	if names[custom.ID] != "主账号" {
+		t.Fatalf("user-chosen name must be kept, got %q", names[custom.ID])
+	}
+}

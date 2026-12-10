@@ -217,6 +217,10 @@ func (a *App) buildShellState() ShellStateDTO {
 	} else if total == 0 {
 		summary = "未配置账号"
 	}
+	progText, progress := a.progText, a.progress
+	if a.mcpRunning() {
+		progText, progress = a.mcp.progText, a.mcp.progress
+	}
 	return ShellStateDTO{
 		Tab:          a.tab,
 		Platform:     a.selectedPlatform(),
@@ -228,8 +232,8 @@ func (a *App) buildShellState() ShellStateDTO {
 		WizardOn:     a.wizardOn,
 		Running:      a.running,
 		RunPage:      a.runPage,
-		ProgText:     a.progText,
-		Progress:     a.progress,
+		ProgText:     progText,
+		Progress:     progress,
 		LogTotal:     counts.All,
 		LogWarnings:  counts.Warn,
 		LogErrors:    counts.Error,

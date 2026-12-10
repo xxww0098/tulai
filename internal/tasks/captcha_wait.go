@@ -57,15 +57,36 @@ func (e *Engine) holdForHuman(ctx context.Context, sess *cdp.Session, t *Task) (
 	}
 	captchaManual(sess)
 	e.setAwaiting(t, true)
+	id := int64(0)
 	if t != nil {
-		e.noteExitRisk(t.Platform, t.ranOnOr(t.BrowserID))
+		id = t.ranOnOr(t.BrowserID)
+	}
+	var handoff chan struct{}
+	if e != nil && id > 0 {
+		handoff = make(chan struct{})
+		e.liveMu.Lock()
+		if e.clock.verifyHandoff == nil {
+			e.clock.verifyHandoff = map[int64]chan struct{}{}
+		}
+		e.clock.verifyHandoff[id] = handoff
+		e.liveMu.Unlock()
+		defer func() {
+			e.liveMu.Lock()
+			if e.clock.verifyHandoff[id] == handoff {
+				delete(e.clock.verifyHandoff, id)
+			}
+			e.liveMu.Unlock()
+		}()
+	}
+	if t != nil {
+		e.noteExitRisk(t.Platform, id)
 	}
 	// 单次出图和外层任务时限都从这里停表，验证结束再接着走。
 	e.pauseBudget(budgetIDs(t)...)
 	defer e.resumeBudget(budgetIDs(t)...)
 	name := ""
 	if t != nil {
-		name = e.accountName(t.ranOnOr(t.BrowserID))
+		name = e.accountName(id)
 		if name == "" {
 			name = t.Platform
 		}
@@ -99,6 +120,9 @@ func (e *Engine) holdForHuman(ctx context.Context, sess *cdp.Session, t *Task) (
 			user = ctx.Done()
 		}
 		select {
+		case <-handoff:
+			logging.Log.Info("#%d %s 切换到独立窗口处理验证", taskIndex(t), name)
+			return errHumanGaveUp
 		case <-user:
 			if endedByTimeout(ctx, nil) {
 				ignoreDeadline = true
@@ -114,6 +138,25 @@ func (e *Engine) holdForHuman(ctx context.Context, sess *cdp.Session, t *Task) (
 		case <-tick.C:
 		}
 	}
+}
+
+// ReleaseAwaitingVerify stops an in-progress verification wait cleanly so the
+// account can switch from a headless browser to a standalone visible window.
+func (e *Engine) ReleaseAwaitingVerify(id int64) bool {
+	if e == nil || id <= 0 {
+		return false
+	}
+	e.liveMu.Lock()
+	ch := e.clock.verifyHandoff[id]
+	if ch != nil {
+		delete(e.clock.verifyHandoff, id)
+	}
+	e.liveMu.Unlock()
+	if ch == nil {
+		return false
+	}
+	close(ch)
+	return true
 }
 
 func budgetIDs(t *Task) []int64 {

@@ -205,7 +205,22 @@
     }
     return false
   }
+  function pinterestPinID(url) {
+    const host = /^(?:www\.|[a-z]{2}\.)?pinterest\.com$|^(?:www\.)?pinterest\.(?:fr|de|co\.uk)$/
+    if (!/^https?:$/.test(url.protocol) || url.username || url.password ||
+        !host.test(url.host)) return ''
+    return /^\/pin\/(?:[^/]*--)?(\d{5,30})\/?$/.exec(url.pathname)?.[1] || ''
+  }
+  function hasPinterestCover() {
+    const id = pinterestPinID(location)
+    if (!id) return false
+    const canonical = document.querySelector('meta[property="og:url"], meta[name="og:url"]')?.content
+    const cover = document.querySelector('meta[property="og:image"], meta[name="og:image"]')?.content
+    if (!canonical || !/^https:\/\/i\.pinimg\.com(?::443)?\/(?:originals|\d{2,4}x\d{0,4})\/[^/?#]/i.test(cover)) return false
+    try { return pinterestPinID(new URL(canonical, location.href)) === id } catch (_) { return false }
+  }
   function hasImages() {
+    if (hasPinterestCover()) return true
     const images = document.images || []
     // shortcut: inspect at most 10000 images; expand with the capture limit for larger pages.
     for (let i = 0; i < Math.min(images.length, 10000); i++) {
@@ -360,6 +375,6 @@
   }
   new MutationObserver(changes => {
     if (changes.some(change => change.target !== host && !host.contains(change.target))) schedule()
-  }).observe(document.documentElement, { subtree: true, childList: true, attributes: true, attributeFilter: ['href', 'src', 'srcset', 'data-src', 'data-tooltip', 'data-state', 'style', 'class', 'hidden', 'aria-hidden'] })
+  }).observe(document.documentElement, { subtree: true, childList: true, attributes: true, attributeFilter: ['href', 'src', 'srcset', 'content', 'data-src', 'data-tooltip', 'data-state', 'style', 'class', 'hidden', 'aria-hidden'] })
   refresh()
 })()

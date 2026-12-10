@@ -28,92 +28,181 @@ func (a *App) probeAccount(ctx context.Context, b store.Browser) (string, error)
 	if !accountWindowOpen(b) {
 		return "unknown", nil
 	}
-	return cdp.ProbeLogin(ctx, browser.AccountEndpoint(b))
+	return cdp.ProbeLogin(ctx, browser.AccountEndpoint(b), accountHomeURL(b))
 }
 
-// ensureAccountPage 在应用内打开后台账号，或显示用户手动启动的登录窗口。
-func (a *App) ensureAccountPage(ctx context.Context, b store.Browser) error {
-	if a != nil && a.accountOpen != nil {
-		err := a.accountOpen(b)
-		if err == nil {
-			a.watchLogin(b, loginEndpoint(b))
-		}
-		return err
+// openBrowserStandalone switches an account from the in-app headless preview drawer
+// (or idle stopped state) into a visible OS Chromium window on the same profile
+// so the user can handle captchas or logins directly.
+func (a *App) openBrowserStandalone(row store.Browser) {
+	if a == nil || row.ID <= 0 {
+		return
 	}
-	if a == nil || a.manager == nil {
-		return nil
-	}
-	if a.manager.IsHeadless(b.ID) && !a.browserDrawerBusy(b.ID) {
-		// 无头页面里豆包验证码图片可能显示不出来、刷新也不变；登录和验证改在有窗口的浏览器里做。
-		// 资料目录不变，登录状态保留；下一批任务会照常切回后台浏览器。
-		a.stopHeadlessForWindow(b.ID)
-	} else {
-		a.mu.Lock()
-		viewing := a.browserViewingID == b.ID
-		a.mu.Unlock()
-		if viewing {
-			return nil
-		}
-	}
-	page := accountHomeURL(b)
-	ws, err := a.manager.Start(b, a.dataRoot, a.browserBackend, page, false)
-	if errors.Is(err, browser.ErrDebugPort) {
-		a.watchLogin(b, loginEndpoint(b))
-		return nil
-	}
-	if err != nil {
-		logging.Log.Errorf("%s 打开登录页失败：%v", accountLabel(b), err)
-		return err
-	}
-	if a.manager.IsHeadless(b.ID) {
-		a.postUI(func() { a.openBrowserDrawer(b) })
-		return nil
-	}
-	if ws != "" {
-		// 去处理要马上把已经开着的窗口拿到前台，不要等后面的导航重试。
-		showCtx, showCancel := context.WithTimeout(ctx, 4*time.Second)
-		_ = cdp.BringToFront(showCtx, ws)
-		showCancel()
-	}
-	if page == "" || ws == "" {
-		a.watchLogin(b, ws)
-		return nil
-	}
-	if navErr := cdp.OpenURLContext(ctx, ws, page); navErr != nil {
-		if errors.Is(navErr, cdp.ErrDebugUnavailable) {
-			logging.Log.Warning("%s 调试端口还没连上，已打开登录页，请在网页里登录", accountLabel(b))
-			a.watchLogin(b, ws)
-			return nil
-		}
-		logging.Log.Errorf("%s 打开登录页失败：%v", accountLabel(b), navErr)
-		return navErr
-	}
-	a.watchLogin(b, ws)
-	return nil
-}
-
-// stopHeadlessForWindow 先收起正在看这个账号的面板，再关掉后台浏览器，避免面板报「连接已断开」。
-func (a *App) stopHeadlessForWindow(id int64) {
-	closed := make(chan (<-chan struct{}), 1)
-	a.postUI(func() {
-		if s := a.browserDrawer; s != nil && s.row.ID == id {
+	if a.accountOpen != nil {
+		if s := a.browserDrawer; s != nil && s.row.ID == row.ID {
 			a.closeBrowserDrawer()
-			closed <- s.done
+		}
+		if err := a.accountOpen(row); err != nil {
+			logging.Log.Errorf("%s 打开独立窗口失败：%v", accountLabel(row), err)
 			return
 		}
-		closed <- nil
-	})
-	select {
-	case done := <-closed:
-		if done != nil {
+		a.watchLogin(row, loginEndpoint(row))
+		return
+	}
+	if a.manager == nil || a.browserDrawerBusy(row.ID) {
+		return
+	}
+	if a.manager.IsRunning(row.ID) && !a.manager.IsHeadless(row.ID) {
+		viewingDrawer := a.browserDrawer
+		rowCopy := row
+		go func() {
+			showCtx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+			err := cdp.BringToFront(showCtx, loginEndpoint(rowCopy))
+			cancel()
+			a.postUI(func() {
+				if err != nil {
+					logging.Log.Warning("%s 窗口没有拿到前台：%v", accountLabel(rowCopy), err)
+					if viewingDrawer != nil && a.browserDrawer == viewingDrawer && viewingDrawer.row.ID == rowCopy.ID {
+						viewingDrawer.err = "无法唤起浏览器窗口：" + err.Error()
+						a.emit("browserDrawer")
+					} else {
+						a.pushToast("warning", "无法唤起账号窗口："+err.Error())
+					}
+					return
+				}
+				if viewingDrawer != nil && a.browserDrawer == viewingDrawer && viewingDrawer.row.ID == rowCopy.ID {
+					a.closeBrowserDrawer()
+				}
+			})
+		}()
+		return
+	}
+
+	headless := a.manager.IsHeadless(row.ID)
+	active := a.engine != nil && a.engine.ActiveAccounts()[row.ID]
+	awaiting := a.engine != nil && a.engine.AccountAwaitingUser(row.ID)
+	if headless && active && !awaiting {
+		a.pushToast("warning", "当前账号正在出图中，请等待本单结束或需要验证时再切换独立窗口")
+		return
+	}
+	if a.browserPending == nil {
+		a.browserPending = map[int64]browserOperation{}
+	}
+	a.browserPending[row.ID] = browserOperation{stopping: false}
+	a.pushProxy()
+	a.refreshDetected()
+
+	var drawerDone <-chan struct{}
+	if s := a.browserDrawer; s != nil && s.row.ID == row.ID {
+		drawerDone = s.done
+		a.closeBrowserDrawer()
+	}
+	a.emit("browsers", "workbench", "browserDrawer")
+
+	handoff := headless && awaiting
+	if handoff && a.engine != nil {
+		// Hold manual lock after closeBrowserDrawer() releases the drawer's hold,
+		// so the scheduler cannot re-dispatch to this account while relaunching.
+		a.engine.SetAccountManual(row.ID, true)
+		a.engine.ReleaseAwaitingVerify(row.ID)
+	}
+
+	backend, dataRoot := a.browserBackend, a.dataRoot
+	rowCopy := row
+	go func() {
+		var opErr error
+		defer func() {
+			if handoff && a.engine != nil {
+				a.engine.SetAccountManual(rowCopy.ID, false)
+			}
+			a.postUI(func() {
+				a.finishBrowserOperation(rowCopy.ID, opErr)
+				if a.browserDrawer != nil {
+					a.emit("browserDrawer")
+				}
+			})
+		}()
+		if drawerDone != nil {
 			select {
-			case <-done:
+			case <-drawerDone:
 			case <-time.After(5 * time.Second):
 			}
 		}
-	case <-time.After(3 * time.Second):
-	}
-	a.manager.Stop(id)
+		if handoff && a.engine != nil {
+			deadline := time.Now().Add(5 * time.Second)
+			for a.engine.ActiveAccounts()[rowCopy.ID] {
+				if time.Now().After(deadline) {
+					opErr = errors.New("当前账号尚未暂停")
+					a.postUI(func() {
+						a.pushToast("warning", "当前账号尚未暂停，请稍后再切换独立窗口")
+					})
+					return
+				}
+				time.Sleep(50 * time.Millisecond)
+			}
+		}
+		if a.engine != nil {
+			a.engine.DropAccountSessions(rowCopy.ID)
+		}
+		if a.manager.IsHeadless(rowCopy.ID) {
+			a.manager.Stop(rowCopy.ID)
+		}
+
+		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		defer cancel()
+		page := accountHomeURL(rowCopy)
+		ws, err := a.manager.Start(rowCopy, dataRoot, backend, page, false)
+		if errors.Is(err, browser.ErrDebugPort) {
+			if a.store != nil {
+				a.store.SetRunning(rowCopy.ID, true)
+			}
+			a.watchLogin(rowCopy, loginEndpoint(rowCopy))
+			return
+		}
+		if err != nil {
+			if isClosedBrowserError(err) {
+				a.postUI(func() { _ = a.noteClosedLoginBrowser(rowCopy, false) })
+				return
+			}
+			logging.Log.Errorf("%s 打开独立窗口失败：%s", accountLabel(rowCopy), fingerprint.DiagnosticError(err))
+			opErr = err
+			a.postUI(func() {
+				a.pushToast("error", "打开独立窗口失败："+formatDrawerLaunchError(err))
+			})
+			return
+		}
+		if a.store != nil {
+			a.store.SetRunning(rowCopy.ID, true)
+		}
+		a.postUI(func() { a.refreshBrowsers() })
+		if ws != "" {
+			showCtx, showCancel := context.WithTimeout(ctx, 4*time.Second)
+			_ = cdp.BringToFront(showCtx, ws)
+			showCancel()
+		}
+		if page != "" && ws != "" {
+			if navErr := cdp.OpenURLContext(ctx, ws, page); navErr != nil {
+				if isClosedBrowserError(navErr) {
+					a.manager.StopLogin(rowCopy.ID)
+					a.postUI(func() { _ = a.noteClosedLoginBrowser(rowCopy, false) })
+					return
+				}
+				if errors.Is(navErr, cdp.ErrDebugUnavailable) {
+					logging.Log.Warning("%s 调试端口还没连上，已在独立窗口打开页面", accountLabel(rowCopy))
+					a.watchLogin(rowCopy, ws)
+					return
+				}
+				logging.Log.Errorf("%s 打开独立窗口页面失败：%v", accountLabel(rowCopy), navErr)
+				opErr = navErr
+				a.postUI(func() {
+					a.pushToast("error", "打开独立窗口页面失败："+navErr.Error())
+				})
+				return
+			}
+		}
+		a.watchLogin(rowCopy, ws)
+		logging.Log.Success("账号[%s] 已在独立窗口打开%s，可在窗口中完成验证或操作", accountLabel(rowCopy), rowCopy.Platform)
+	}()
 }
 
 func accountLabel(b store.Browser) string {
