@@ -303,10 +303,6 @@ func TestDownloadPageBatchTracksRealTimeBytesAndSpeed(t *testing.T) {
 	raw := imageData.Bytes()
 	payload := append(append([]byte(nil), raw...), bytes.Repeat([]byte{0x00}, 32*1024)...)
 
-	releaseFinal := make(chan struct{})
-	var releaseOnce sync.Once
-	release := func() { releaseOnce.Do(func() { close(releaseFinal) }) }
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/gallery" {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -314,22 +310,29 @@ func TestDownloadPageBatchTracksRealTimeBytesAndSpeed(t *testing.T) {
 			return
 		}
 		if r.URL.Path == "/4.png" {
-			select {
-			case <-releaseFinal:
-			case <-r.Context().Done():
-				return
-			case <-time.After(4 * time.Second):
+			// 最后一张按 120ms 分块下发：进度事件以大于 updateTaskSpeed 最小窗口（100ms）
+			// 的间隔持续增长，实时速率必然出现多次非零采样。此前是卡住最后一张直到
+			// 采到速率才放行，但等待期间零字节流动、没有任何进度事件；CI 高负载下
+			// 前三张 70ms 的间隔可能被压进最小窗口，速率整场为零（2026-12-12 CI 红的形态）。
+			w.Header().Set("Content-Type", "image/png")
+			chunk := len(payload) / 4
+			for i := range 4 {
+				time.Sleep(120 * time.Millisecond)
+				lo, hi := i*chunk, (i+1)*chunk
+				if i == 3 {
+					hi = len(payload)
+				}
+				if _, err := w.Write(payload[lo:hi]); err != nil {
+					return
+				}
 			}
-		} else {
-			time.Sleep(70 * time.Millisecond)
+			return
 		}
+		time.Sleep(70 * time.Millisecond)
 		w.Header().Set("Content-Type", "image/png")
 		_, _ = w.Write(payload)
 	}))
-	defer func() {
-		release()
-		server.Close()
-	}()
+	defer server.Close()
 
 	a, _ := newDownloadApp(t)
 	a.dlDir = t.TempDir()
@@ -353,15 +356,11 @@ func TestDownloadPageBatchTracksRealTimeBytesAndSpeed(t *testing.T) {
 		if len(state.Tasks) == 1 && state.Tasks[0].Written > 0 && state.Tasks[0].Phase == "下载中" {
 			sawLiveWritten = true
 		}
-		if sawLiveSpeed && sawLiveWritten {
-			release()
-		}
 		if state.CountDone == 1 {
 			break
 		}
 		time.Sleep(15 * time.Millisecond)
 	}
-	release()
 	svc.SetDownloadFilter(ctx, dlFilterDone)
 	state := svc.GetDownloadState(ctx)
 	if len(state.Tasks) != 1 || state.Tasks[0].Phase != "已完成" {
