@@ -47,8 +47,8 @@ func TestUpdateCheckCommand(t *testing.T) {
 			t.Errorf("Authorization was set")
 		}
 		json.NewEncoder(w).Encode(update.Release{
-			Tag:     "v0.2.0",
-			HTMLURL: "https://github.com/xxww0098/tulai/releases/tag/v0.2.0",
+			Tag:     "v9.9.9",
+			HTMLURL: "https://github.com/xxww0098/tulai/releases/tag/v9.9.9",
 			Assets:  []update.Asset{{Name: "tulai-extension-0.3.4.zip"}},
 		})
 	}))
@@ -62,7 +62,7 @@ func TestUpdateCheckCommand(t *testing.T) {
 		t.Fatalf("exit %d stderr %s", code, stderr.String())
 	}
 	text := stdout.String()
-	if !strings.Contains(text, "当前版本: "+ProductVersion) || !strings.Contains(text, "最新版本: 0.2.0") || !strings.Contains(text, "有新版本") {
+	if !strings.Contains(text, "当前版本: "+ProductVersion) || !strings.Contains(text, "最新版本: 9.9.9") || !strings.Contains(text, "有新版本") {
 		t.Fatalf("stdout:\n%s", text)
 	}
 	if strings.Contains(stderr.String(), "安装") {
