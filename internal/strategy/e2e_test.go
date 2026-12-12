@@ -1044,10 +1044,11 @@ body{font-family:sans-serif;margin:30px}
       cv.width = 60; cv.height = 60;
       var ctx = cv.getContext('2d');
       cellFill(ctx, i, 60, 60);
-      // 答案格叠加答案纹理：横向细条纹（仅在答案格）
+      // 答案格叠加答案纹理：横向粗条纹（仅在答案格）。条纹提亮幅度要明显大于相邻格渐变差，
+      // 否则截图缩放/取整带来的边缘混叠会让相似度在邻居格之间翻转（Windows CI 偶发拖错格）。
       if (i === answer) {
-        ctx.fillStyle = 'rgba(255,255,255,0.5)';
-        for (var y = 0; y < 60; y += 8) ctx.fillRect(0, y, 60, 2);
+        ctx.fillStyle = 'rgba(255,255,255,0.95)';
+        for (var y = 0; y < 60; y += 6) ctx.fillRect(0, y, 60, 3);
       }
       container.appendChild(cv);
     }
@@ -1055,7 +1056,7 @@ body{font-family:sans-serif;margin:30px}
     var start = 'rgb(' + (20 + answer * 22) + ',' + (40 + answer * 17) + ',' + (60 + answer * 13) + ')';
     var end = 'rgb(' + (230 - answer * 15) + ',' + (200 - answer * 20) + ',' + (180 - answer * 12) + ')';
     var svg = '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><defs><linearGradient id="g"><stop stop-color="' + start + '"/><stop offset="1" stop-color="' + end + '"/></linearGradient></defs><rect width="40" height="40" fill="url(#g)"/>';
-    for (var y2 = 0; y2 < 40; y2 += 8) svg += '<rect y="' + y2 + '" width="40" height="2" fill="white" fill-opacity="0.5"/>';
+    for (var y2 = 0; y2 < 40; y2 += 6) svg += '<rect y="' + y2 + '" width="40" height="3" fill="white" fill-opacity="0.95"/>';
     document.getElementById('target').src = 'data:image/svg+xml,' + encodeURIComponent(svg + '</svg>');
   }
   draw();
