@@ -1,5 +1,9 @@
 # 更新记录
 
+## 0.2.0
+
+- 本版没有面向使用者的变化：上一版之后没有新的功能或修复提交，仅升级桌面端版本号（`mygo.json` 的 `version` 与 `cmd/tulai/version.go` 的 `ProductVersion`）并同步更新发布文档（`docs/RELEASING.md`）。已安装上一版的用户无需为此更新。
+
 ## 0.1.48
 
 - **新增本机 MCP 服务（外部 agent 调用生图）**：在「设置 → 浏览器与网络 → MCP 服务」提供仅监听 `127.0.0.1` 的 Streamable HTTP MCP 服务（默认关闭、默认端口 `47631`），支持自动生成/重置 Bearer 访问令牌与一键复制 JSON 配置；提供 `list_providers`、`generate_image`（支持最多 6 张参考图合并单次上传、本机路径或 base64、比例/分辨率/次数与可选缩略预览）、`get_generation`、`cancel_generation` 与 `list_generations` 工具，外部请求按序排队并与工作台互斥，结果落盘至 `<输出目录>/MCP/生图/<YYYY-MM-DD>/`，运行期间工作台支持一键「停止 MCP 任务」。
