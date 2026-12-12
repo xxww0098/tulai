@@ -1005,6 +1005,7 @@ func TestUploadPreviewE2E(t *testing.T) {
 }
 
 // captchaMockHTML mock 九宫格验证码：9 canvas（第 5 格带条纹特征）+ 目标图 + 放置区。
+// 目标图与答案格同尺寸（60×60）同条纹（3px/6px），保证求解器的边缘特征能对上。
 // 拖第 5 格到放置区 → 通过（移除弹窗）；拖错 → 换题。
 const captchaMockHTML = `<!doctype html><html><head><meta charset="utf-8"><style>
 body{font-family:sans-serif;margin:30px}
@@ -1012,7 +1013,7 @@ body{font-family:sans-serif;margin:30px}
 #dialog{position:fixed;left:100px;top:40px;width:260px;background:#fff;padding:16px;border-radius:8px}
 #captcha_verify_image{position:relative;display:grid;grid-template-columns:repeat(3,60px);gap:2px;width:184px}
 #captcha_verify_image canvas{width:60px;height:60px}
-#target{position:absolute;left:-10px;top:-46px;width:40px;height:40px;border:1px solid #ccc}
+#target{position:absolute;left:-14px;top:-70px;width:60px;height:60px;border:1px solid #ccc}
 #zone{margin-top:14px;width:240px;height:100px;border:2px dashed #888;line-height:100px;text-align:center;color:#666}
 </style></head><body>
 <div id="overlay"></div>
@@ -1052,11 +1053,13 @@ body{font-family:sans-serif;margin:30px}
       }
       container.appendChild(cv);
     }
-    // 目标图 = 答案格样式（同渐变 + 同条纹）
+    // 目标图 = 答案格样式（同渐变 + 同条纹）。目标图必须与格子同尺寸（60×60）、
+    // 同条纹几何（3px/6px）：求解器对格子和目标图各取四边 20 维均值特征再归一化比对，
+    // 尺寸不一致会让降采样后的条纹波形错位，判别信号互相抵消，九格余弦挤在一起变成瞎猜。
     var start = 'rgb(' + (20 + answer * 22) + ',' + (40 + answer * 17) + ',' + (60 + answer * 13) + ')';
     var end = 'rgb(' + (230 - answer * 15) + ',' + (200 - answer * 20) + ',' + (180 - answer * 12) + ')';
-    var svg = '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><defs><linearGradient id="g"><stop stop-color="' + start + '"/><stop offset="1" stop-color="' + end + '"/></linearGradient></defs><rect width="40" height="40" fill="url(#g)"/>';
-    for (var y2 = 0; y2 < 40; y2 += 6) svg += '<rect y="' + y2 + '" width="40" height="3" fill="white" fill-opacity="0.95"/>';
+    var svg = '<svg xmlns="http://www.w3.org/2000/svg" width="60" height="60"><defs><linearGradient id="g"><stop stop-color="' + start + '"/><stop offset="1" stop-color="' + end + '"/></linearGradient></defs><rect width="60" height="60" fill="url(#g)"/>';
+    for (var y2 = 0; y2 < 60; y2 += 6) svg += '<rect y="' + y2 + '" width="60" height="3" fill="white" fill-opacity="0.95"/>';
     document.getElementById('target').src = 'data:image/svg+xml,' + encodeURIComponent(svg + '</svg>');
   }
   draw();
