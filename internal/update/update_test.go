@@ -568,32 +568,29 @@ func TestLiveLatestRelease(t *testing.T) {
 	if cmp, err = Compare(version, "0.1.4"); err != nil || cmp < 0 {
 		return
 	}
-	var required []string
-	for _, kind := range []Kind{KindWindowsExe, KindWindowsSetup} {
-		for _, arch := range []string{"amd64", "arm64"} {
-			asset, err := Select(rel.Assets, kind, version, arch)
-			if err != nil {
-				t.Fatalf("live asset %s %s: %v", kind, arch, err)
-			}
-			required = append(required, asset.Name)
-		}
-	}
-	var ext Asset
-	for _, asset := range rel.Assets {
-		if strings.HasPrefix(asset.Name, "tulai-extension-") {
-			ext = asset
-		}
-	}
-	if ext.Name == "" {
-		t.Fatal("missing extension zip")
-	}
+	// 页面脚本已内置。当前发布包含两种架构的安装器、便携版和一份 SHA256SUMS。
 	sums, err := client.checksums(ctx, rel)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range append(required, ext.Name) {
-		if len(sums[NormalizeAssetName(name)]) != 64 {
-			t.Fatalf("SHA256SUMS missing %s: %v", name, sums)
+	kinds := []Kind{KindWindowsExe, KindWindowsSetup}
+	arches := []string{"amd64", "arm64"}
+	if n := len(kinds) * len(arches); len(sums) != n || len(rel.Assets) != n+1 {
+		t.Fatalf("%s: got %d assets and %d checksums, want %d Windows files and SHA256SUMS", rel.Tag, len(rel.Assets), len(sums), n)
+	}
+	for _, kind := range kinds {
+		for _, arch := range arches {
+			asset, err := Select(rel.Assets, kind, version, arch)
+			if err != nil {
+				t.Fatalf("live asset %s %s: %v", kind, arch, err)
+			}
+			sum := sums[NormalizeAssetName(asset.Name)]
+			if len(sum) != 64 {
+				t.Fatalf("SHA256SUMS missing %s", asset.Name)
+			}
+			if digest, ok := digestHex(asset.Digest); asset.Digest != "" && (!ok || !sameHex(sum, digest)) {
+				t.Fatalf("%s: SHA256SUMS %s disagrees with GitHub digest %s", asset.Name, sum, asset.Digest)
+			}
 		}
 	}
 }
