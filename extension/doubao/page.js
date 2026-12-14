@@ -413,13 +413,16 @@ globalThis.TULAIPage = (function () {
     return null
   }
 
+  function selectedImageSkill(scope, trace) {
+    return findControl(scope, '[data-testid="skill_input_exit_button"]', function (el) {
+      return visible(el) && imageSkillName(el)
+    }, trace, '确认已选技能' + IMAGE_SKILL_LABELS)
+  }
+
   function imageModeActive(doc, trace) {
     const scope = imageModeScope(doc, trace)
     const comp = composer(doc)
-    // 2026-11 起已选技能在输入区挂固定 testid 的退出按钮，文本就是技能名。
-    const selected = findControl(scope, '[data-testid="skill_input_exit_button"]', function (el) {
-      return visible(el) && imageSkillName(el)
-    }, trace, '确认已选技能' + IMAGE_SKILL_LABELS)
+    const selected = selectedImageSkill(scope, trace)
     if (selected) {
       if (trace) trace.note('已选技能', imageSkillName(selected))
       return true
@@ -539,60 +542,70 @@ globalThis.TULAIPage = (function () {
     return { error: clicks ? '点击' + clickedLabel + '后模式未生效，未开始任务' : '未找到「图像生成」入口，未开始任务', code: 'E_SELECTOR_MISS' }
   }
 
-  // 图像模式的「比例」入口（触发按钮文本形如「自动比例」「比例 自动」「比例 4:3」「3:4」）。
+  // 新版把模型、比例和清晰度合并为一个按钮，触发器和浮层共享面板 ID。
+  const PARAM_PANEL_ID = 'data-creation-params-panel-id'
+  const IMAGE_PANEL = '[data-input-engine-actionbar-render-entry-key*="image-generation-params-panel"]'
+  const PANEL_TRIGGER = '[data-input-engine-action-source="actionbar"][' + PARAM_PANEL_ID + ']'
+
   function ratioLabelText(el) {
     if (!el) return ''
-    return normalize(el.innerText || (el.getAttribute && el.getAttribute('aria-label')) || '')
+    return normalize(el.innerText || el.getAttribute('aria-label') || el.getAttribute('title'))
+      .replace(/(\d)\s*[:：]\s*(?=\d)/g, '$1:')
   }
 
-  function ratioControlCandidates(doc, allowDisabled, trace) {
+  // 只认完整的一段。其他参数也可能显示「自动」，具体比例优先。
+  function ratioSelection(el) {
+    let auto = false
+    for (const part of ratioLabelText(el).split(/\s*·\s*/)) {
+      const m = /^(?:比例\s*)?(\d+:\d+)$/.exec(part)
+      if (m) return m[1]
+      if (/^(自动比例|比例\s*自动|自动)$/.test(part)) auto = true
+    }
+    return auto ? '自动' : ''
+  }
+
+  function findRatioControl(doc, allowDisabled, trace) {
     const scope = imageModeScope(doc)
     const check = allowDisabled ? visible : enabled
-    const sel = 'button,[role="button"],[aria-haspopup="menu"],[aria-haspopup="dialog"],[aria-haspopup="listbox"]'
+    const sel = 'button,[role="button"],[aria-haspopup="menu"],[aria-haspopup="dialog"],[aria-haspopup="listbox"],' + IMAGE_PANEL + ',' + PANEL_TRIGGER
     const nodes = all(scope, sel)
     const candidates = nodes.filter(function (el) {
-      if (!check(el) || closest(el, USER_Q + ',' + ASSISTANT_Q)) return false
+      if (!check(el) || closest(el, USER_Q + ',' + ASSISTANT_Q + ',[aria-hidden="true"]')) return false
+      if (el.matches(IMAGE_PANEL)) return true
+      if (el.matches('[data-input-engine-actionbar-render-entry-key*="video-generation-params-panel"]')) return false
+      // 有些入口未下发 render-entry-key。视频也使用同一种面板，需另有已选图片技能作证。
+      if (el.getAttribute(PARAM_PANEL_ID)) return !!selectedImageSkill(scope) && (el.matches(PANEL_TRIGGER) || !!ratioSelection(el))
       const text = ratioLabelText(el)
       if (!text) return false
-      if (/^比例/.test(text)) {
-        const rest = text.slice(2).trim()
-        return (el.getAttribute && el.getAttribute('aria-haspopup') !== null) || /^(自动|\d+:\d+)$/.test(rest)
-      }
-      if (/^(自动比例|比例\s*自动)$/.test(text)) return true
-      const hasPopup = el.getAttribute && el.getAttribute('aria-haspopup') !== null
-      const meta = (el.getAttribute && ((el.getAttribute('data-testid') || '') + ' ' + (el.getAttribute('aria-label') || ''))) || ''
-      return (hasPopup || /ratio|比例/i.test(meta)) && /^\d+:\d+$/.test(text)
+      const hasPopup = el.getAttribute('aria-haspopup') !== null
+      if (/^比例/.test(text)) return hasPopup || !!ratioSelection(el)
+      if (text === '自动比例') return true
+      const meta = [el.getAttribute('data-testid'), el.getAttribute('aria-label'), el.getAttribute('title')].join(' ')
+      if (/(?:^|[\s_-])(?:aspect[-_]?)?ratio|比例/i.test(meta)) return !!ratioSelection(el)
+      return hasPopup && /^\d+:\d+$/.test(text)
     })
     if (trace) trace.match(allowDisabled ? '确认比例控件可见' : '可操作的比例入口', sel, scope ? nodes.length : null, candidates.length > 0, !scope && '缺少输入区，已跳过')
-    return candidates
+    return candidates.find(el => el.matches(IMAGE_PANEL)) ||
+      candidates.find(el => el.getAttribute(PARAM_PANEL_ID)) ||
+      candidates.find(el => el.getAttribute('aria-haspopup') !== null) || candidates[0] || null
   }
 
   function ratioControl(doc, trace) {
-    const candidates = ratioControlCandidates(doc, false, trace)
-    if (!candidates.length) return null
-    return candidates.find(function (el) { return el.getAttribute && el.getAttribute('aria-haspopup') !== null }) || candidates[0]
+    return findRatioControl(doc, false, trace)
   }
 
   function ratioControlShown(doc, trace) {
-    const candidates = ratioControlCandidates(doc, true, trace)
-    if (!candidates.length) return null
-    return candidates.find(function (el) { return el.getAttribute && el.getAttribute('aria-haspopup') !== null }) || candidates[0]
+    return findRatioControl(doc, true, trace)
   }
 
   // 当前已选比例，如 "4:3"；「自动」或读不到时返回 ""。
   function ratioValue(el) {
-    const text = ratioLabelText(el)
-    if (/^(自动比例|比例\s*自动|自动)$/.test(text)) return ''
-    const m = /^(?:比例\s*)?(\d+:\d+)$/.exec(text)
-    return m ? m[1] : ''
-  }
-
-  function isRatioAuto(el) {
-    return /^(自动比例|比例\s*自动|自动)$/.test(ratioLabelText(el))
+    const value = ratioSelection(el)
+    return value === '自动' ? '' : value
   }
 
   function ratioMatches(el, want) {
-    return want === '自动' ? isRatioAuto(el) : ratioValue(el) === want
+    return ratioSelection(el) === want
   }
 
   function isRatioOptionText(text) {
@@ -602,32 +615,32 @@ globalThis.TULAIPage = (function () {
   function ratioOptionEnabled(el) {
     if (!enabled(el)) return false
     if (styleOf(el).pointerEvents === 'none') return false
-    if (closest(el, '[data-state="closed"]')) return false
+    if (closest(el, '[data-state="closed"],[aria-hidden="true"],[aria-disabled="true"],[disabled]')) return false
     return true
   }
 
   // 从比例浮层（传统下拉菜单或 2×4 卡片弹窗）里提取所有可选比例项（含 button / role / div 卡片）。
-  function ratioMenuItems(menu) {
-    if (!menu) return []
-    const semantic = all(menu, 'button,[role="menuitemradio"],[role="menuitemcheckbox"],[role="menuitem"],[role="option"],[role="radio"],[role="button"]').filter(function (el) {
-      return ratioOptionEnabled(el) && isRatioOptionText(normalize(el.innerText))
+  function ratioItemsIn(menu) {
+    const choice = 'button,[role="menuitemradio"],[role="menuitemcheckbox"],[role="menuitem"],[role="option"],[role="radio"],[role="button"]'
+    const semantic = all(menu, choice).filter(function (el) {
+      return ratioOptionEnabled(el) && isRatioOptionText(ratioLabelText(el))
     })
     if (semantic.length >= 2) return semantic
     const leaves = all(menu, 'div,li,label,span').filter(function (el) {
       if (!ratioOptionEnabled(el)) return false
-      const text = normalize(el.innerText)
+      const text = ratioLabelText(el)
       if (!isRatioOptionText(text)) return false
       return !all(el, 'div,li,label,span,button').some(function (child) {
-        return child !== el && isRatioOptionText(normalize(child.innerText))
+        return child !== el && isRatioOptionText(ratioLabelText(child))
       })
     })
     const cards = []
     for (let i = 0; i < leaves.length; i++) {
       let target = leaves[i]
-      const label = normalize(target.innerText)
-      while (target.parentElement && target.parentElement !== menu) {
+      const label = ratioLabelText(target)
+      while (target.parentElement && target.parentElement !== menu && !target.matches(choice)) {
         const parent = target.parentElement
-        if (!ratioOptionEnabled(parent) || normalize(parent.innerText) !== label) break
+        if (!ratioOptionEnabled(parent) || ratioLabelText(parent) !== label) break
         target = parent
       }
       if (cards.indexOf(target) === -1) cards.push(target)
@@ -635,22 +648,40 @@ globalThis.TULAIPage = (function () {
     return cards.length ? cards : semantic
   }
 
-  function isRatioMenuContainer(menu) {
+  function ratioMenuItems(menu) {
+    // 合并面板的模型、清晰度等分组也可能有「自动」，只能在包含比例选项的分组内选择。
+    const sections = all(menu, 'section')
+    const linked = !!menu.getAttribute(PARAM_PANEL_ID)
+    const groups = (sections.length ? sections : [menu]).map(ratioItemsIn).filter(function (items) {
+      const pairs = items.filter(el => /^\d+:\d+$/.test(ratioLabelText(el))).length
+      // 已配对的面板可能只提供少数比例。旧浮层仍需多个比例或「自动」与比例同时出现。
+      return pairs > 0 && (linked || pairs >= 3 || items.length > pairs)
+    })
+    return groups.length === 1 ? groups[0] : []
+  }
+
+  function isOpenMenuSurface(menu) {
     if (!menu || !visible(menu)) return false
     if (menu.getAttribute && (menu.getAttribute('data-state') === 'closed' || menu.getAttribute('role') === 'tooltip')) return false
     if (styleOf(menu).pointerEvents === 'none') return false
     if (closest(menu, USER_Q + ',' + ASSISTANT_Q + ',[data-state="closed"]')) return false
-    const items = ratioMenuItems(menu)
-    const auto = items.some(function (el) {
-      const text = normalize(el.innerText)
-      return text === '自动' || text === '自动比例'
-    })
-    const pairCount = items.filter(function (el) { return /^\d+:\d+$/.test(normalize(el.innerText)) }).length
-    return (auto && pairCount >= 1) || pairCount >= 3
+    return true
+  }
+
+  function isRatioMenuContainer(menu) {
+    return isOpenMenuSurface(menu) && ratioMenuItems(menu).length > 0
   }
 
   // 打开中的比例浮层：兼容 Radix DropdownMenu（role=menu/listbox）与 2026-11 新版 2×4 卡片 Popover（role=dialog / popover-content / popper wrapper / 浮动 div）。
-  function ratioMenu(doc, trace) {
+  function ratioMenu(doc, control, trace) {
+    const panelId = control && control.getAttribute(PARAM_PANEL_ID)
+    if (panelId) {
+      return findControl(doc, '[' + PARAM_PANEL_ID + ']', function (el) {
+        if (el === control || el.getAttribute(PARAM_PANEL_ID) !== panelId || !isOpenMenuSurface(el)) return false
+        // 已打开但没有比例分组的面板也要能关闭，避免反复开关或遮挡输入区。
+        return el.matches('[role="menu"],[data-slot="dropdown-menu-content"]') || ratioMenuItems(el).length > 0
+      }, trace, '图片生成参数面板') || null
+    }
     const sel = '[role="menu"],[role="listbox"],[role="dialog"],[data-radix-menu-content],[data-slot="dropdown-menu-content"],[data-slot="popover-content"],[data-radix-popper-content-wrapper],[popover]'
     const nodes = all(doc, sel)
     let matches = nodes.filter(isRatioMenuContainer)
@@ -673,18 +704,18 @@ globalThis.TULAIPage = (function () {
 
   async function closeRatioMenu(doc, control, waitNatural) {
     if (waitNatural) {
-      for (let i = 0; i < 10 && ratioMenu(doc); i++) {
+      for (let i = 0; i < 10 && ratioMenu(doc, control); i++) {
         await new Promise(function (resolve) { setTimeout(resolve, 30) })
       }
     }
-    if (!ratioMenu(doc)) return
+    if (!ratioMenu(doc, control)) return
     try {
       (doc || document).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     } catch (e) {}
-    for (let i = 0; i < 6 && ratioMenu(doc); i++) {
+    for (let i = 0; i < 6 && ratioMenu(doc, control); i++) {
       await new Promise(function (resolve) { setTimeout(resolve, 30) })
     }
-    if (ratioMenu(doc) && control && enabled(control)) {
+    if (ratioMenu(doc, control) && control && enabled(control)) {
       try { activate(control) } catch (e) {}
       await new Promise(function (resolve) { setTimeout(resolve, 40) })
     }
@@ -722,9 +753,10 @@ globalThis.TULAIPage = (function () {
       if (control) break
       await new Promise(function (resolve) { setTimeout(resolve, 30) })
     }
-    if (!control) return { error: '未找到「比例」入口', code: 'E_SELECTOR_MISS', lostMode: true }
+    // 完整等待后图片技能仍在时，重新进入同一模式只会再等一轮。
+    if (!control) return { error: '未找到「比例」入口', code: 'E_SELECTOR_MISS', lostMode: !imageModeActive(doc, trace) }
     if (ratioMatches(control, want)) {
-      if (ratioMenu(doc, trace)) await closeRatioMenu(doc, control, false)
+      if (ratioMenu(doc, control, trace)) await closeRatioMenu(doc, control, false)
       return { ok: true, already: true }
     }
     if (!enabled(control)) {
@@ -739,7 +771,7 @@ globalThis.TULAIPage = (function () {
       }
       if (!enabled(control)) {
         if (trace) trace.note('比例入口', '已禁用，比例锁定')
-        const locked = ratioValue(control) || (isRatioAuto(control) ? '自动' : '')
+        const locked = ratioSelection(control)
         return { error: '上传参考图后比例已锁定' + (locked ? '为 ' + locked : '') + '，无法改为 ' + want, code: 'E_SELECTOR_MISS' }
       }
     }
@@ -749,14 +781,14 @@ globalThis.TULAIPage = (function () {
       const liveRound = ratioControl(doc, trace)
       if (liveRound) control = liveRound
       else if (!control || control.isConnected === false) {
-        await closeRatioMenu(doc, null, false)
+        await closeRatioMenu(doc, control, false)
         return { error: '未找到「比例」入口', code: 'E_SELECTOR_MISS', lostMode: true }
       }
       if (control && ratioMatches(control, want)) {
-        if (ratioMenu(doc, trace)) await closeRatioMenu(doc, control, true)
+        if (ratioMenu(doc, control, trace)) await closeRatioMenu(doc, control, true)
         return { ok: true }
       }
-      let menu = ratioMenu(doc, trace)
+      let menu = ratioMenu(doc, control, trace)
       let lastOpen = 0
       const openUntil = Math.min(deadline, Date.now() + 2400)
       while (!menu && Date.now() < openUntil) {
@@ -764,11 +796,11 @@ globalThis.TULAIPage = (function () {
         const liveOpen = ratioControl(doc, trace)
         if (liveOpen) control = liveOpen
         else if (!control || control.isConnected === false) {
-          await closeRatioMenu(doc, null, false)
+          await closeRatioMenu(doc, control, false)
           return { error: '未找到「比例」入口', code: 'E_SELECTOR_MISS', lostMode: true }
         }
         if (control && ratioMatches(control, want)) {
-          if (ratioMenu(doc, trace)) await closeRatioMenu(doc, control, true)
+          if (ratioMenu(doc, control, trace)) await closeRatioMenu(doc, control, true)
           return { ok: true }
         }
         if (lastOpen === 0 || Date.now() - lastOpen >= 1000) {
@@ -776,7 +808,7 @@ globalThis.TULAIPage = (function () {
           lastOpen = Date.now()
         }
         await new Promise(function (resolve) { setTimeout(resolve, 30) })
-        menu = ratioMenu(doc, trace)
+        menu = ratioMenu(doc, control, trace)
       }
       if (!menu) {
         lastError = '「比例」菜单未出现'
@@ -785,28 +817,26 @@ globalThis.TULAIPage = (function () {
       const readyUntil = Math.min(deadline, Date.now() + 150)
       while (Date.now() < readyUntil) {
         const op = parseFloat(styleOf(menu).opacity)
-        if (isNaN(op) || op > 0.5) break
+        if ((isNaN(op) || op > 0.5) && ratioMenuItems(menu).length) break
         await new Promise(function (resolve) { setTimeout(resolve, 20) })
       }
       const liveAfterReady = ratioControl(doc, trace)
       if (liveAfterReady) control = liveAfterReady
       else if (!control || control.isConnected === false) {
-        await closeRatioMenu(doc, null, false)
+        await closeRatioMenu(doc, control, false)
         return { error: '未找到「比例」入口', code: 'E_SELECTOR_MISS', lostMode: true }
       }
-      if (!isRatioMenuContainer(menu)) {
+      menu = ratioMenu(doc, control, trace)
+      if (!menu) {
         lastError = '「比例」菜单已关闭'
         continue
       }
       const items = ratioMenuItems(menu)
-      const item = items.find(function (el) {
-        const text = normalize(el.innerText)
-        return want === '自动' ? (text === '自动' || text === '自动比例') : text === want
-      })
+      const item = items.find(el => ratioMatches(el, want))
       if (trace) trace.note('比例选项「' + want + '」', items.length + ' 个可用选项，' + (item ? '命中' : '未命中'))
       if (!item) {
         if (!ratioControl(doc, trace) && (!control || control.isConnected === false)) {
-          await closeRatioMenu(doc, null, false)
+          await closeRatioMenu(doc, control, false)
           return { error: '未找到「比例」入口', code: 'E_SELECTOR_MISS', lostMode: true }
         }
         await closeRatioMenu(doc, control, false)
@@ -827,7 +857,7 @@ globalThis.TULAIPage = (function () {
         await new Promise(function (resolve) { setTimeout(resolve, 30) })
       }
       lastError = '比例 ' + want + ' 未生效'
-      if (ratioMenu(doc, trace)) await closeRatioMenu(doc, ratioControl(doc, trace) || control, false)
+      if (ratioMenu(doc, control, trace)) await closeRatioMenu(doc, ratioControl(doc, trace) || control, false)
     }
     await closeRatioMenu(doc, ratioControl(doc, trace) || control, false)
     return { error: lastError, code: 'E_SELECTOR_MISS' }
@@ -849,11 +879,11 @@ globalThis.TULAIPage = (function () {
       await new Promise(function (resolve) { setTimeout(resolve, 30) })
     }
     if (!control) return { ok: false, error: '未找到豆包「比例」入口' }
-    const currentRatio = isRatioAuto(control) ? '自动' : ratioValue(control)
+    const currentRatio = ratioSelection(control)
     if (!enabled(control)) {
       return { ok: false, error: '豆包「比例」入口当前不可展开' }
     }
-    let menu = ratioMenu(doc)
+    let menu = ratioMenu(doc, control)
     let openedByProbe = false
     if (!menu) {
       const openUntil = Math.min(deadline, Date.now() + 2400)
@@ -867,7 +897,7 @@ globalThis.TULAIPage = (function () {
           lastOpen = Date.now()
         }
         await new Promise(function (resolve) { setTimeout(resolve, 30) })
-        menu = ratioMenu(doc)
+        menu = ratioMenu(doc, control)
       }
     }
     if (!menu) {
@@ -881,7 +911,7 @@ globalThis.TULAIPage = (function () {
     const ratios = []
     const seen = {}
     for (let i = 0; i < items.length; i++) {
-      const text = normalize(items[i].innerText)
+      const text = ratioLabelText(items[i])
       if (text === '自动' || text === '自动比例') {
         supportsAuto = true
         autoValue = '自动'

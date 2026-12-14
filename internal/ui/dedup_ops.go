@@ -17,9 +17,11 @@ const (
 	dedupStrict = iota
 	dedupStandard
 	dedupLoose
+	dedupScene
 )
 
-var dedupLevelDistance = [...]int{3, 6, 12}
+// 同场景档在宽松档的基础上再加角点判定。
+var dedupLevelDistance = [...]int{3, 6, 12, 12}
 
 const dedupDefaultLevel = dedupStandard
 
@@ -50,7 +52,11 @@ func (a *App) dedupThreshold() int {
 }
 
 func (a *App) dedupOptions() dedup.Options {
-	return dedup.Options{MaxDistance: a.dedupThreshold(), IgnoreFlatColor: a.dedup.flatColorOK}
+	return dedup.Options{
+		MaxDistance:     a.dedupThreshold(),
+		IgnoreFlatColor: a.dedup.flatColorOK,
+		Scene:           clampInt(a.dedup.level, 0, len(dedupLevelDistance)-1) == dedupScene,
+	}
 }
 
 func dedupLevelHint(level int) string {
@@ -59,6 +65,8 @@ func dedupLevelHint(level int) string {
 		return "只去几乎一样的图：同一张图重存、缩放、换了编码。"
 	case dedupLoose:
 		return "更松：轻微裁剪、换了角标的也算同一张，同款不同图也可能并到一组。"
+	case dedupScene:
+		return "宽松档之外，同一场景换角度、远近、取景拍的也算重复。比其他档慢，适合连拍和同场景多张。"
 	default:
 		return "默认。同一张图重存、缩放、轻微裁剪都算重复。"
 	}
@@ -151,8 +159,8 @@ func (a *App) dedupStart() {
 	a.dedup.report = dedup.Report{}
 	a.dedup.scanned = 0
 	a.dedup.total = len(paths)
-	logging.Log.Info("开始去重：%d 张，阈值 %d，纯色底也算重复=%v，输出 %s",
-		len(paths), opts.MaxDistance, opts.IgnoreFlatColor, out)
+	logging.Log.Info("开始去重：%d 张，阈值 %d，纯色底也算重复=%v，同场景=%v，输出 %s",
+		len(paths), opts.MaxDistance, opts.IgnoreFlatColor, opts.Scene, out)
 	a.emit("dedup")
 	if !a.hasWindow() {
 		rep, err := dedup.Run(paths, out, opts, nil)

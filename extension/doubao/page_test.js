@@ -370,7 +370,7 @@ async function testImageMode() {
   assert.strictEqual(Page.imageModeActive(exitChip.doc), true, '退出按钮代表图像模式已选中')
   assert.strictEqual((await Page.ensureImageMode(exitChip.doc, null, 250)).ok, true, '已有退出按钮时不再点击入口')
 
-  // 2026-12 实测：入口仍为 skill_bar_button_3，选中后显示「图片生成」，没有比例按钮。
+  // 入口仍为 skill_bar_button_3，选中后显示「图片生成」，不依赖独立的比例按钮。
   const renamed = surface()
   const input = renamed.box.parentElement
   const renamedBtn = input.append(new El('button', { 'data-testid': 'skill_bar_button_3' })).addText('图片生成')
@@ -1147,10 +1147,93 @@ async function testSetOutputRatio() {
   assert.strictEqual(stuckMenu.attrs['data-state'], 'closed', '超时未生效时必须关闭比例菜单')
 
   const none = surface()
-  assert.strictEqual((await Page.setOutputRatio(none.doc, '1:1', null, 250)).error, '未找到「比例」入口', '图像模式未激活时没有比例入口')
+  const missing = await Page.setOutputRatio(none.doc, '1:1', null, 150)
+  assert.strictEqual(missing.error, '未找到「比例」入口')
+  assert.strictEqual(missing.lostMode, true, '技能丢失时仍允许重新进入生图模式')
+  none.box.parentElement.append(new El('div', { 'data-testid': 'skill_input_exit_button' })).addText('图片生成')
+  const active = await Page.setOutputRatio(none.doc, '9:16', null, 150)
+  assert.strictEqual(active.error, '未找到「比例」入口')
+  assert.strictEqual(active.lostMode, false, '图片生成仍在时不能把比例入口缺失当成技能丢失再等一轮')
 
   const malformed = surface()
   assert.strictEqual((await Page.setOutputRatio(malformed.doc, '宽高比 4:3', null, 250)).error, '比例格式应为 4:3')
+}
+
+async function testImageParamsPanel() {
+  const { doc, box } = surface()
+  const input = box.parentElement
+  input.setAttribute('data-testid', 'chat_input')
+  input.append(new El('div', { 'data-testid': 'skill_input_exit_button' })).addText('图片生成')
+  const key = 'data-input-engine-actionbar-render-entry-key'
+  const id = 'data-creation-params-panel-id'
+  const attrs = { 'aria-haspopup': 'menu', [key]: 'image-generation-params-panel', [id]: ':r3:' }
+  const hidden = input.append(new El('button', attrs)).addText('模型 · 9:16 · 2K')
+  hidden.opacity = '0'
+  const other = input.append(new El('button', { 'aria-haspopup': 'menu' })).addText('自动')
+  const trigger = input.append(new El('button', attrs)).addText('模型 · 自动比例 · 2K')
+  const video = doc.body.append(new El('div', { role: 'menu', [id]: ':video:' }))
+  const unrelated = video.append(new El('button')).addText('9:16')
+  video.append(new El('button')).addText('自动')
+  const menu = doc.body.append(new El('div', { role: 'menu', [id]: ':r3:', 'data-state': 'closed' }))
+  const models = menu.append(new El('section'))
+  models.append(new El('span')).addText('模型')
+  const autoModel = models.append(new El('button')).addText('自动')
+  const ratios = menu.append(new El('section'))
+  ratios.append(new El('span')).addText('比例')
+  for (const label of ['自动', '9:16', '1:1', '16:9']) {
+    const item = ratios.append(new El('button')).addText(label)
+    item.click = () => {
+      trigger.innerText = '模型 · ' + label + ' · 2K'
+      menu.attrs['data-state'] = 'closed'
+    }
+  }
+  trigger.click = () => {
+    trigger.clicked = (trigger.clicked || 0) + 1
+    menu.attrs['data-state'] = menu.attrs['data-state'] === 'closed' ? 'open' : 'closed'
+  }
+  assert.strictEqual(Page.ratioControl(doc), trigger, '应定位图片生成参数面板，忽略隐藏副本和普通自动按钮')
+  const trace = traceScript.runInThisContext()
+  assert.strictEqual((await Page.setOutputRatio(doc, '9:16', null, 800, trace)).ok, true)
+  assert.strictEqual(Page.ratioValue(trigger), '9:16')
+  assert.strictEqual((await Page.setOutputRatio(doc, '9:16', null, 250)).already, true)
+  assert.strictEqual(trigger.clicked, 1)
+  assert.match(trace.lines().join('\n'), /图片生成参数面板.*命中/)
+  assert.doesNotMatch(trace.lines().join('\n'), /模型|2K|:r3:/, '选择器日志不输出面板内容或动态标识')
+  const caps = await Page.probeOutputCaps(doc, 1000)
+  assert.deepStrictEqual(caps.ratios, ['9:16', '1:1', '16:9'])
+  assert.strictEqual(caps.currentRatio, '9:16')
+  assert.strictEqual(caps.supportsAuto, true)
+  assert.strictEqual(menu.attrs['data-state'], 'closed')
+  assert.strictEqual((await Page.setOutputRatio(doc, '自动', null, 800)).ok, true)
+  assert.strictEqual(trigger.innerText, '模型 · 自动 · 2K')
+  assert.strictEqual(autoModel.clicked, undefined, '重置比例不能点击模型分组里的「自动」')
+  assert.strictEqual(unrelated.clicked, undefined, '不能操作其他面板里的同名比例')
+  assert.strictEqual(other.clicked, undefined)
+  assert.strictEqual(hidden.clicked, undefined)
+  trigger.innerText = '自动 · 9 ： 16 · 2K'
+  assert.strictEqual(Page.ratioValue(trigger), '9:16', '其他参数的自动不能盖过明确的比例')
+  assert.deepStrictEqual(await Page.setOutputRatio(doc, '自动', null, 800), { ok: true })
+  assert.strictEqual(trigger.innerText, '模型 · 自动 · 2K')
+  delete trigger.attrs[key]
+  assert.strictEqual(Page.ratioControl(doc), trigger, '缺少入口键时按已选图片技能和参数面板标识查找')
+  assert.strictEqual((await Page.setOutputRatio(doc, '5:4', null, 800)).error, '「比例」菜单没有 5:4')
+  assert.strictEqual(menu.attrs['data-state'], 'closed')
+  ratios.children = ratios.children.filter(el => el.innerText === '9:16')
+  assert.strictEqual((await Page.setOutputRatio(doc, '9:16', null, 800)).ok, true, '已配对的面板可只有一个可选比例')
+  ratios.children = []
+  const unavailable = await Page.setOutputRatio(doc, '自动', null, 800)
+  assert.strictEqual(unavailable.error, '「比例」菜单没有 自动')
+  assert.strictEqual(autoModel.clicked, undefined, '比例分组不可用时不能回退到模型的自动选项')
+  assert.strictEqual(menu.attrs['data-state'], 'closed')
+
+  const wrong = surface()
+  const bar = wrong.box.parentElement
+  bar.append(new El('button', { 'aria-haspopup': 'menu', [key]: 'video-generation-params-panel', [id]: ':v:' })).addText('视频 · 9:16 · 5s')
+  bar.append(new El('button', { 'aria-haspopup': 'menu', [id]: ':unknown:' })).addText('自动 · 9:16')
+  bar.append(new El('button', { 'aria-haspopup': 'menu' })).addText('项目 · 9:16')
+  bar.append(new El('button')).addText('自动')
+  assert.strictEqual(Page.ratioControl(wrong.doc), null)
+  assert.strictEqual(Page.imageModeActive(wrong.doc), false, '视频参数和无关文字不能作为进入图片生成的证据')
 }
 
 // 豆包长提示词折叠（「展开全部」）时，仍能定位本轮用户气泡与助手额度回复，并区分同前缀的上一轮消息。
@@ -1622,4 +1705,4 @@ async function testImageModeFalsePositiveAndLockedRatio() {
   assert.notStrictEqual(missRes.lostMode, true, '比例锁定不应误判为 lostMode')
 }
 
-testImageMode().then(testSetOutputRatio).then(testImageModeFalsePositiveAndLockedRatio).then(testDoubaoPageOptimizations).then(testLiveDoubao2026DOMUpdates).then(testDoubaoHistoryDeletion).then(testDoubaoThreadListBatchDelete).then(function () { console.log('doubao image mode ok') }).catch(function (err) { console.error(err); process.exitCode = 1 })
+testImageMode().then(testSetOutputRatio).then(testImageParamsPanel).then(testImageModeFalsePositiveAndLockedRatio).then(testDoubaoPageOptimizations).then(testLiveDoubao2026DOMUpdates).then(testDoubaoHistoryDeletion).then(testDoubaoThreadListBatchDelete).then(function () { console.log('doubao image mode ok') }).catch(function (err) { console.error(err); process.exitCode = 1 })

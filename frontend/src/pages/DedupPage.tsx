@@ -21,6 +21,7 @@ const LEVEL_TABS = [
   { value: 0, label: "严格" },
   { value: 1, label: "均衡 (推荐)" },
   { value: 2, label: "宽松" },
+  { value: 3, label: "同场景" },
 ];
 
 const EMPTY_DEDUP_STATE: DedupStateDTO = {

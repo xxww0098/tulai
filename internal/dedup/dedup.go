@@ -5,6 +5,8 @@
 //   - 否则按 pHash（32×32 灰度做 DCT 取低频 8×8）的汉明距离判近似，差得越少越像。
 //     pHash 只看灰度轮廓，白底上居中的蓝色圆和黄色六边形也可能只差几位，
 //     所以近似图还要过一道 8×8 色块布局比较，颜色分布对不上的不算重复。
+//   - 打开 Options.Scene 时，pHash 差得远的同一场景不同拍摄（换角度、远近、取景）
+//     还能靠局部角点几何对齐认出来，见 scene.go。
 //
 // 分组时先按分辨率从大到小排，每张图只并进和「保留的那张」直接相像的组。
 // 组里每张重复图都和保留图相像，不会因为 A 像 B、B 像 C 就把差得很远的 A 和 C 并成一组。
@@ -77,6 +79,8 @@ type Signature struct {
 	// Layout 是 8×8 格的平均色，按行排列，每格 R、G、B 三个字节。
 	// 为 nil 时不做布局比较：PerceptualHashImage 不算它，边长不到 8 像素的图也不算。
 	Layout []uint8
+	// scene 是同场景判定用的角点，只有 Options.Scene 时 Run 才算，分完组就丢掉。
+	scene *sceneSig
 }
 
 // Options 是一次去重的口径。
@@ -85,13 +89,18 @@ type Options struct {
 	MaxDistance int
 	// IgnoreFlatColor 关掉平坦图的配色护栏：纯白底和纯黑底也会判成同一张。
 	IgnoreFlatColor bool
+	// Scene 打开同场景判定：同一场景换角度、远近、取景拍的图也算重复。
+	Scene bool
 }
 
 // Pixels 一张图的像素数，挑保留哪张时先比它。
 func (s Signature) Pixels64() int64 { return int64(s.Width) * int64(s.Height) }
 
 // Hash 算一张图的指纹。解不开的图返回错误，由调用方决定是跳过还是记下来。
-func Hash(path string) (Signature, error) {
+func Hash(path string) (Signature, error) { return hashFile(path, false) }
+
+// hashFile 和 Hash 一样，scene 为 true 时顺带算同场景角点，省一次解码。
+func hashFile(path string, scene bool) (Signature, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return Signature{}, err
@@ -104,6 +113,9 @@ func Hash(path string) (Signature, error) {
 	sig.Path = path
 	sig.Bytes = int64(len(data))
 	sig.Pixels = pixelDigest(img)
+	if scene {
+		sig.scene = sceneFeatures(img)
+	}
 	return sig, nil
 }
 
@@ -656,20 +668,23 @@ func Hamming(a, b uint64) int {
 //
 // 其余情况 pHash 够近之后还要比色块布局：pHash 只看灰度轮廓，
 // 同样白底、同样位置的蓝色圆和黄色六边形可能只差几位。
+//
+// 都不算时，opts.Scene 再按局部角点判一次是不是同一场景。
 func Similar(a, b Signature, opts Options) bool {
 	if a.Pixels != "" && a.Pixels == b.Pixels {
 		return true
 	}
-	if opts.MaxDistance <= 0 {
-		return false
+	if opts.MaxDistance > 0 && Hamming(a.Hash, b.Hash) <= opts.MaxDistance {
+		if a.Flat && b.Flat {
+			if opts.IgnoreFlatColor || colorGap(a, b) <= flatColorGap {
+				return true
+			}
+		} else if !layoutDiffers(a.Layout, b.Layout) {
+			return true
+		}
 	}
-	if Hamming(a.Hash, b.Hash) > opts.MaxDistance {
-		return false
-	}
-	if a.Flat && b.Flat {
-		return opts.IgnoreFlatColor || colorGap(a, b) <= flatColorGap
-	}
-	return !layoutDiffers(a.Layout, b.Layout)
+	// 同场景判定一对约 0.1 毫秒，比上面贵两个数量级，放最后。
+	return opts.Scene && sceneMatch(a.scene, b.scene)
 }
 
 // layoutDiffers 比较两张图 8×8 格的平均色，任一张没有布局时不拦。
@@ -681,6 +696,11 @@ func layoutDiffers(a, b []uint8) bool {
 	if len(a) != layoutLen || len(b) != layoutLen {
 		return false
 	}
+	return colorDiffCount(a, b) > layoutMaxCells
+}
+
+// colorDiffCount 逐个比较两串等长的 RGB 色块，先按整体平均亮度对齐，再数有几块颜色差得多。
+func colorDiffCount(a, b []uint8) int {
 	ka, kb := 1.0, 1.0
 	switch la, lb := layoutLuma(a), layoutLuma(b); {
 	case la > lb && lb > 0:
@@ -689,18 +709,15 @@ func layoutDiffers(a, b []uint8) bool {
 		ka = min(lb/la, layoutMaxGain)
 	}
 	cells := 0
-	for i := 0; i < layoutLen; i += 3 {
+	for i := 0; i+2 < len(a); i += 3 {
 		for c := i; c < i+3; c++ {
 			if math.Abs(min(float64(a[c])*ka, 255)-min(float64(b[c])*kb, 255)) > layoutCellGap {
 				cells++
 				break
 			}
 		}
-		if cells > layoutMaxCells {
-			return true
-		}
 	}
-	return false
+	return cells
 }
 
 // layoutLuma 是布局各格的平均亮度（BT.601 加权）。
@@ -727,7 +744,8 @@ func colorGap(a, b Signature) int {
 type Group struct {
 	Keep int
 	Dups []int
-	// Distance 是组内离 Keep 最远的汉明距离，报告里写它。每张重复图都和 Keep 直接比过，不超过阈值。
+	// Distance 是组内离 Keep 最远的汉明距离，报告里写它。每张重复图都和 Keep 直接比过，
+	// 不超过阈值；同场景档按角点并进来的图除外，它们的 pHash 本来就可能差得远。
 	Distance int
 }
 
@@ -738,6 +756,7 @@ type Group struct {
 // 并查集式的传递合并会让 A 像 B、B 像 C 时把差得很远的 A 和 C 并到一起，宽松档下一整批图能塌成一组。
 //
 // 每张图只和已有的保留图比，最坏 O(n²)，一次只看异或后的位数，一万张也在毫秒级。
+// 同场景档每对多比一次角点（约 0.1 毫秒），一千张不同的图要比约五十万对，多核分摊后十秒上下。
 func GroupInto(sigs []Signature, opts Options) []Group {
 	n := len(sigs)
 	order := make([]int, n)
@@ -755,8 +774,9 @@ func GroupInto(sigs []Signature, opts Options) []Group {
 			continue
 		}
 		best, bestDist := -1, 0
-		for _, k := range keeps {
-			if !Similar(sigs[k], sigs[i], opts) {
+		similar := similarToKeeps(sigs, keeps, i, opts)
+		for x, k := range keeps {
+			if !similar[x] {
 				continue
 			}
 			if d := Hamming(sigs[k].Hash, sigs[i].Hash); best < 0 || d < bestDist {
@@ -800,6 +820,25 @@ func GroupInto(sigs []Signature, opts Options) []Group {
 		groups = append(groups, g)
 	}
 	return groups
+}
+
+// similarToKeeps 算第 i 张和每张保留图像不像。同场景判定贵，保留图多时分给几个核一起算。
+func similarToKeeps(sigs []Signature, keeps []int, i int, opts Options) []bool {
+	out := make([]bool, len(keeps))
+	workers := 1
+	if opts.Scene {
+		workers = min(runtime.NumCPU(), 8, len(keeps)/32+1)
+	}
+	var wg sync.WaitGroup
+	for w := 0; w < workers; w++ {
+		wg.Go(func() {
+			for x := w; x < len(keeps); x += workers {
+				out[x] = Similar(sigs[keeps[x]], sigs[i], opts)
+			}
+		})
+	}
+	wg.Wait()
+	return out
 }
 
 // better 挑保留哪张：先看像素数，再看文件大小，最后按路径排，保证同样的输入给同样的结果。
@@ -853,7 +892,7 @@ func Run(paths []string, outDir string, opts Options, progress func(done, total 
 		go func() {
 			defer wg.Done()
 			for i := range jobs {
-				sig, err := Hash(files[i])
+				sig, err := hashFile(files[i], opts.Scene)
 				if err != nil {
 					errs[i] = err.Error()
 				} else {
@@ -886,6 +925,10 @@ func Run(paths []string, outDir string, opts Options, progress func(done, total 
 	rep.Signatures = kept
 	rep.Scanned = len(kept)
 	rep.Groups = GroupInto(kept, opts)
+	// 角点一张二十来 KB，报告会留在界面状态里，分完组就不用了。
+	for i := range kept {
+		kept[i].scene = nil
+	}
 	dupOf := map[int]bool{}
 	for _, g := range rep.Groups {
 		for _, d := range g.Dups {

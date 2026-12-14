@@ -371,6 +371,76 @@ document.addEventListener('keydown', (e) => {
 	}
 }
 
+func TestDoubaoSetOutputRatioImageParamsPanelFixture(t *testing.T) {
+	sess, err := newFixtureIsolatedSession(newFixtureClient(t), "about:blank")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sess.Close()
+	// 新版「图片生成」输入区有四个候选按钮。比例与模型、清晰度共用入口，
+	// 选择后会重绘入口，面板仍保持打开，直到按 Escape。
+	if _, err := sess.Evaluate(`(() => {
+		document.body.innerHTML = '<div data-testid="chat_input">' +
+		  '<div data-testid="chat_input_input"><textarea></textarea></div>' +
+		  '<div data-testid="skill_input_exit_button" hidden>图片生成</div>' +
+		  '<div data-testid="skill_input_exit_button">图片生成</div>' +
+		  '<button data-testid="upload_file_button">上传</button><button>工具</button>' +
+		  '<button id="params" aria-haspopup="menu" data-input-engine-action-source="actionbar" ' +
+		  'data-input-engine-actionbar-render-entry-key="image-generation-params-panel" ' +
+		  'data-creation-params-panel-id=":r3:"><span>图片模型 · 自动比例 · 2K</span></button>' +
+		  '<button data-testid="chat_input_send_button">发送</button></div>' +
+		  '<div role="menu" data-creation-params-panel-id=":r3:" hidden>' +
+		  '<section><div>模型</div><button>自动</button><button>图片模型</button></section>' +
+		  '<section id="ratios"><div>比例</div><button>自动</button><button><span>9:16</span></button>' +
+		  '<button>1:1</button><button>16:9</button></section>' +
+		  '<section><div>清晰度</div><button>1K</button><button>2K</button></section></div>';
+		const menu = document.querySelector('[role="menu"]');
+		const root = document.body;
+		root.dataset.opens = 0;
+		root.dataset.changes = 0;
+		document.addEventListener('click', event => {
+			const btn = event.target.closest('button');
+			if (!btn) return;
+			if (btn.id === 'params') {
+				menu.hidden = !menu.hidden;
+				if (!menu.hidden) root.dataset.opens++;
+			} else if (btn.closest('#ratios')) {
+				root.dataset.changes++;
+				setTimeout(() => {
+					const old = document.getElementById('params');
+					const next = old.cloneNode(true);
+					next.querySelector('span').textContent = '图片模型 · ' + btn.innerText + ' · 2K';
+					old.replaceWith(next);
+				}, 60);
+			} else {
+				root.dataset.unexpected = btn.innerText;
+			}
+		});
+		document.addEventListener('keydown', e => { if (e.key === 'Escape') menu.hidden = true });
+	})()`); err != nil {
+		t.Fatal(err)
+	}
+	db := Doubao{}
+	if err := db.EnsureImageMode(sess); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"9:16", "9:16", "自动"} {
+		if ok, why := db.SetOutputRatio(sess, want); !ok {
+			t.Fatalf("设置图片参数面板比例 %s 失败: %s", want, why)
+		}
+		if got, err := sess.Evaluate(`document.getElementById('params').innerText`); err != nil || strings.Trim(got, `"`) != "图片模型 · "+want+" · 2K" {
+			t.Fatalf("设置 %s 后的面板标签为 %s, err=%v", want, got, err)
+		}
+		if !sess.EvaluateBool(`document.querySelector('[role="menu"]').hidden`) {
+			t.Fatal("设置完成后图片参数面板未关闭")
+		}
+	}
+	if !sess.EvaluateBool(`document.body.dataset.opens === '2' && document.body.dataset.changes === '2' && !document.body.dataset.unexpected`) {
+		got, _ := sess.Evaluate(`document.body.dataset`)
+		t.Fatalf("重复设置或误点了比例以外的按钮: %s", got)
+	}
+}
+
 func openFixture(t *testing.T, client *cdp.Client, url, hook, composer string) *cdp.Session {
 	t.Helper()
 	sess, err := newFixtureIsolatedSession(client, url)

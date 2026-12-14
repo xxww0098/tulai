@@ -952,6 +952,8 @@ describe("DedupPage", () => {
     // Level pills
     fireEvent.click(screen.getByTestId("dedup-level-0"));
     expect(mockDedup.dedupSetLevel).toHaveBeenCalledWith(0);
+    fireEvent.click(screen.getByTestId("dedup-level-3"));
+    expect(mockDedup.dedupSetLevel).toHaveBeenCalledWith(3);
 
     // Flat color switch
     fireEvent.click(screen.getByRole("switch", { name: "纯色图不区分颜色" }));

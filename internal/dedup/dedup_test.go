@@ -4,10 +4,14 @@ import (
 	"encoding/csv"
 	"image"
 	"image/color"
+	"image/draw"
 	"image/png"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"testing"
+
+	xdraw "golang.org/x/image/draw"
 )
 
 // writePNG 画一张带渐变和色块的图，压成 png 存盘。
@@ -590,5 +594,113 @@ func TestPixelDigestIncludesSize(t *testing.T) {
 	wide := image.NewGray(image.Rect(0, 0, 200, 100))
 	if pixelDigest(tall) == pixelDigest(wide) {
 		t.Fatal("100×200 和 200×100 的纯色图像素摘要相同")
+	}
+}
+
+// sceneImage 画一张铺满随机色块的「场景」，seed 不同就是不同的场景。
+func sceneImage(w, h int, seed uint64) *image.RGBA {
+	rng := rand.New(rand.NewPCG(seed, 1))
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	draw.Draw(img, img.Bounds(), &image.Uniform{color.RGBA{R: 200, G: 200, B: 190, A: 255}}, image.Point{}, draw.Src)
+	for i := 0; i < 220; i++ {
+		x, y := rng.IntN(w), rng.IntN(h)
+		c := color.RGBA{R: uint8(rng.IntN(256)), G: uint8(rng.IntN(256)), B: uint8(rng.IntN(256)), A: 255}
+		draw.Draw(img, image.Rect(x, y, x+8+rng.IntN(w/6), y+8+rng.IntN(h/6)), &image.Uniform{c}, image.Point{}, draw.Src)
+	}
+	return img
+}
+
+// reshoot 从场景里截一块再缩放到 outW 宽，模拟换远近、换取景重拍。
+func reshoot(src image.Image, r image.Rectangle, outW int) *image.RGBA {
+	out := image.NewRGBA(image.Rect(0, 0, outW, outW*r.Dy()/r.Dx()))
+	xdraw.BiLinear.Scale(out, out.Bounds(), src, r, xdraw.Src, nil)
+	return out
+}
+
+func sceneSigOf(img image.Image) Signature {
+	sig := HashImage(img)
+	sig.scene = sceneFeatures(img)
+	return sig
+}
+
+// TestSceneMatchesReshotScene 是用户反馈的场景：同一处换远近和取景重拍，pHash 差 20 多位，
+// 宽松档认不出；同场景档要认出来，但不同场景、同模板换主体、换配色都不能并。
+func TestSceneMatchesReshotScene(t *testing.T) {
+	base := sceneImage(900, 1200, 1)
+	orig := sceneSigOf(base)
+	loose := Options{MaxDistance: 12}
+	scene := Options{MaxDistance: 12, Scene: true}
+	for name, img := range map[string]image.Image{
+		"拉近": reshoot(base, image.Rect(120, 150, 840, 1110), 900),
+		"偏下": reshoot(base, image.Rect(0, 200, 700, 1133), 600),
+	} {
+		shot := sceneSigOf(img)
+		if Similar(orig, shot, loose) {
+			t.Fatalf("前提不成立：%s的重拍宽松档就能认出（pHash 差 %d 位）", name, Hamming(orig.Hash, shot.Hash))
+		}
+		if !Similar(orig, shot, scene) {
+			t.Fatalf("%s的重拍在同场景档没认出：%+v", name, sceneScore(orig.scene, shot.scene))
+		}
+	}
+
+	if other := sceneSigOf(sceneImage(900, 1200, 2)); Similar(orig, other, scene) {
+		t.Fatal("两个不同的场景被判成同一场景")
+	}
+
+	// 同一圈背景配不同主体，角点大多落在相同的背景上。
+	tplA, tplB := sceneImage(900, 1200, 3), sceneImage(900, 1200, 3)
+	draw.Draw(tplA, image.Rect(250, 330, 650, 870), sceneImage(400, 540, 4), image.Point{}, draw.Src)
+	draw.Draw(tplB, image.Rect(250, 330, 650, 870), sceneImage(400, 540, 5), image.Point{}, draw.Src)
+	if Similar(sceneSigOf(tplA), sceneSigOf(tplB), scene) {
+		t.Fatal("同一背景模板配不同主体被判成同一场景")
+	}
+
+	// 红蓝通道互换：轮廓一模一样，颜色全变了。
+	swapped := image.NewRGBA(base.Bounds())
+	for i := 0; i < len(base.Pix); i += 4 {
+		swapped.Pix[i], swapped.Pix[i+1], swapped.Pix[i+2], swapped.Pix[i+3] = base.Pix[i+2], base.Pix[i+1], base.Pix[i], 255
+	}
+	if Similar(orig, sceneSigOf(swapped), scene) {
+		t.Fatal("换了配色的同一构图被判成同一场景")
+	}
+}
+
+// TestRunSceneGroupsReshots 走一遍 Run：同场景档把重拍并成一组，宽松档不并，分完组丢掉角点。
+func TestRunSceneGroupsReshots(t *testing.T) {
+	dir := t.TempDir()
+	base := sceneImage(900, 1200, 7)
+	paths := []string{filepath.Join(dir, "a.png"), filepath.Join(dir, "b.png"), filepath.Join(dir, "c.png")}
+	// 重拍那张分辨率小一些，保留的应是原图。
+	for i, img := range []image.Image{base, reshoot(base, image.Rect(120, 150, 840, 1110), 600), sceneImage(900, 1200, 8)} {
+		f, err := os.Create(paths[i])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := png.Encode(f, img); err != nil {
+			t.Fatal(err)
+		}
+		f.Close()
+	}
+	rep, err := Run(paths, filepath.Join(dir, "loose"), Options{MaxDistance: 12}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Groups) != 0 {
+		t.Fatalf("宽松档分出 %d 组, want 0", len(rep.Groups))
+	}
+	rep, err = Run(paths, filepath.Join(dir, "scene"), Options{MaxDistance: 12, Scene: true}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Groups) != 1 || len(rep.Groups[0].Dups) != 1 || rep.Unique != 2 {
+		t.Fatalf("同场景档分组 = %+v, Unique = %d, want a、b 一组，c 单独", rep.Groups, rep.Unique)
+	}
+	if g := rep.Groups[0]; rep.Signatures[g.Keep].Path != paths[0] || rep.Signatures[g.Dups[0]].Path != paths[1] {
+		t.Fatalf("保留 %s、重复 %s，want 保留原图 a、重复 b", rep.Signatures[g.Keep].Path, rep.Signatures[g.Dups[0]].Path)
+	}
+	for _, sig := range rep.Signatures {
+		if sig.scene != nil {
+			t.Fatalf("%s 分完组还留着角点", sig.Path)
+		}
 	}
 }
