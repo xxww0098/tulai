@@ -170,6 +170,7 @@ func TestChatFlowE2E(t *testing.T) {
 	src := makeSourcePNG(t)
 
 	// 1) 上传：打开附件入口 → 注入文件
+	logStart := len(logging.Log.Entries())
 	if err := strat.UploadFiles(sess, []string{src}); err != nil {
 		t.Fatalf("上传失败: %v", err)
 	}
@@ -192,6 +193,16 @@ func TestChatFlowE2E(t *testing.T) {
 	got := sessEvaluateString(t, sess, "window.__mockSent")
 	if !strings.Contains(got, "油画风格") {
 		t.Fatalf("mock 发送内容: %q", got)
+	}
+	rows := logging.Filter(logging.Log.Entries()[logStart:], logging.View{Level: logging.Debug, Query: "[选择器]"})
+	trace := logging.ExportText(rows)
+	for _, part := range []string{"选择上传文件 · 成功", "upload_file_button", "点击上传入口", "定位提示词输入框 · 成功", "textarea", "chat_input_send_button", "发送方式", "定位发送按钮并确认发送 · 成功"} {
+		if !strings.Contains(trace, part) {
+			t.Errorf("选择器日志缺少 %s: %s", part, trace)
+		}
+	}
+	if strings.Contains(trace, filepath.Base(src)) || strings.Contains(trace, "油画风格") {
+		t.Fatal("选择器日志包含文件名或提示词")
 	}
 	// 3) 等结果（hook 截获）
 	results, err := strat.WaitForResult(sess, 20*time.Second)
@@ -902,6 +913,11 @@ func TestSendPromptE2E(t *testing.T) {
 			if errors.Is(err, ErrSubmissionUncertain) != wantUncertain {
 				t.Fatalf("只有发送已尝试后的错误应停止自动重发: err=%v wantUncertain=%t", err, wantUncertain)
 			}
+			selectorRows := logging.Filter(logging.Log.Entries()[logStart:], logging.View{Level: logging.Debug, Query: "[选择器]"})
+			trace := logging.ExportText(selectorRows)
+			if strings.Contains(trace, "发送未确认，需核对") != wantUncertain || strings.Contains(trace, prompt) || strings.Contains(trace, "fixture-secret") {
+				t.Fatalf("发送确认状态错误或选择器日志泄露了输入内容: %s", trace)
+			}
 			if tc.name == "user placeholder wording" && (sess.EvaluateInt("window.__sendCount") != 1 || !strings.Contains(err.Error(), "平台未接受消息")) {
 				t.Fatal("真实输入同名提示语时仍是正文，不能当空或跳过发送")
 			}
@@ -915,6 +931,9 @@ func TestSendPromptE2E(t *testing.T) {
 				t.Fatal("实际编辑器内容重复时必须停止，不能发送")
 			}
 			if tc.name == "missing send" {
+				if !strings.Contains(trace, "定位发送按钮并确认发送 · 未找到目标") || !strings.Contains(trace, "chat_input_send_button") {
+					t.Fatalf("缺少发送按钮的定位过程: %s", trace)
+				}
 				if err.Error() != "未找到发送按钮" {
 					t.Fatalf("队列错误应简短: %v", err)
 				}

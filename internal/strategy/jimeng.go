@@ -108,7 +108,7 @@ type jimengConfigArgs struct {
 // 3. 画面比例与分辨率：如 3:4 · 2K
 // 4. 生成数量：1张..6张
 // 已一致的项零点击跳过，操作完毕自动关闭浮层。
-const jimengEnsureConfigJS = `(async (cfg) => {
+const jimengEnsureConfigJS = `(async (cfg, trace) => {
 	function norm(v) { return String(v || '').replace(/\s+/g, ' ').trim(); }
 	function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
 	function classStr(el) {
@@ -162,7 +162,10 @@ const jimengEnsureConfigJS = `(async (cfg) => {
 		} catch (e) { return false; }
 	}
 	function findGen() {
-		return document.querySelector('[data-testid="dreamina.generator"]');
+		var selector = '[data-testid="dreamina.generator"]';
+		var gen = document.querySelector(selector);
+		trace?.match('生图工具栏', selector, null, gen);
+		return gen;
 	}
 	function isToolbarPopup(el) {
 		if (!shown(el)) return false;
@@ -230,8 +233,9 @@ const jimengEnsureConfigJS = `(async (cfg) => {
 ` + cdp.JimengToolbarControlJS + `
 	function findRatioButton(gen) {
 		if (!gen) return null;
-		var btns = Array.from(gen.querySelectorAll('button,[role="button"]'));
-		return btns.find(function (el) {
+		var selector = 'button,[role="button"]';
+		var btns = Array.from(gen.querySelectorAll(selector));
+		var hit = btns.find(function (el) {
 			if (!shown(el)) return false;
 			if (el.getAttribute('data-testid') === 'dreamina.generator.submit') return false;
 			if (el.getAttribute('role') === 'combobox') return false;
@@ -240,17 +244,26 @@ const jimengEnsureConfigJS = `(async (cfg) => {
 			var t = norm(el.innerText || el.textContent);
 			if (!t || /^\d+\s*张$/.test(t)) return false;
 			return /比例|\d+:\d+|1\.5K|2K|3K|4K/i.test(t);
-		}) || null;
+		});
+		trace?.match('比例和分辨率入口', selector, btns.length, hit);
+		return hit || null;
 	}
 	function findCountButton(gen) {
 		if (!gen) return null;
-		var exact = Array.from(gen.querySelectorAll('button[aria-label^="选择生成数量"],[role="button"][aria-label^="选择生成数量"]')).find(shown);
+		var selector = 'button[aria-label^="选择生成数量"],[role="button"][aria-label^="选择生成数量"]';
+		var btns = Array.from(gen.querySelectorAll(selector));
+		var exact = btns.find(shown);
+		trace?.match('生成数量入口', selector, btns.length, exact);
 		if (exact) return exact;
-		return Array.from(gen.querySelectorAll('button,[role="button"]')).find(function (el) {
+		selector = 'button,[role="button"]';
+		btns = Array.from(gen.querySelectorAll(selector));
+		var hit = btns.find(function (el) {
 			if (!shown(el) || el.getAttribute('role') === 'combobox') return false;
 			var t = norm(el.innerText || el.textContent);
 			return /^\d+\s*张$/.test(t);
-		}) || null;
+		});
+		trace?.match('按张数文字查找', selector, btns.length, hit);
+		return hit || null;
 	}
 	function currentCountOf(btn) {
 		if (!btn) return 0;
@@ -461,20 +474,20 @@ const jimengEnsureConfigJS = `(async (cfg) => {
 	var gen = null;
 	while (Date.now() < deadline) {
 		gen = findGen();
-		if (gen && (findCombobox(gen, '创作类型') || findCombobox(gen, '模型'))) break;
+		if (gen && (findCombobox(gen, '创作类型', shown, trace) || findCombobox(gen, '模型', shown, trace))) break;
 		await sleep(40);
 	}
 	if (!gen) return JSON.stringify({ ok: false, error: '未找到即梦生图工具栏' });
 	await dismissPromoModals();
 
-	if (findCombobox(findGen(), '创作类型')) {
-		var r1 = await ensureCombobox('创作类型', cfg.mode || '图片生成', deadline);
+	if (findCombobox(findGen(), '创作类型', shown, trace)) {
+		var r1 = await ensureCombobox('创作类型', cfg.mode || '图片生成', deadline, trace);
 		if (!r1.ok) return JSON.stringify(r1);
 	}
 
-	var modelBox = await waitForControl(function () { return findCombobox(findGen(), '模型'); }, deadline, 3500);
+	var modelBox = await waitForControl(function () { return findCombobox(findGen(), '模型', shown, trace); }, deadline, 3500);
 	if (!modelBox) return JSON.stringify({ ok: false, error: '未找到即梦「模型」下拉框' });
-	var r2 = await ensureCombobox('模型', cfg.model || 'Seedream 4.7', deadline);
+	var r2 = await ensureCombobox('模型', cfg.model || 'Seedream 4.7', deadline, trace);
 	if (!r2.ok) return JSON.stringify(r2);
 
 	var ratioBtn = await waitForControl(function () { return findRatioButton(findGen()); }, deadline, 3500);
@@ -570,15 +583,8 @@ func (j *Jimeng) ensureConfig(s *cdp.Session, timeoutMs int) error {
 		return err
 	}
 	s.EnsureBase()
-	out, err := s.EvaluateAsync(jimengEnsureConfigJS + `(` + string(rawArg) + `)`)
+	res, err := runSelectorAction(s, "设置即梦参数", jimengEnsureConfigJS+`(`+string(rawArg)+`, trace)`)
 	if err != nil {
-		return err
-	}
-	var res struct {
-		OK    bool   `json:"ok"`
-		Error string `json:"error"`
-	}
-	if err := cdp.ParseJSValue(out, &res); err != nil {
 		return err
 	}
 	if !res.OK {

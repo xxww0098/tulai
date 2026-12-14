@@ -46,9 +46,15 @@
 
   // 单次浏览器点击，可信 pointerdown 可打开 Radix 等受控菜单。
   // 元素处于 CSS 位移/缩放过渡（如附件栏收起、Radix 下拉入场）时先等几何框稳定再点，避免点偏。
-  window.tulaiClick = async function (sel) {
+  window.tulaiClick = async function (sel, diagnostic) {
+    function blocked(reason) {
+      if (diagnostic) diagnostic.reason = reason;
+      return false;
+    }
     var el = typeof sel === 'string' ? document.querySelector(sel) : sel;
-    if (!el || !el.isConnected || el.disabled || el.getAttribute('aria-disabled') === 'true') return false;
+    if (!el) return blocked('未找到目标');
+    if (!el.isConnected) return blocked('节点已失效');
+    if (el.disabled || el.getAttribute('aria-disabled') === 'true') return blocked('已禁用');
     var r = el.getBoundingClientRect();
     if (r.top < 0 || r.bottom > innerHeight || r.left < 0 || r.right > innerWidth) {
       el.scrollIntoView({ block: 'center', inline: 'center' });
@@ -56,7 +62,8 @@
     }
     for (var settle = 0; settle < 16; settle++) {
       await new _Promise(function (resolve) { _setTimeout(resolve, 12); });
-      if (!el.isConnected || el.disabled || el.getAttribute('aria-disabled') === 'true') return false;
+      if (!el.isConnected) return blocked('节点已失效');
+      if (el.disabled || el.getAttribute('aria-disabled') === 'true') return blocked('已禁用');
       var cur = el.getBoundingClientRect();
       if (Math.abs(cur.left - r.left) < 1 && Math.abs(cur.top - r.top) < 1 &&
           Math.abs(cur.width - r.width) < 1 && Math.abs(cur.height - r.height) < 1) {
@@ -67,7 +74,7 @@
     }
     var left = Math.max(0, r.left), right = Math.min(innerWidth, r.right);
     var top = Math.max(0, r.top), bottom = Math.min(innerHeight, r.bottom);
-    if (right <= left || bottom <= top) return false;
+    if (right <= left || bottom <= top) return blocked('没有可见点击区域');
     var cx = (left + right) / 2, cy = (top + bottom) / 2;
     var jx = (right - left) * 0.2, jy = (bottom - top) * 0.2;
     var x = cx + (Math.random() * 2 - 1) * jx;
@@ -77,9 +84,9 @@
       x = cx; y = cy;
       target = document.elementFromPoint(x, y);
     }
-    if (!target || !el.contains(target)) return false;
+    if (!target || !el.contains(target)) return blocked('点击位置被遮挡或无法命中');
     var answer = await tulaiCall('mouseClick', JSON.stringify({ x: x, y: y }));
-    return !!(answer && answer.success);
+    return (answer && answer.success) ? true : blocked('浏览器点击未确认');
   };
 
   // 真实浏览器鼠标悬停，触发 CSS :hover / group-hover 显现隐藏操作按钮。

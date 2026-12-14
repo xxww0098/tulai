@@ -65,14 +65,35 @@ globalThis.TULAIPage = (function () {
     return /(^|\.)doubao\.com$/.test(host || '')
   }
 
-  function all(root, sel) {
-    const scope = root || null
-    if (!scope || !scope.querySelectorAll) return []
-    try {
-      return Array.from(scope.querySelectorAll(sel))
-    } catch (e) {
-      return []
+  function query(root, sel, trace, step) {
+    if (!root || !root.querySelectorAll) {
+      if (trace) trace.match(step, sel, null, false, '缺少查找范围，已跳过')
+      return null
     }
+    try {
+      return Array.from(root.querySelectorAll(sel))
+    } catch (e) {
+      if (trace) trace.match(step, sel, null, false, '查询异常')
+      return null
+    }
+  }
+
+  function all(root, sel, trace, step) {
+    const nodes = query(root, sel, trace, step)
+    if (trace && nodes) trace.match(step, sel, nodes.length, nodes.length > 0)
+    return nodes || []
+  }
+
+  // 使用本次查询的真实候选和筛选结果，避免在页面重绘后重新探测。
+  function findControl(root, sel, accept, trace, step) {
+    const nodes = query(root, sel, trace, step)
+    if (!nodes) return
+    const hit = nodes.find(accept)
+    if (trace) {
+      const reason = !hit && nodes.length && accept === enabled ? (nodes.some(visible) ? '已禁用' : '不可见') : ''
+      trace.match(step, sel, nodes.length, hit, reason)
+    }
+    return hit
   }
 
   function styleOf(el) {
@@ -110,13 +131,20 @@ globalThis.TULAIPage = (function () {
     return { assistant: ASSISTANT_Q, user: USER_Q, doubao: doubaoHost(hostOf(doc)), host: hostOf(doc) }
   }
 
-  function composer(doc) {
-    const slots = all(doc, '[data-testid="chat_input_input"],[data-testid="chat_input"]')
+  function composer(doc, trace) {
+    const slots = all(doc, '[data-testid="chat_input_input"],[data-testid="chat_input"]', trace, '输入区容器')
+    function editor(scope, step) {
+      const sel = 'textarea,[contenteditable="true"],input[type="text"]'
+      const nodes = all(scope, sel)
+      const found = nodes.filter(enabled).pop()
+      if (trace) trace.match(step, sel, nodes.length, found)
+      return found
+    }
     for (let i = slots.length - 1; i >= 0; i--) {
-      const found = all(slots[i], 'textarea,[contenteditable="true"],input[type="text"]').filter(enabled).pop()
+      const found = editor(slots[i], '容器内输入框')
       if (found) return found
     }
-    return all(doc, 'textarea,[contenteditable="true"],input[type="text"]').filter(enabled).pop() || null
+    return editor(doc, '页面输入框') || null
   }
 
   function readComposer(comp) {
@@ -281,8 +309,8 @@ globalThis.TULAIPage = (function () {
     return null
   }
 
-  function imageModeScope(doc) {
-    const comp = composer(doc)
+  function imageModeScope(doc, trace) {
+    const comp = composer(doc, trace)
     return closest(comp, '[data-testid="chat_input"]') || attachmentScope(comp, uploadEntry(doc, comp))
   }
 
@@ -322,40 +350,47 @@ globalThis.TULAIPage = (function () {
     return false
   }
 
-  function openSkillPopups(doc) {
-    return all(doc, '[role="menu"][data-state="open"],[role="listbox"][data-state="open"],[data-radix-menu-content],[data-slot="dropdown-menu-content"],[data-slot="popover-content"],[data-radix-popper-content-wrapper]').filter(function (m) {
+  function openSkillPopups(doc, trace) {
+    const sel = '[role="menu"][data-state="open"],[role="listbox"][data-state="open"],[data-radix-menu-content],[data-slot="dropdown-menu-content"],[data-slot="popover-content"],[data-radix-popper-content-wrapper]'
+    const nodes = all(doc, sel)
+    const menus = nodes.filter(function (m) {
       if (!visible(m)) return false
       if (m.getAttribute && (m.getAttribute('data-state') === 'closed' || m.getAttribute('role') === 'tooltip')) return false
       return true
     })
+    if (trace) trace.match('已打开的技能菜单', sel, nodes.length, menus.length > 0)
+    return menus
   }
 
-  function imageModeControl(doc) {
+  function imageModeControl(doc, trace) {
     const scope = skillToolbarScope(doc) || imageModeScope(doc)
-    const direct = all(scope, '[data-testid="skill_bar_button_3"],[data-skill-id="skill_bar_button_3"]').find(enabled)
+    const buttonSel = '[data-testid="skill_bar_button_3"],[data-skill-id="skill_bar_button_3"]'
+    const direct = findControl(scope, buttonSel, enabled, trace, '工具栏图像生成入口')
     if (direct) return direct
-    const bars = all(scope, '[data-testid="guidance-skill-bar"]')
+    const bars = all(scope, '[data-testid="guidance-skill-bar"]', trace, '技能栏')
     for (let i = 0; i < bars.length; i++) {
-      const btn = all(bars[i], 'button').find(function (el) {
+      const btn = findControl(bars[i], 'button', function (el) {
         return enabled(el) && exactText(el, '图像生成')
-      })
+      }, trace, '技能栏文字「图像生成」')
       if (btn) return btn
     }
-    const item = all(scope, '[data-component-type="skill-item"]').find(function (el) {
+    const item = findControl(scope, '[data-component-type="skill-item"]', function (el) {
       return enabled(el) && exactText(el, '图像生成')
-    })
+    }, trace, '技能项文字「图像生成」')
     if (item) return item
     if (scope && hasSiblingSkillButton(scope, null)) {
-      const btn = all(scope, 'button,[role="button"]').find(function (el) {
+      const btn = findControl(scope, 'button,[role="button"]', function (el) {
         return enabled(el) && exactText(el, '图像生成') && !closest(el, '[data-testid="skill_input_exit_button"]')
-      })
+      }, trace, '同组按钮文字「图像生成」')
       if (btn) return btn
+    } else if (trace && scope) {
+      trace.note('同组按钮文字「图像生成」', '缺少相邻技能按钮，已跳过')
     }
-    const menus = openSkillPopups(doc)
+    const menus = openSkillPopups(doc, trace)
     for (let i = 0; i < menus.length; i++) {
-      const byId = all(menus[i], '[data-testid="skill_bar_button_3"],[data-skill-id="skill_bar_button_3"]').find(enabled)
+      const byId = findControl(menus[i], buttonSel, enabled, trace, '菜单图像生成入口')
       if (byId) return byId
-      const entry = all(menus[i], 'button,[role="menuitem"],[role="option"],[data-component-type="skill-item"],div,span').find(function (el) {
+      const entry = findControl(menus[i], 'button,[role="menuitem"],[role="option"],[data-component-type="skill-item"],div,span', function (el) {
         if (!enabled(el)) return false
         if (exactText(el, '图像生成')) {
           if ((el.tagName === 'DIV' || el.tagName === 'SPAN') && (!el.getAttribute || !el.getAttribute('role')) && el.children && el.children.length > 2) return false
@@ -363,21 +398,21 @@ globalThis.TULAIPage = (function () {
         }
         return !!(el.matches && el.matches('button,[role="menuitem"],[role="option"],[data-component-type="skill-item"]')) &&
           all(el, 'span,div,p').some(function (child) { return visible(child) && exactText(child, '图像生成') })
-      })
+      }, trace, '菜单文字「图像生成」')
       if (entry) return entry
     }
     return null
   }
 
-  function imageModeActive(doc) {
-    const scope = imageModeScope(doc)
+  function imageModeActive(doc, trace) {
+    const scope = imageModeScope(doc, trace)
     const comp = composer(doc)
     // 2026-11 起已选技能在输入区挂固定 testid 的退出按钮，文本就是技能名。
-    if (all(scope, '[data-testid="skill_input_exit_button"]').some(function (el) {
+    if (findControl(scope, '[data-testid="skill_input_exit_button"]', function (el) {
       return visible(el) && exactText(el, '图像生成')
-    })) return true
-    if (ratioControlShown(doc)) return true
-    return all(scope, 'button,[role="button"],span,div').some(function (el) {
+    }, trace, '确认已选技能「图像生成」')) return true
+    if (ratioControlShown(doc, trace)) return true
+    return !!findControl(scope, 'button,[role="button"],span,div', function (el) {
       if (!visible(el) || !exactText(el, '图像生成')) return false
       if (el.getAttribute('aria-pressed') === 'true' || el.getAttribute('aria-checked') === 'true' || el.getAttribute('aria-selected') === 'true') return true
       // 未选中的工具栏按钮及其内外包裹层绝不可误判为已进入图像模式，即使 DOM 类名变动或兄弟技能尚未水合。
@@ -385,7 +420,7 @@ globalThis.TULAIPage = (function () {
       if (all(el, 'button,[role="button"],[role="menuitem"],[role="option"]').length > 0) return false
       // 普通工具栏始终有同名入口，只有输入区里的已选模式标签才算切换成功。
       return !inSkillToolbar(el, comp)
-    })
+    }, trace, '确认「图像生成」选中状态或标签')
   }
 
   // 2026-11 实测：冷加载页面点击「图像生成」后，输入区要 2 秒多才重绘出已选标签；
@@ -401,21 +436,21 @@ globalThis.TULAIPage = (function () {
 
   // 2026-11 豆包新增「对话 / 工作（云电脑）」模式切换：处于「工作」模式时输入栏隐藏
   // 「图像生成」技能栏，需要先切回「对话」模式才能展示并点击「图像生成」。
-  async function switchBackToChatMode(doc, allowOpen) {
+  async function switchBackToChatMode(doc, allowOpen, trace) {
     const scope = imageModeScope(doc)
-    const modeBtn = all(scope, '[data-testid="chat_input_action_mode"]').find(enabled)
+    const modeBtn = findControl(scope, '[data-testid="chat_input_action_mode"]', enabled, trace, '对话模式切换器')
     if (!modeBtn) return ''
     const modeText = normalize(modeBtn.innerText)
     if (!modeText || modeText === '对话') return ''
     const menus = openSkillPopups(doc)
     for (let i = 0; i < menus.length; i++) {
-      const chatItem = all(menus[i], '[role="menuitem"],[role="option"],button').find(function (el) {
+      const chatItem = findControl(menus[i], '[role="menuitem"],[role="option"],button', function (el) {
         return enabled(el) && exactText(el, '对话')
-      })
-      if (chatItem) return (await pressMenuControl(chatItem)) ? 'selected' : ''
+      }, trace, '菜单文字「对话」')
+      if (chatItem) return (await pressMenuControl(chatItem, trace, '菜单「对话」')) ? 'selected' : ''
     }
     if (!allowOpen) return ''
-    const topChatTab = all(doc, 'button,[role="tab"],[role="button"]').find(function (el) {
+    const topChatTab = findControl(doc, 'button,[role="tab"],[role="button"]', function (el) {
       if (el === modeBtn || !enabled(el) || !exactText(el, '对话')) return false
       if (closest(el, USER_Q + ',' + ASSISTANT_Q + ',nav,aside,[data-testid="chat_input"]')) return false
       const parent = el.parentElement
@@ -423,12 +458,12 @@ globalThis.TULAIPage = (function () {
       return all(parent, 'button,[role="tab"],[role="button"]').some(function (sib) {
         return sib !== el && visible(sib) && exactText(sib, '工作')
       })
-    })
-    if (topChatTab) return (await pressMenuControl(topChatTab)) ? 'opened' : ''
-    return (await pressMenuControl(modeBtn)) ? 'opened' : ''
+    }, trace, '顶部标签「对话」')
+    if (topChatTab) return (await pressMenuControl(topChatTab, trace, '顶部「对话」')) ? 'opened' : ''
+    return (await pressMenuControl(modeBtn, trace, '对话模式切换器')) ? 'opened' : ''
   }
 
-  async function ensureImageMode(doc, cancelled, timeoutMs) {
+  async function ensureImageMode(doc, cancelled, timeoutMs, trace) {
     const deadline = Date.now() + (timeoutMs > 0 ? timeoutMs : 12000)
     let clicks = 0
     let lastClick = 0
@@ -440,24 +475,24 @@ globalThis.TULAIPage = (function () {
     while (Date.now() < deadline) {
       if (cancelled && cancelled()) return { error: '切换图像生成模式已取消', code: 'E_CANCELLED' }
       if (loginWall(doc)) return { error: '请先登录平台账号', code: 'E_NOT_LOGGED_IN' }
-      if (imageModeActive(doc)) return { ok: true }
+      if (imageModeActive(doc, trace)) return { ok: true, already: clicks === 0 }
       if (!promoDismissed) {
         const promoClose = dismissClientPromo(doc, composer(doc))
         if (promoClose) {
           promoDismissed = true
-          await pressMenuControl(promoClose)
+          await pressMenuControl(promoClose, trace, '关闭推广弹窗')
           await new Promise(function (resolve) { setTimeout(resolve, 120) })
           continue
         }
       }
-      const control = imageModeControl(doc)
+      const control = imageModeControl(doc, trace)
       if (control && enabled(control) && clicks < 3 && (clicks === 0 || Date.now() - lastClick >= 2800)) {
-        if (!await pressMenuControl(control)) return { error: '无法点击「图像生成」，未开始任务', code: 'E_SELECTOR_MISS' }
+        if (!await pressMenuControl(control, trace, '「图像生成」')) return { error: '无法点击「图像生成」，未开始任务', code: 'E_SELECTOR_MISS' }
         clicks++
         lastClick = Date.now()
       } else if (!control) {
         const allowOpenMode = modeSwitchClicks < 2 && (modeSwitchClicks === 0 || Date.now() - lastModeSwitch >= 1800)
-        const switched = await switchBackToChatMode(doc, allowOpenMode)
+        const switched = await switchBackToChatMode(doc, allowOpenMode, trace)
         if (switched) {
           if (switched === 'opened') {
             modeSwitchClicks++
@@ -468,15 +503,15 @@ globalThis.TULAIPage = (function () {
         }
         if (moreClicks < 2 && (moreClicks === 0 || Date.now() - lastMoreClick >= 1800)) {
           const toolbar = skillToolbarScope(doc)
-          const more = all(toolbar, '[data-testid="skill_bar_button_more"]').find(enabled) ||
-            all(toolbar, 'button,[role="button"]').find(function (el) {
+          const more = findControl(toolbar, '[data-testid="skill_bar_button_more"]', enabled, trace, '更多技能入口') ||
+            findControl(toolbar, 'button,[role="button"]', function (el) {
               return enabled(el) && /^(更多技能|更多|技能)$/.test(normalize(el.innerText)) &&
                 (!el.getAttribute || el.getAttribute('data-testid') !== 'general-agent-skill-button')
-            })
+            }, trace, '按钮文字「更多技能 / 更多 / 技能」')
           if (more) {
             moreClicks++
             lastMoreClick = Date.now()
-            await pressMenuControl(more)
+            await pressMenuControl(more, trace, '「更多技能」')
           }
         }
       }
@@ -494,10 +529,12 @@ globalThis.TULAIPage = (function () {
     return normalize(el.innerText || (el.getAttribute && el.getAttribute('aria-label')) || '')
   }
 
-  function ratioControlCandidates(doc, allowDisabled) {
+  function ratioControlCandidates(doc, allowDisabled, trace) {
     const scope = imageModeScope(doc)
     const check = allowDisabled ? visible : enabled
-    return all(scope, 'button,[role="button"],[aria-haspopup="menu"],[aria-haspopup="dialog"],[aria-haspopup="listbox"]').filter(function (el) {
+    const sel = 'button,[role="button"],[aria-haspopup="menu"],[aria-haspopup="dialog"],[aria-haspopup="listbox"]'
+    const nodes = all(scope, sel)
+    const candidates = nodes.filter(function (el) {
       if (!check(el) || closest(el, USER_Q + ',' + ASSISTANT_Q)) return false
       const text = ratioLabelText(el)
       if (!text) return false
@@ -510,16 +547,18 @@ globalThis.TULAIPage = (function () {
       const meta = (el.getAttribute && ((el.getAttribute('data-testid') || '') + ' ' + (el.getAttribute('aria-label') || ''))) || ''
       return (hasPopup || /ratio|比例/i.test(meta)) && /^\d+:\d+$/.test(text)
     })
+    if (trace) trace.match(allowDisabled ? '确认比例控件可见' : '可操作的比例入口', sel, scope ? nodes.length : null, candidates.length > 0, !scope && '缺少输入区，已跳过')
+    return candidates
   }
 
-  function ratioControl(doc) {
-    const candidates = ratioControlCandidates(doc, false)
+  function ratioControl(doc, trace) {
+    const candidates = ratioControlCandidates(doc, false, trace)
     if (!candidates.length) return null
     return candidates.find(function (el) { return el.getAttribute && el.getAttribute('aria-haspopup') !== null }) || candidates[0]
   }
 
-  function ratioControlShown(doc) {
-    const candidates = ratioControlCandidates(doc, true)
+  function ratioControlShown(doc, trace) {
+    const candidates = ratioControlCandidates(doc, true, trace)
     if (!candidates.length) return null
     return candidates.find(function (el) { return el.getAttribute && el.getAttribute('aria-haspopup') !== null }) || candidates[0]
   }
@@ -595,15 +634,19 @@ globalThis.TULAIPage = (function () {
   }
 
   // 打开中的比例浮层：兼容 Radix DropdownMenu（role=menu/listbox）与 2026-11 新版 2×4 卡片 Popover（role=dialog / popover-content / popper wrapper / 浮动 div）。
-  function ratioMenu(doc) {
-    const primary = all(doc, '[role="menu"],[role="listbox"],[role="dialog"],[data-radix-menu-content],[data-slot="dropdown-menu-content"],[data-slot="popover-content"],[data-radix-popper-content-wrapper],[popover]').filter(isRatioMenuContainer)
-    let matches = primary
+  function ratioMenu(doc, trace) {
+    const sel = '[role="menu"],[role="listbox"],[role="dialog"],[data-radix-menu-content],[data-slot="dropdown-menu-content"],[data-slot="popover-content"],[data-radix-popper-content-wrapper],[popover]'
+    const nodes = all(doc, sel)
+    let matches = nodes.filter(isRatioMenuContainer)
+    if (trace) trace.match('比例菜单', sel, nodes.length, matches.length > 0)
     if (!matches.length) {
-      matches = all(doc, 'div').filter(function (el) {
+      const divs = all(doc, 'div')
+      matches = divs.filter(function (el) {
         const cls = String((el && el.className) || '')
         if (!/popover|popup|dropdown|portal|menu|ratio/i.test(cls)) return false
         return isRatioMenuContainer(el)
       })
+      if (trace) trace.match('备用比例菜单', 'div', divs.length, matches.length > 0)
     }
     if (!matches.length) return null
     // 嵌套包裹层（如 popper wrapper -> popover-content）优先取最内层面板。
@@ -631,20 +674,27 @@ globalThis.TULAIPage = (function () {
     }
   }
 
-  async function pressMenuControl(el) {
-    if (!el || el.isConnected === false) return false
-    if (typeof window !== 'undefined' && typeof window.tulaiClick === 'function') {
-      try {
-        if (await window.tulaiClick(el)) return true
-      } catch (e) {}
+  async function pressMenuControl(el, trace, step) {
+    function report(ok, result) {
+      if (trace) trace.note('点击' + step, result)
+      return ok
     }
-    return activate(el)
+    if (!el || el.isConnected === false) return report(false, '节点已失效')
+    if (typeof window !== 'undefined' && typeof window.tulaiClick === 'function') {
+      const diagnostic = {}
+      try {
+        if (await window.tulaiClick(el, diagnostic)) return report(true, '已执行浏览器点击')
+      } catch (e) { diagnostic.reason = '浏览器点击异常' }
+      if (trace) trace.note('浏览器点击' + step, diagnostic.reason || '点击失败')
+    }
+    const ok = activate(el)
+    return report(ok, ok ? '已执行模拟点击' : '点击失败')
   }
 
   // 把图像模式的输出比例设成 ratio（如 "4:3" 或 "自动"）。浮层选项来自 2026-11 的豆包页面：
   // 自动 / 9:16 / 2:3 / 3:4 / 1:1 / 4:3 / 3:2 / 16:9。选中与否以触发按钮标签为准。
   // 工具栏随 React 重绘，节点可能被换掉：菜单没开就重取按钮再点；点完只看标签确认。
-  async function setOutputRatio(doc, ratio, cancelled, timeoutMs) {
+  async function setOutputRatio(doc, ratio, cancelled, timeoutMs, trace) {
     const raw = normalize(ratio)
     const want = raw === '自动比例' ? '自动' : raw
     if (want !== '自动' && !/^\d+:\d+$/.test(want)) return { error: '比例格式应为 4:3', code: 'E_SELECTOR_MISS' }
@@ -652,19 +702,19 @@ globalThis.TULAIPage = (function () {
     let control = null
     while (Date.now() < deadline) {
       if (cancelled && cancelled()) return { error: '设置比例已取消', code: 'E_CANCELLED' }
-      control = ratioControlShown(doc)
+      control = ratioControlShown(doc, trace)
       if (control) break
       await new Promise(function (resolve) { setTimeout(resolve, 30) })
     }
     if (!control) return { error: '未找到「比例」入口', code: 'E_SELECTOR_MISS', lostMode: true }
     if (ratioMatches(control, want)) {
-      if (ratioMenu(doc)) await closeRatioMenu(doc, control, false)
+      if (ratioMenu(doc, trace)) await closeRatioMenu(doc, control, false)
       return { ok: true, already: true }
     }
     if (!enabled(control)) {
       const unlockUntil = Math.min(deadline, Date.now() + 600)
       while (Date.now() < unlockUntil) {
-        const cur = ratioControlShown(doc)
+        const cur = ratioControlShown(doc, trace)
         if (!cur) return { error: '未找到「比例」入口', code: 'E_SELECTOR_MISS', lostMode: true }
         control = cur
         if (ratioMatches(control, want)) return { ok: true, already: true }
@@ -672,6 +722,7 @@ globalThis.TULAIPage = (function () {
         await new Promise(function (resolve) { setTimeout(resolve, 30) })
       }
       if (!enabled(control)) {
+        if (trace) trace.note('比例入口', '已禁用，比例锁定')
         const locked = ratioValue(control) || (isRatioAuto(control) ? '自动' : '')
         return { error: '上传参考图后比例已锁定' + (locked ? '为 ' + locked : '') + '，无法改为 ' + want, code: 'E_SELECTOR_MISS' }
       }
@@ -679,37 +730,37 @@ globalThis.TULAIPage = (function () {
     let lastError = '比例 ' + want + ' 未生效'
     for (let round = 0; round < 3 && Date.now() < deadline; round++) {
       if (cancelled && cancelled()) { await closeRatioMenu(doc, control, false); return { error: '设置比例已取消', code: 'E_CANCELLED' } }
-      const liveRound = ratioControl(doc)
+      const liveRound = ratioControl(doc, trace)
       if (liveRound) control = liveRound
       else if (!control || control.isConnected === false) {
         await closeRatioMenu(doc, null, false)
         return { error: '未找到「比例」入口', code: 'E_SELECTOR_MISS', lostMode: true }
       }
       if (control && ratioMatches(control, want)) {
-        if (ratioMenu(doc)) await closeRatioMenu(doc, control, true)
+        if (ratioMenu(doc, trace)) await closeRatioMenu(doc, control, true)
         return { ok: true }
       }
-      let menu = ratioMenu(doc)
+      let menu = ratioMenu(doc, trace)
       let lastOpen = 0
       const openUntil = Math.min(deadline, Date.now() + 2400)
       while (!menu && Date.now() < openUntil) {
         if (cancelled && cancelled()) { await closeRatioMenu(doc, control, false); return { error: '设置比例已取消', code: 'E_CANCELLED' } }
-        const liveOpen = ratioControl(doc)
+        const liveOpen = ratioControl(doc, trace)
         if (liveOpen) control = liveOpen
         else if (!control || control.isConnected === false) {
           await closeRatioMenu(doc, null, false)
           return { error: '未找到「比例」入口', code: 'E_SELECTOR_MISS', lostMode: true }
         }
         if (control && ratioMatches(control, want)) {
-          if (ratioMenu(doc)) await closeRatioMenu(doc, control, true)
+          if (ratioMenu(doc, trace)) await closeRatioMenu(doc, control, true)
           return { ok: true }
         }
         if (lastOpen === 0 || Date.now() - lastOpen >= 1000) {
-          if (!await pressMenuControl(control)) return { error: '无法点击「比例」', code: 'E_SELECTOR_MISS' }
+          if (!await pressMenuControl(control, trace, '比例入口')) return { error: '无法点击「比例」', code: 'E_SELECTOR_MISS' }
           lastOpen = Date.now()
         }
         await new Promise(function (resolve) { setTimeout(resolve, 30) })
-        menu = ratioMenu(doc)
+        menu = ratioMenu(doc, trace)
       }
       if (!menu) {
         lastError = '「比例」菜单未出现'
@@ -721,7 +772,7 @@ globalThis.TULAIPage = (function () {
         if (isNaN(op) || op > 0.5) break
         await new Promise(function (resolve) { setTimeout(resolve, 20) })
       }
-      const liveAfterReady = ratioControl(doc)
+      const liveAfterReady = ratioControl(doc, trace)
       if (liveAfterReady) control = liveAfterReady
       else if (!control || control.isConnected === false) {
         await closeRatioMenu(doc, null, false)
@@ -731,26 +782,28 @@ globalThis.TULAIPage = (function () {
         lastError = '「比例」菜单已关闭'
         continue
       }
-      const item = ratioMenuItems(menu).find(function (el) {
+      const items = ratioMenuItems(menu)
+      const item = items.find(function (el) {
         const text = normalize(el.innerText)
         return want === '自动' ? (text === '自动' || text === '自动比例') : text === want
       })
+      if (trace) trace.note('比例选项「' + want + '」', items.length + ' 个可用选项，' + (item ? '命中' : '未命中'))
       if (!item) {
-        if (!ratioControl(doc) && (!control || control.isConnected === false)) {
+        if (!ratioControl(doc, trace) && (!control || control.isConnected === false)) {
           await closeRatioMenu(doc, null, false)
           return { error: '未找到「比例」入口', code: 'E_SELECTOR_MISS', lostMode: true }
         }
         await closeRatioMenu(doc, control, false)
         return { error: '「比例」菜单没有 ' + want, code: 'E_SELECTOR_MISS' }
       }
-      if (!await pressMenuControl(item)) {
+      if (!await pressMenuControl(item, trace, '目标比例')) {
         await closeRatioMenu(doc, control, false)
         return { error: '无法点击比例 ' + want, code: 'E_SELECTOR_MISS' }
       }
       const confirmUntil = Math.min(deadline, Date.now() + 1800)
       while (Date.now() < confirmUntil) {
-        if (cancelled && cancelled()) { await closeRatioMenu(doc, ratioControl(doc) || control, false); return { error: '设置比例已取消', code: 'E_CANCELLED' } }
-        const again = ratioControlShown(doc)
+        if (cancelled && cancelled()) { await closeRatioMenu(doc, ratioControl(doc, trace) || control, false); return { error: '设置比例已取消', code: 'E_CANCELLED' } }
+        const again = ratioControlShown(doc, trace)
         if (again && ratioMatches(again, want)) {
           await closeRatioMenu(doc, again, true)
           return { ok: true }
@@ -758,9 +811,9 @@ globalThis.TULAIPage = (function () {
         await new Promise(function (resolve) { setTimeout(resolve, 30) })
       }
       lastError = '比例 ' + want + ' 未生效'
-      if (ratioMenu(doc)) await closeRatioMenu(doc, ratioControl(doc) || control, false)
+      if (ratioMenu(doc, trace)) await closeRatioMenu(doc, ratioControl(doc, trace) || control, false)
     }
-    await closeRatioMenu(doc, ratioControl(doc) || control, false)
+    await closeRatioMenu(doc, ratioControl(doc, trace) || control, false)
     return { error: lastError, code: 'E_SELECTOR_MISS' }
   }
 
@@ -2409,7 +2462,7 @@ globalThis.TULAIPage = (function () {
     uploadImageItem,
     imageModeActive,
     ensureImageMode,
-    ratioControl,
+    ratioControl: doc => ratioControl(doc),
     ratioValue,
     setOutputRatio,
     probeOutputCaps,

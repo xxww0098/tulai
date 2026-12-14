@@ -88,7 +88,7 @@ func (d Doubao) UploadFiles(s *cdp.Session, files []string) error {
 		for i, name := range d.washNames {
 			paths[i] = filepath.Join(d.washDir, name)
 		}
-		if err := s.UploadFiles("window.tulaiOpenUpload()", paths); err == nil {
+		if err := chooseUpload(s, paths, false); err == nil {
 			checkErr := checkWashAttachmentsSet(s, d.washNames, true)
 			if checkErr == nil {
 				return nil
@@ -108,7 +108,7 @@ func (d Doubao) UploadFiles(s *cdp.Session, files []string) error {
 	// Some Doubao file choosers accept just one file at a time. Verify each
 	// attachment in the composer before selecting the next one for this message.
 	for i, name := range d.washNames {
-		if err := s.UploadFiles("window.tulaiOpenUpload()", []string{filepath.Join(d.washDir, name)}); err != nil {
+		if err := chooseUpload(s, []string{filepath.Join(d.washDir, name)}, false); err != nil {
 			if diag, diagErr := s.Evaluate(`window.tulaiUploadAncestorDiagnostic ? tulaiUploadAncestorDiagnostic() : ""`); diagErr == nil && diag != "" {
 				logging.Log.Debugf("豆包逐张上传诊断: %s", diag)
 			}

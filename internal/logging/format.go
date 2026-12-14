@@ -90,6 +90,9 @@ func formatDetails(line Line) string {
 	if errText := cleanText(line.Error); errText != "" {
 		details = append(details, "错误: "+errText)
 	}
+	if detail := cleanText(line.Detail); detail != "" {
+		details = append(details, detail)
+	}
 	if len(details) == 0 {
 		return ""
 	}

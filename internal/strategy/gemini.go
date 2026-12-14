@@ -101,8 +101,8 @@ func ensureGeminiImageModeWithTimeout(s *cdp.Session, timeoutMs int) error {
 		timeoutMs = 10000
 	}
 	s.EnsureBase()
-	out, err := s.EvaluateAsync(`(async () => {
-		var timeoutMs = ` + fmt.Sprintf("%d", timeoutMs) + `;
+	return requireSelectorAction(s, "进入 Gemini 制作图片模式", `(async () => {
+		var timeoutMs = `+fmt.Sprintf("%d", timeoutMs)+`;
 		function norm(v) { return String(v || '').replace(/\s+/g, ' ').trim(); }
 		function cleanText(el) {
 			if (!el) return '';
@@ -169,13 +169,18 @@ func ensureGeminiImageModeWithTimeout(s *cdp.Session, timeoutMs int) error {
 			return /^(?:制作图片|生成图片|创建图片|Create image|Create images|Generate image)$/i.test(t);
 		}
 		function isImageModeActive() {
-			var ed = document.querySelector('rich-textarea .ql-editor[contenteditable="true"],textarea');
+			var selector = 'rich-textarea .ql-editor[contenteditable="true"],textarea';
+			var ed = document.querySelector(selector);
 			if (ed) {
 				var ph = norm((ed.getAttribute && (ed.getAttribute('data-placeholder') || ed.getAttribute('aria-label') || ed.getAttribute('placeholder'))) || '');
-				if (/描述你的图片|描述你的图像|Describe your image/i.test(ph)) return true;
+				var active = /描述你的图片|描述你的图像|Describe your image/i.test(ph);
+				trace.match('确认图片描述提示', selector, null, active, '未通过筛选');
+				if (active) return true;
+			} else {
+				trace.match('确认图片描述提示', selector, 0, false);
 			}
-			var btns = Array.from(composerScope().querySelectorAll('button,[role="button"]')).filter(shown);
-			return btns.some(function (el) {
+			return !!trace.find('确认图片工具或比例按钮', composerScope(), 'button,[role="button"]', function (el) {
+				if (!shown(el)) return false;
 				var txt = cleanText(el);
 				var lbl = norm((el.getAttribute && el.getAttribute('aria-label')) || '');
 				var ic = iconNameOf(el);
@@ -194,7 +199,7 @@ func ensureGeminiImageModeWithTimeout(s *cdp.Session, timeoutMs int) error {
 			});
 		}
 		function openMenus() {
-			return Array.from(document.querySelectorAll('.cdk-overlay-container [role="menu"],.cdk-overlay-container .mat-mdc-menu-panel,mat-action-list[role="menu"],[role="menu"],[role="listbox"]')).filter(function (m) {
+			return trace.filter('已打开的菜单', document, '.cdk-overlay-container [role="menu"],.cdk-overlay-container .mat-mdc-menu-panel,mat-action-list[role="menu"],[role="menu"],[role="listbox"]', function (m) {
 				return m.getAttribute('data-state') !== 'closed' && visible(m);
 			});
 		}
@@ -208,8 +213,7 @@ func ensureGeminiImageModeWithTimeout(s *cdp.Session, timeoutMs int) error {
 		function findMenuCreateImageItem() {
 			var menus = openMenus();
 			for (var i = menus.length - 1; i >= 0; i--) {
-				var items = Array.from(menus[i].querySelectorAll('button,[role="menuitem"],[role="menuitemcheckbox"],[role="menuitemradio"],[role="option"]'));
-				var hit = items.find(function (el) {
+				var hit = trace.find('菜单「制作图片 / Create image」', menus[i], 'button,[role="menuitem"],[role="menuitemcheckbox"],[role="menuitemradio"],[role="option"]', function (el) {
 					if (!visible(el)) return false;
 					var ic = iconNameOf(el);
 					if (ic === 'image_create' || ic === 'photo_prints') return true;
@@ -224,8 +228,7 @@ func ensureGeminiImageModeWithTimeout(s *cdp.Session, timeoutMs int) error {
 		function findMoreToolsMenuItem() {
 			var menus = openMenus();
 			for (var i = menus.length - 1; i >= 0; i--) {
-				var items = Array.from(menus[i].querySelectorAll('button,[role="menuitem"],[role="menuitemcheckbox"]'));
-				var hit = items.find(function (el) {
+				var hit = trace.find('菜单「更多工具」', menus[i], 'button,[role="menuitem"],[role="menuitemcheckbox"]', function (el) {
 					if (!visible(el)) return false;
 					var txt = cleanText(el);
 					return /^(?:更多工具|More tools)$/i.test(txt);
@@ -247,10 +250,10 @@ func ensureGeminiImageModeWithTimeout(s *cdp.Session, timeoutMs int) error {
 				'toolbox-drawer button[aria-label*="Tools" i]'
 			];
 			for (var i = 0; i < preferred.length; i++) {
-				var hit = Array.from(scope.querySelectorAll(preferred[i])).find(visible);
+				var hit = trace.find('上传和工具入口', scope, preferred[i], visible);
 				if (hit) return hit;
 			}
-			return Array.from(scope.querySelectorAll('button')).find(function (el) {
+			return trace.find('工具图标', scope, 'button', function (el) {
 				if (!visible(el)) return false;
 				var ic = iconNameOf(el);
 				return ic === 'add' || ic === 'tune' || ic === 'build';
@@ -258,7 +261,7 @@ func ensureGeminiImageModeWithTimeout(s *cdp.Session, timeoutMs int) error {
 		}
 		function findConflictingChip() {
 			var scope = composerScope();
-			return Array.from(scope.querySelectorAll('.toolbox-drawer-item-deselect-button')).find(function (el) {
+			return trace.find('其他已选工具', scope, '.toolbox-drawer-item-deselect-button', function (el) {
 				if (!visible(el)) return false;
 				var txt = cleanText(el);
 				var ic = iconNameOf(el);
@@ -268,25 +271,25 @@ func ensureGeminiImageModeWithTimeout(s *cdp.Session, timeoutMs int) error {
 		// 若格式下拉意外停在 GIF，切回「图片 / Image」（当前为「图片」时不触碰，避免与模式胶囊混淆）。
 		async function ensureStillImageFormat(deadline) {
 			var scope = composerScope();
-			var gifBtn = Array.from(scope.querySelectorAll('button,[role="button"]')).find(function (el) {
+			var gifBtn = trace.find('GIF 格式', scope, 'button,[role="button"]', function (el) {
 				if (!visible(el)) return false;
 				var txt = cleanText(el);
 				var ic = iconNameOf(el);
 				return /^GIF$/i.test(txt) || ic === 'gif_box';
 			});
 			if (!gifBtn) return;
-			await press(gifBtn);
+			trace.click('GIF 格式', await press(gifBtn));
 			var waitUntil = Math.min(deadline, Date.now() + 1800);
 			while (Date.now() < waitUntil) {
 				var menus = openMenus();
 				for (var i = menus.length - 1; i >= 0; i--) {
-					var opt = Array.from(menus[i].querySelectorAll('button,[role="menuitem"],[role="menuitemradio"],[role="menuitemcheckbox"],[role="option"]')).find(function (el) {
+					var opt = trace.find('图片格式', menus[i], 'button,[role="menuitem"],[role="menuitemradio"],[role="menuitemcheckbox"],[role="option"]', function (el) {
 						if (!visible(el)) return false;
 						var t = cleanText(el);
 						return /^(?:图片|图像|Image)$/i.test(t);
 					});
 					if (opt) {
-						await press(opt);
+						trace.click('图片格式', await press(opt));
 						await new Promise(function (r) { setTimeout(r, 80); });
 						await closeOpenMenus();
 						return;
@@ -321,27 +324,27 @@ func ensureGeminiImageModeWithTimeout(s *cdp.Session, timeoutMs int) error {
 			var item = findMenuCreateImageItem();
 			if (item) {
 				if (clicks < 3 && (clicks === 0 || Date.now() - lastClick >= 1400)) {
-					await press(item);
+					trace.click('「制作图片」', await press(item));
 					clicks++;
 					lastClick = Date.now();
 				}
 			} else if (openMenus().length) {
 				var more = findMoreToolsMenuItem();
 				if (more && moreOpens < 2 && (moreOpens === 0 || Date.now() - lastMoreOpen >= 1000)) {
-					await press(more);
+					trace.click('「更多工具」', await press(more));
 					moreOpens++;
 					lastMoreOpen = Date.now();
 				}
 			} else {
 				var conflict = findConflictingChip();
 				if (conflict && exits < 2 && (exits === 0 || Date.now() - lastExit >= 1000)) {
-					await press(conflict);
+					trace.click('退出其他工具', await press(conflict));
 					exits++;
 					lastExit = Date.now();
 				} else {
 					var trigger = findPlusMenuTrigger();
 					if (trigger && opens < 3 && (opens === 0 || Date.now() - lastOpen >= 1400)) {
-						await press(trigger);
+						trace.click('上传和工具', await press(trigger));
 						opens++;
 						lastOpen = Date.now();
 					}
@@ -360,23 +363,6 @@ func ensureGeminiImageModeWithTimeout(s *cdp.Session, timeoutMs int) error {
 		}
 		return JSON.stringify({ ok: false, error: clicks ? '点击 Gemini「制作图片」后模式未生效' : '未找到 Gemini「制作图片」入口' });
 	})()`)
-	if err != nil {
-		return err
-	}
-	var res struct {
-		OK    bool   `json:"ok"`
-		Error string `json:"error"`
-	}
-	if err := cdp.ParseJSValue(out, &res); err != nil {
-		return err
-	}
-	if !res.OK {
-		if res.Error == "" {
-			res.Error = "模式未生效"
-		}
-		return fmt.Errorf("进入 Gemini 制作图片模式: %s", res.Error)
-	}
-	return nil
 }
 
 // EnsureImageMode 确认 Gemini 处于「制作图片 / Create image」模式。
@@ -416,11 +402,11 @@ func (Gemini) SetOutputRatio(s *cdp.Session, ratio string) (bool, string) {
 				return false, err.Error()
 			}
 		}
-		out, err := s.EvaluateAsync(`(async () => {
-		var want = String(` + string(arg) + ` || '').trim();
+		res, err := runSelectorAction(s, "设置 Gemini 宽高比", `(async () => {
+		var want = String(`+string(arg)+` || '').trim();
 		var wantAuto = /^(?:自动|默认|默认比例|Auto|Default)$/i.test(want);
 		if (!wantAuto && !/^\d+:\d+$/.test(want)) return JSON.stringify({ ok: false, error: 'Gemini 比例格式应为 4:3' });
-		var fastMiss = ` + fmt.Sprintf("%t", attempt == 0) + `;
+		var fastMiss = `+fmt.Sprintf("%t", attempt == 0)+`;
 		function norm(v) { return String(v || '').replace(/\s+/g, ' ').trim(); }
 		function cleanText(el) {
 			if (!el) return '';
@@ -475,7 +461,7 @@ func (Gemini) SetOutputRatio(s *cdp.Session, ratio string) (bool, string) {
 			return document.querySelector('input-area-v2,input-container') || document;
 		}
 		function findShownControl() {
-			var all = Array.from(composerScope().querySelectorAll('button,[role="button"]')).filter(function (el) {
+			var all = trace.filter('可见的比例控件', composerScope(), 'button,[role="button"]', function (el) {
 				if (!shown(el)) return false;
 				if (el.closest && el.closest('.cdk-overlay-container,[role="menu"],[role="listbox"]')) return false;
 				return ratioOf(el) !== '';
@@ -484,7 +470,7 @@ func (Gemini) SetOutputRatio(s *cdp.Session, ratio string) (bool, string) {
 			return all.find(function (el) { return iconNameOf(el) === 'aspect_ratio' || el.getAttribute('aria-haspopup'); }) || all[0];
 		}
 		function findControl() {
-			var all = Array.from(composerScope().querySelectorAll('button,[role="button"]')).filter(function (el) {
+			var all = trace.filter('可操作的比例入口', composerScope(), 'button,[role="button"]', function (el) {
 				if (!visible(el)) return false;
 				if (el.closest && el.closest('.cdk-overlay-container,[role="menu"],[role="listbox"]')) return false;
 				return ratioOf(el) !== '';
@@ -493,7 +479,7 @@ func (Gemini) SetOutputRatio(s *cdp.Session, ratio string) (bool, string) {
 			return all.find(function (el) { return iconNameOf(el) === 'aspect_ratio' || el.getAttribute('aria-haspopup'); }) || all[0];
 		}
 		function findMenu() {
-			return Array.from(document.querySelectorAll('.cdk-overlay-container [role="menu"],.cdk-overlay-container [role="listbox"],.cdk-overlay-container .mat-mdc-menu-panel,[role="menu"],[role="listbox"]')).find(function (m) {
+			return trace.find('比例菜单', document, '.cdk-overlay-container [role="menu"],.cdk-overlay-container [role="listbox"],.cdk-overlay-container .mat-mdc-menu-panel,[role="menu"],[role="listbox"]', function (m) {
 				if (m.getAttribute('data-state') === 'closed') return false;
 				if (!visible(m)) return false;
 				var txt = norm(m.innerText || m.textContent);
@@ -503,19 +489,22 @@ func (Gemini) SetOutputRatio(s *cdp.Session, ratio string) (bool, string) {
 		}
 		function findOption(menu) {
 			if (!menu) return null;
-			var items = Array.from(menu.querySelectorAll('[role="menuitem"],[role="menuitemradio"],[role="menuitemcheckbox"],[role="option"],button,.mat-mdc-menu-item'));
+			var selector = '[role="menuitem"],[role="menuitemradio"],[role="menuitemcheckbox"],[role="option"],button,.mat-mdc-menu-item';
+			var items = Array.from(menu.querySelectorAll(selector));
+			var hit;
 			if (wantAuto) {
-				return items.find(function (el) {
+				hit = items.find(function (el) {
 					return visible(el) && /^(?:自动|默认|默认比例|Auto|Default)$/i.test(cleanText(el));
-				}) || null;
+				});
+			} else {
+				hit = items.find(function (el) { return visible(el) && cleanText(el) === want; }) || items.find(function (el) {
+					if (!visible(el)) return false;
+					var m = /\b(\d+:\d+)\b/.exec(cleanText(el));
+					return !!(m && m[1] === want);
+				});
 			}
-			var exact = items.find(function (el) { return visible(el) && cleanText(el) === want; });
-			if (exact) return exact;
-			return items.find(function (el) {
-				if (!visible(el)) return false;
-				var m = /\b(\d+:\d+)\b/.exec(cleanText(el));
-				return !!(m && m[1] === want);
-			}) || null;
+			trace.match('目标比例', selector, items.length, hit);
+			return hit || null;
 		}
 		async function press(el) {
 			if (!el || !el.isConnected) return false;
@@ -594,7 +583,7 @@ func (Gemini) SetOutputRatio(s *cdp.Session, ratio string) (bool, string) {
 					return JSON.stringify({ ok: false, lostMode: true, error: '未找到 Gemini 宽高比入口' });
 				}
 				if (lastOpen === 0 || Date.now() - lastOpen >= 1000) {
-					if (!await press(ctrl)) {
+					if (!trace.click('比例入口', await press(ctrl))) {
 						lastError = '无法点击 Gemini 宽高比入口';
 						break;
 					}
@@ -613,7 +602,7 @@ func (Gemini) SetOutputRatio(s *cdp.Session, ratio string) (bool, string) {
 				await closeMenu(ctrl, false);
 				return JSON.stringify({ ok: false, error: 'Gemini 宽高比菜单没有 ' + want });
 			}
-			if (!await press(item)) {
+			if (!trace.click('目标比例', await press(item))) {
 				await closeMenu(ctrl, false);
 				lastError = '无法点击 Gemini 宽高比 ' + want;
 				continue;
@@ -633,14 +622,6 @@ func (Gemini) SetOutputRatio(s *cdp.Session, ratio string) (bool, string) {
 		return JSON.stringify({ ok: false, error: lastError });
 	})()`)
 		if err != nil {
-			return false, err.Error()
-		}
-		var res struct {
-			OK       bool   `json:"ok"`
-			Error    string `json:"error"`
-			LostMode bool   `json:"lostMode"`
-		}
-		if err := cdp.ParseJSValue(out, &res); err != nil {
 			return false, err.Error()
 		}
 		if res.OK || !res.LostMode {

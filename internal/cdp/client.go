@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"net/url"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -427,20 +428,60 @@ func (s *Session) RenewPage() error {
 	return s.InjectBase()
 }
 
-// WaitForSelectorText 等待选择器出现文本，返回是否找到。
+// 只记录选择器和执行结果，不记录输入值、求值源码或浏览器异常原文。
+func logSelectorCommand(action, selector string, start time.Time, err error) {
+	status := "成功"
+	if err != nil {
+		switch {
+		case errors.Is(err, context.Canceled):
+			status = "已取消"
+		case errors.Is(err, context.DeadlineExceeded), strings.Contains(err.Error(), "超时"), strings.Contains(err.Error(), "Timeout"):
+			status = "超时"
+		default:
+			status = "失败"
+		}
+	}
+	logging.Selector(action, status, selector, time.Since(start))
+}
+
+// WaitForSelector 等待第一个匹配元素可见，支持 Playwright 定位器（包括 XPath）。
 func (s *Session) WaitForSelector(sel string, timeout time.Duration) error {
+	start := time.Now()
 	ctx, cancel := context.WithTimeout(s.ctx, timeout)
 	defer cancel()
-	return s.client.proc.Call(ctx, s.target, "wait", map[string]any{"selector": sel, "timeout": timeout.Milliseconds()}, nil)
+	err := s.client.proc.Call(ctx, s.target, "wait", map[string]any{"selector": sel, "timeout": timeout.Milliseconds()}, nil)
+	kind := "定位器"
+	if v := strings.TrimSpace(sel); strings.HasPrefix(v, "xpath=") || strings.HasPrefix(strings.TrimLeft(v, "("), "//") || strings.HasPrefix(v, "..") {
+		kind = "XPath"
+	}
+	logSelectorCommand("等待首个匹配项可见", fmt.Sprintf("%s %s · 等待上限 %s", kind, sel, timeout), start, err)
+	return err
 }
 
 // Click 通过浏览器鼠标协议单击元素。
-func (s *Session) Click(sel string) error {
-	out, err := s.EvaluateAsync(fmt.Sprintf(`tulaiClick(%q)`, sel))
+func (s *Session) Click(sel string) (err error) {
+	start := time.Now()
+	detail := "CSS " + sel
+	defer func() { logSelectorCommand("点击", detail, start, err) }()
+	out, err := s.EvaluateAsync(fmt.Sprintf(`(async () => {
+		const result = {};
+		result.ok = await tulaiClick(%q, result);
+		return result;
+	})()`, sel))
 	if err != nil {
 		return err
 	}
-	if out != "true" {
+	var result struct {
+		OK     bool   `json:"ok"`
+		Reason string `json:"reason"`
+	}
+	if err := ParseJSValue(out, &result); err != nil {
+		return err
+	}
+	if !result.OK {
+		if result.Reason != "" {
+			detail += " · " + result.Reason
+		}
 		return fmt.Errorf("目标无法点击")
 	}
 	return nil
@@ -544,7 +585,10 @@ func (s *Session) KeepOnePage(rawURL string) {
 
 // InsertText 选中编辑器全文后用浏览器真实输入替换，触发框架可信输入事件。
 func (s *Session) InsertText(sel, text string) error {
-	return s.InsertTextElement(fmt.Sprintf("document.querySelector(%q)", sel), text)
+	start := time.Now()
+	err := s.InsertTextElement(fmt.Sprintf("document.querySelector(%q)", sel), text)
+	logSelectorCommand("写入输入框", "CSS "+sel, start, err)
+	return err
 }
 
 // InsertTextElement uses a trusted page expression to select the editor without modifying the DOM.

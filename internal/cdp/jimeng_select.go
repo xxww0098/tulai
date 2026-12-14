@@ -2,17 +2,20 @@ package cdp
 
 // JimengToolbarControlJS 定位旧版下拉框及新版由按钮展开的同名工具栏控件。
 const JimengToolbarControlJS = `
-	function findCombobox(gen, ariaLabel, isShown = shown) {
+	function findCombobox(gen, ariaLabel, isShown = shown, trace) {
 		if (!gen) return null;
-		return Array.from(gen.querySelectorAll('[role="combobox"],button[aria-label]')).find(el =>
-			norm(el.getAttribute('aria-label')) === ariaLabel && isShown(el)) || null;
+		const selector = '[role="combobox"],button[aria-label]';
+		const nodes = Array.from(gen.querySelectorAll(selector));
+		const hit = nodes.find(el => norm(el.getAttribute('aria-label')) === ariaLabel && isShown(el));
+		trace?.match('工具栏「' + ariaLabel + '」', selector, nodes.length, hit);
+		return hit || null;
 	}
 `
 
 // JimengSelectJS 在任务、积分和输出规格探测的页面脚本中选择并回读即梦工具栏选项。
 const JimengSelectJS = `
-	async function ensureCombobox(ariaLabel, want, deadline) {
-		const readBox = () => findCombobox(findGen(), ariaLabel);
+	async function ensureCombobox(ariaLabel, want, deadline, trace) {
+		const readBox = () => findCombobox(findGen(), ariaLabel, shown, trace);
 		const readValue = box => norm(box && (box.innerText || box.textContent));
 		const matches = box => textMatchesToken(readValue(box), want);
 		const menus = '.lv-select-popup,[role="listbox"]';
@@ -55,7 +58,8 @@ const JimengSelectJS = `
 				if (list) {
 					opened = true;
 					const selector = box.tagName === 'BUTTON' && controlledPanel(box) ? 'button[aria-label],[role="option"]' : '[role="option"]';
-					const options = Array.from(list.querySelectorAll(selector)).filter(shown);
+					const candidates = Array.from(list.querySelectorAll(selector));
+					const options = candidates.filter(shown);
 					const opt = options.find(item => {
 						const label = optionLabel(item);
 						if (label && names.size < 8) names.add(label.slice(0, 36));
@@ -63,6 +67,7 @@ const JimengSelectJS = `
 						found = true;
 						return visible(item) && !/(?:^|\s)lv-select-option-disabled(?:\s|$)/.test(classStr(item));
 					});
+					trace?.match('「' + ariaLabel + '」目标选项', selector, candidates.length, opt);
 					if (opt) {
 						if (Date.now() >= pickAfter) {
 							if (await press(opt) !== false) clicked = true;

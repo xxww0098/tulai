@@ -202,6 +202,19 @@ globalThis.document = {
 vm.runInThisContext(fs.readFileSync(path.join(__dirname, 'page.js'), 'utf8'))
 delete globalThis.document
 const Page = globalThis.TULAIPage
+const traceScript = new vm.Script(fs.readFileSync(path.join(__dirname, '../../internal/strategy/js/selector_trace.js'), 'utf8'))
+
+{
+  const trace = traceScript.runInThisContext()
+  for (let i = 0; i < 1000; i++) trace.match('入口', 'button', 1, i === 999)
+  assert.strictEqual(trace.lines().length, 1)
+  assert.match(trace.lines()[0], /未通过筛选 → 1 个候选，命中（1000 次，命中 1 次）/)
+  for (let i = 0; i < 60; i++) trace.note('步骤' + i, '结果')
+  assert.strictEqual(trace.lines().length, 33)
+  assert.match(trace.lines()[32], /仅显示前 32 个不同步骤/)
+  assert.deepStrictEqual(traceScript.runInThisContext().lines(), [])
+}
+
 const EMPTY_SVG = "<svg xmlns='http://www.w3.org/2000/svg' version='1.1' width='1536' height='1536'/>"
 const EMPTY_SVG_URL = 'data:image/svg+xml,' + EMPTY_SVG
 
@@ -445,9 +458,18 @@ async function testImageMode() {
       narrow.box.parentElement.append(new El('div', { 'data-testid': 'skill_input_exit_button' })).addText('图像生成')
     }
   }
-  assert.strictEqual((await Page.ensureImageMode(narrow.doc, null, 800)).ok, true, '窄屏隐藏测量副本后应通过「技能」菜单激活图像生成')
+  const trace = traceScript.runInThisContext()
+  narrow.box.value = '私密提示词'
+  assert.strictEqual((await Page.ensureImageMode(narrow.doc, null, 800, trace)).ok, true, '窄屏隐藏测量副本后应通过「技能」菜单激活图像生成')
   assert.strictEqual(ghost3.clicked, undefined, 'opacity=0 的测量副本不得被点击')
   assert.strictEqual(narrowMore.clicked, 1)
+  const detail = trace.lines().join('\n')
+  assert.match(detail, /工具栏图像生成入口.*skill_bar_button_3.*1 个候选，不可见/)
+  assert.match(detail, /点击「更多技能」.*已执行/)
+  assert.match(detail, /菜单文字「图像生成」.*命中/)
+  assert.match(detail, /点击「图像生成」.*已执行/)
+  assert.match(detail, /skill_input_exit_button.*0 个候选，未命中 → 1 个候选，命中/)
+  assert.doesNotMatch(detail, /私密提示词|描述画面生成图片/)
 
   // 下载电脑版推广弹窗（含「下载电脑版」+「立即下载」+「关闭」）应先关闭再点击「图像生成」。
   const promoCase = surface()
@@ -1558,7 +1580,9 @@ async function testImageModeFalsePositiveAndLockedRatio() {
   const okRes = await Page.setOutputRatio(locked.doc, '16:9', null, 1500)
   assert.strictEqual(okRes.ok, true, '已锁定且等于目标比例时应立刻返回 ok')
   assert.strictEqual(okRes.already, true)
-  const missRes = await Page.setOutputRatio(locked.doc, '4:3', null, 1500)
+  const trace = traceScript.runInThisContext()
+  const missRes = await Page.setOutputRatio(locked.doc, '4:3', null, 1500, trace)
+  assert.match(trace.lines().join('\n'), /比例入口 → 已禁用，比例锁定/)
   assert.strictEqual(Boolean(missRes.ok), false, '已锁定且不等于目标比例时应快速返回失败')
   assert.ok(String(missRes.error || '').includes('已锁定'), '错误应写明比例已锁定: ' + JSON.stringify(missRes))
   assert.notStrictEqual(missRes.lostMode, true, '比例锁定不应误判为 lostMode')

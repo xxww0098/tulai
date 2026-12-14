@@ -153,8 +153,8 @@ func ensureQwenIntlImageModeWithTimeout(s *cdp.Session, timeoutMs int) error {
 		timeoutMs = 10000
 	}
 	s.EnsureBase()
-	out, err := s.EvaluateAsync(`(async () => {
-		var timeoutMs = ` + fmt.Sprintf("%d", timeoutMs) + `;
+	return requireSelectorAction(s, "进入千问国际生成图像模式", `(async () => {
+		var timeoutMs = `+fmt.Sprintf("%d", timeoutMs)+`;
 		function norm(v) { return String(v || '').replace(/\s+/g, ' ').trim(); }
 		function shown(el) {
 			if (!el || !el.isConnected) return false;
@@ -195,16 +195,17 @@ func ensureQwenIntlImageModeWithTimeout(s *cdp.Session, timeoutMs int) error {
 			return /^(?:Create Image|Image Generation|生成图像|生成圖像)(?:\s|$)/i.test(norm(text));
 		}
 		function activeModeBadge() {
-			return Array.from(document.querySelectorAll('.mode-select-current-mode')).find(shown) || null;
+			return trace.find('当前模式标签', document, '.mode-select-current-mode', shown) || null;
 		}
 		function isImageModeActive() {
 			var badge = activeModeBadge();
 			if (badge && isCreateImageLabel(badge.innerText || badge.textContent)) return true;
-			var sub = Array.from(document.querySelectorAll('.message-input-subconfig-visible-item .qwen-chat-v2-dropdown-menu-select,.message-input-column-footer .qwen-chat-v2-dropdown-menu-select')).filter(shown);
-			return sub.some(function (el) { return /^\d+:\d+$/.test(norm(el.innerText || el.textContent)); });
+			return !!trace.find('确认生图比例控件', document, '.message-input-subconfig-visible-item .qwen-chat-v2-dropdown-menu-select,.message-input-column-footer .qwen-chat-v2-dropdown-menu-select', function (el) {
+				return shown(el) && /^\d+:\d+$/.test(norm(el.innerText || el.textContent));
+			});
 		}
 		function openMenus() {
-			return Array.from(document.querySelectorAll('div[role="menu"].qwen-chat-v2-dropdown-menu-popup,[role="menu"],[role="listbox"]')).filter(function (m) {
+			return trace.filter('已打开的菜单', document, 'div[role="menu"].qwen-chat-v2-dropdown-menu-popup,[role="menu"],[role="listbox"]', function (m) {
 				return m.getAttribute('data-state') !== 'closed' && visible(m);
 			});
 		}
@@ -218,14 +219,13 @@ func ensureQwenIntlImageModeWithTimeout(s *cdp.Session, timeoutMs int) error {
 		function findMenuCreateImageItem() {
 			var menus = openMenus();
 			for (var i = 0; i < menus.length; i++) {
-				var items = Array.from(menus[i].querySelectorAll('[role="menuitem"],.qwen-chat-v2-dropdown-menu-item,button,[role="button"]'));
-				var hit = items.find(function (el) { return visible(el) && isCreateImageLabel(el.innerText || el.textContent); });
+				var hit = trace.find('菜单「生成图像 / Create Image」', menus[i], '[role="menuitem"],.qwen-chat-v2-dropdown-menu-item,button,[role="button"]', function (el) { return visible(el) && isCreateImageLabel(el.innerText || el.textContent); });
 				if (hit) return hit;
 			}
 			return null;
 		}
 		function findModeTrigger() {
-			var exact = Array.from(document.querySelectorAll('.mode-select-open,[role="button"][aria-label="Select Mode"],[role="button"][aria-label="选择模式"],button[aria-label="Select Mode"],button[aria-label="选择模式"]')).find(visible);
+			var exact = trace.find('选择模式入口', document, '.mode-select-open,[role="button"][aria-label="Select Mode"],[role="button"][aria-label="选择模式"],button[aria-label="Select Mode"],button[aria-label="选择模式"]', visible);
 			if (exact) return exact;
 			return null;
 		}
@@ -249,7 +249,7 @@ func ensureQwenIntlImageModeWithTimeout(s *cdp.Session, timeoutMs int) error {
 			var item = findMenuCreateImageItem();
 			if (item) {
 				if (clicks < 3 && (clicks === 0 || Date.now() - lastClick >= 1400)) {
-					await press(item);
+					trace.click('「生成图像」', await press(item));
 					clicks++;
 					lastClick = Date.now();
 				}
@@ -259,13 +259,13 @@ func ensureQwenIntlImageModeWithTimeout(s *cdp.Session, timeoutMs int) error {
 					? badge.querySelector('.mode-select-current-mode-close,button,[role="button"]')
 					: null;
 				if (closeBtn && visible(closeBtn) && closes < 2 && (closes === 0 || Date.now() - lastClose >= 1100)) {
-					await press(closeBtn);
+					trace.click('退出其他模式', await press(closeBtn));
 					closes++;
 					lastClose = Date.now();
 				} else if (!openMenus().length) {
 					var trigger = findModeTrigger();
 					if (trigger && opens < 3 && (opens === 0 || Date.now() - lastOpen >= 1400)) {
-						await press(trigger);
+						trace.click('选择模式', await press(trigger));
 						opens++;
 						lastOpen = Date.now();
 					}
@@ -283,23 +283,6 @@ func ensureQwenIntlImageModeWithTimeout(s *cdp.Session, timeoutMs int) error {
 		}
 		return JSON.stringify({ ok: false, error: clicks ? '点击千问国际「生成图像」后模式未生效' : '未找到千问国际「生成图像」入口' });
 	})()`)
-	if err != nil {
-		return err
-	}
-	var res struct {
-		OK    bool   `json:"ok"`
-		Error string `json:"error"`
-	}
-	if err := cdp.ParseJSValue(out, &res); err != nil {
-		return err
-	}
-	if !res.OK {
-		if res.Error == "" {
-			res.Error = "模式未生效"
-		}
-		return fmt.Errorf("进入千问国际生成图像模式: %s", res.Error)
-	}
-	return nil
 }
 
 // EnsureImageMode 确认千问国际处于「Create Image / 生成图像」模式。
@@ -330,11 +313,11 @@ func (QwenIntl) SetOutputRatio(s *cdp.Session, ratio string) (bool, string) {
 				return false, err.Error()
 			}
 		}
-		out, err := s.EvaluateAsync(`(async () => {
-		var rawWant = String(` + string(arg) + ` || '').trim();
+		res, err := runSelectorAction(s, "设置千问国际输出比例", `(async () => {
+		var rawWant = String(`+string(arg)+` || '').trim();
 		var wantAuto = /^(?:auto|自动|自动比例)$/i.test(rawWant);
 		var want = wantAuto ? 'auto' : rawWant;
-		var fastMiss = ` + fmt.Sprintf("%t", attempt == 0) + `;
+		var fastMiss = `+fmt.Sprintf("%t", attempt == 0)+`;
 		if (!wantAuto && !/^\d+:\d+$/.test(want)) return JSON.stringify({ ok: false, error: '比例格式应为 4:3' });
 		function norm(v) { return String(v || '').replace(/\s+/g, ' ').trim(); }
 		function shown(el) {
@@ -365,20 +348,20 @@ func (QwenIntl) SetOutputRatio(s *cdp.Session, ratio string) (bool, string) {
 		}
 		function findShownControl() {
 			var selectors = '.message-input-subconfig-visible-item .qwen-chat-v2-dropdown-menu-select,.message-input-column-footer .qwen-chat-v2-dropdown-menu-select';
-			var all = Array.from(document.querySelectorAll(selectors)).filter(function (el) {
+			var all = trace.filter('可见的比例控件', document, selectors, function (el) {
 				return shown(el) && ratioOf(el) !== '';
 			});
 			return all[0] || null;
 		}
 		function findControl() {
 			var selectors = '.message-input-subconfig-visible-item .qwen-chat-v2-dropdown-menu-select,.message-input-column-footer .qwen-chat-v2-dropdown-menu-select';
-			var all = Array.from(document.querySelectorAll(selectors)).filter(function (el) {
+			var all = trace.filter('可操作的比例入口', document, selectors, function (el) {
 				return visible(el) && ratioOf(el) !== '';
 			});
 			return all[0] || null;
 		}
 		function findMenu() {
-			return Array.from(document.querySelectorAll('div[role="menu"].qwen-chat-v2-dropdown-menu-popup,[role="menu"],[role="listbox"]')).find(function (m) {
+			return trace.find('比例菜单', document, 'div[role="menu"].qwen-chat-v2-dropdown-menu-popup,[role="menu"],[role="listbox"]', function (m) {
 				if (m.getAttribute('data-state') === 'closed') return false;
 				if (!visible(m)) return false;
 				var txt = norm(m.innerText || m.textContent);
@@ -391,8 +374,7 @@ func (QwenIntl) SetOutputRatio(s *cdp.Session, ratio string) (bool, string) {
 		}
 		function findOption(menu) {
 			if (!menu) return null;
-			var items = Array.from(menu.querySelectorAll('[role="menuitem"],[role="option"],.qwen-chat-v2-dropdown-menu-item'));
-			return items.find(function (el) {
+			return trace.find('目标比例', menu, '[role="menuitem"],[role="option"],.qwen-chat-v2-dropdown-menu-item', function (el) {
 				if (!visible(el)) return false;
 				var txt = norm(el.innerText || el.textContent);
 				return want === 'auto' ? /^(?:auto|自动|自动比例)$/i.test(txt) : txt === want;
@@ -503,7 +485,7 @@ func (QwenIntl) SetOutputRatio(s *cdp.Session, ratio string) (bool, string) {
 					return JSON.stringify({ ok: true });
 				}
 				if (lastOpen === 0 || Date.now() - lastOpen >= 1000) {
-					if (!await press(ctrl)) {
+					if (!trace.click('比例入口', await press(ctrl))) {
 						if (!findShownControl()) {
 							await closeMenu(null, false);
 							return JSON.stringify({ ok: false, lostMode: true, error: '未找到千问国际比例入口' });
@@ -542,7 +524,7 @@ func (QwenIntl) SetOutputRatio(s *cdp.Session, ratio string) (bool, string) {
 				await closeMenu(ctrl, false);
 				return JSON.stringify({ ok: false, error: '千问国际比例菜单没有 ' + want });
 			}
-			if (!await press(item)) {
+			if (!trace.click('目标比例', await press(item))) {
 				await closeMenu(ctrl, false);
 				lastError = '无法点击千问国际比例 ' + want;
 				continue;
@@ -566,14 +548,6 @@ func (QwenIntl) SetOutputRatio(s *cdp.Session, ratio string) (bool, string) {
 		return JSON.stringify({ ok: false, error: lastError });
 	})()`)
 		if err != nil {
-			return false, err.Error()
-		}
-		var res struct {
-			OK       bool   `json:"ok"`
-			Error    string `json:"error"`
-			LostMode bool   `json:"lostMode"`
-		}
-		if err := cdp.ParseJSValue(out, &res); err != nil {
 			return false, err.Error()
 		}
 		if res.OK || !res.LostMode {

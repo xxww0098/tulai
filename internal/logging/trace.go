@@ -25,6 +25,7 @@ type Line struct {
 	Bytes    int
 	Error    string
 	Msg      string
+	Detail   string // 面板中展开查看的诊断，独立于错误原因。
 }
 
 var (
@@ -133,8 +134,17 @@ func Event(line Line) {
 	Emit(Info, line)
 }
 
+// Selector 记录一次定位操作。只接收定位步骤和结果分类，落盘前也对步骤脱敏。
+func Selector(action, status, steps string, elapsed time.Duration) {
+	Emit(Debug, Line{
+		Stage: "selector", Msg: "[选择器] " + action + " · " + status,
+		Detail: Redact(steps), Elapsed: elapsed,
+	})
+}
+
 // Emit 和 Event 一样带上平台和账号，界面上的颜色跟 level 走。
 func Emit(level Level, line Line) {
+	line = boundLine(line)
 	if line.RunID == "" {
 		line.RunID = Run()
 	}
@@ -176,7 +186,6 @@ func (l *Logger) record(level Level, line Line) {
 	if l == nil {
 		return
 	}
-	line = boundLine(line)
 	l.mu.Lock()
 	l.seq++
 	entry := Entry{
@@ -207,7 +216,7 @@ func (l *Logger) record(level Level, line Line) {
 }
 
 func (l *Logger) addRaw(level Level, msg string) {
-	l.record(level, Line{Msg: msg})
+	l.record(level, boundLine(Line{Msg: msg}))
 }
 
 type boundAccount struct {

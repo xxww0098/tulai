@@ -352,6 +352,21 @@ func (s *CoreService) SetLogOpen(ctx context.Context, open bool) {
 	})
 }
 
+func (a *App) logView() logging.View {
+	level := logging.Level(-1)
+	switch a.logPick {
+	case 1:
+		level = logging.Debug
+	case 2:
+		level = logging.Info
+	case 3:
+		level = logging.Warning
+	case 4:
+		level = logging.Error
+	}
+	return logging.View{Level: level, Query: a.logQuery, Source: a.logSource}
+}
+
 func (a *App) buildLogsState() LogsStateDTO {
 	if a == nil {
 		return LogsStateDTO{Sources: []string{}, Entries: []LogEntryDTO{}}
@@ -366,22 +381,7 @@ func (a *App) buildLogsState() LogsStateDTO {
 	}
 	all := logging.Log.Entries()
 	counts := logging.CountLevels(all)
-	level := logging.Level(-1)
-	switch a.logPick {
-	case 1:
-		level = logging.Debug
-	case 2:
-		level = logging.Info
-	case 3:
-		level = logging.Warning
-	case 4:
-		level = logging.Error
-	}
-	shown := logging.Filter(all, logging.View{
-		Level:  level,
-		Query:  a.logQuery,
-		Source: a.logSource,
-	})
+	shown := logging.Filter(all, a.logView())
 	totalShown := len(shown)
 	if len(shown) > 300 {
 		shown = shown[len(shown)-300:]
@@ -490,9 +490,7 @@ func (s *CoreService) ExportLogs(ctx context.Context) error {
 	if s.app == nil {
 		return nil
 	}
-	view, err := callValue(s.app, ctx, func() logging.View {
-		return logging.View{Query: s.app.logQuery, Source: s.app.logSource}
-	})
+	view, err := callValue(s.app, ctx, s.app.logView)
 	if err != nil {
 		return err
 	}

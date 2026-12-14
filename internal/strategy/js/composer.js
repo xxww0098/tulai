@@ -44,24 +44,35 @@
     return slot.querySelector ? slot.querySelector('.ql-editor[contenteditable="true"],textarea,[contenteditable="true"],input[type="text"]') : null;
   }
   // 最近的可编辑输入区。豆包实页是 [data-testid="chat_input_input"]，Gemini 实页是 rich-textarea .ql-editor，即梦实页是 dreamina.generator 内的提示词 ProseMirror。
-  function findComposer() {
-    var slots = document.querySelectorAll('[data-testid="dreamina.generator"] [role="textbox"][aria-label="提示词"][contenteditable="true"],[data-testid="chat_input_input"],rich-textarea .ql-editor[contenteditable="true"],rich-textarea');
+  function findComposer(trace) {
+    var primary = '[data-testid="dreamina.generator"] [role="textbox"][aria-label="提示词"][contenteditable="true"],[data-testid="chat_input_input"],rich-textarea .ql-editor[contenteditable="true"],rich-textarea';
+    var slots = document.querySelectorAll(primary);
     var fallback = null;
     for (var i = slots.length - 1; i >= 0; i--) {
       var editor = editorInside(slots[i]);
       if (!editor || hiddenComposer(editor)) continue;
       if (!fallback) fallback = editor;
-      if (visible(editor)) return editor;
+      if (visible(editor)) { fallback = editor; break; }
     }
+    trace?.match('平台输入框', primary, slots.length, fallback);
     if (fallback) return fallback;
-    var tas = document.querySelectorAll('textarea,[contenteditable=true],input[type=text]');
+    var generic = 'textarea,[contenteditable=true],input[type=text]';
+    var tas = document.querySelectorAll(generic);
     for (var j = tas.length - 1; j >= 0; j--) {
       if (hiddenComposer(tas[j])) continue;
       if (!fallback) fallback = tas[j];
       if (tas[j].getAttribute && tas[j].getAttribute('data-slate-editor') === 'true') fallback = tas[j];
-      if (visible(tas[j])) return tas[j];
+      if (visible(tas[j])) { fallback = tas[j]; break; }
     }
+    trace?.match('通用输入框', generic, tas.length, fallback);
     return fallback;
+  }
+
+  function firstControl(scope, selector, trace, step, accept = visible) {
+    var node = scope.querySelector(selector);
+    var hit = node && accept(node);
+    trace?.match(step, selector, null, hit, node && (accept === visible ? '不可见' : '未通过筛选'));
+    return hit ? node : null;
   }
   // 仅有占位/隐藏文本时视为空；有可编辑正文时按块级节点读取，避免 ProseMirror/Slate 的 innerText 把单换行翻倍。
   window.tulaiReadComposer = function (comp) {
@@ -349,9 +360,10 @@
   }
 
   // 上传面板：弹出的菜单/浮层
-  function findUploadPanel(comp, excluded) {
+  var uploadPanelSelector = '[role=menu],[role=listbox],[role=dialog],[data-radix-popper-content-wrapper],[popover],.qwen-chat-v2-dropdown-menu-popup,.mat-mdc-menu-panel';
+  function findUploadPanel(comp, excluded, trace) {
     var cr = comp ? comp.getBoundingClientRect() : null;
-    var all = document.querySelectorAll('[role=menu],[role=listbox],[role=dialog],[data-radix-popper-content-wrapper],[popover],.qwen-chat-v2-dropdown-menu-popup,.mat-mdc-menu-panel');
+    var all = document.querySelectorAll(uploadPanelSelector);
     for (var i = 0; i < all.length; i++) {
       var el = all[i];
       if (!visible(el) || (excluded && excluded.has(el))) continue;
@@ -361,8 +373,10 @@
       if (!isMatMenu && cr && r.left < cr.left - 120) continue;
       var tx = el.textContent || '';
       if (!/参考图|上传|本地|从相册|选择|导入|我的文件|图片|文件|附件|upload|attachment|add files|photo|image/i.test(tx)) continue;
+      trace?.match('新打开的上传菜单', uploadPanelSelector, all.length, true);
       return el;
     }
+    trace?.match('新打开的上传菜单', uploadPanelSelector, all.length, false);
     return null;
   }
 
@@ -430,20 +444,21 @@
   }
 
   // 只打开当前编辑器的真实上传动作，文件由本轮浏览器 chooser 接收。
-  window.tulaiOpenUpload = async function (qwenIntlWash) {
+  window.tulaiOpenUpload = async function (qwenIntlWash, trace) {
     window.__tulaiChooserOpened = false;
-    var comp = findComposer(), log = [];
+    var comp = findComposer(trace), log = [];
     window.__tulaiUploadDiagnostic = log;
     if (!comp) throw new Error('未找到输入框');
     var entry = null, directFileButton = false, geminiEntry = false;
+    var buttonSel = 'button,[role=button]';
     for (var scope = comp.parentElement; scope && scope !== document.body; scope = scope.parentElement) {
-      var exact = scope.querySelector('button[data-testid="upload_file_button"]');
-      if (visible(exact)) { entry = exact; break; }
+      var exact = firstControl(scope, 'button[data-testid="upload_file_button"]', trace, '上传按钮');
+      if (exact) { entry = exact; break; }
     }
     // 即梦（jimeng.jianying.com）左侧参考图上传槽位于 [data-content-generator-references="true"]，点击直接触发原生文件选择器。
     for (scope = comp.parentElement; !entry && scope && scope !== document.body; scope = scope.parentElement) {
-      var jimengRef = scope.querySelector('[data-content-generator-references="true"] [role="button"][aria-label*="上传参考"],[data-content-generator-references="true"] [class*="reference-upload-"][role="button"]');
-      if (visible(jimengRef)) {
+      var jimengRef = firstControl(scope, '[data-content-generator-references="true"] [role="button"][aria-label*="上传参考"],[data-content-generator-references="true"] [class*="reference-upload-"][role="button"]', trace, '上传参考图');
+      if (jimengRef) {
         entry = jimengRef;
         directFileButton = true;
         break;
@@ -451,8 +466,8 @@
     }
     // Gemini（gemini.google.com）的「+」按钮位于 simplified-input-menu 内，点击弹出上传与工具菜单。
     for (scope = comp.parentElement; !entry && scope && scope !== document.body; scope = scope.parentElement) {
-      var gemBtn = scope.querySelector('simplified-input-menu button[aria-haspopup="menu"],gem-icon-button.gem-menu-button button,button[aria-label*="Upload & tools" i],button[aria-label*="上传和工具"],button[aria-label*="Add files" i],button[aria-label*="添加文件"]');
-      if (visible(gemBtn)) {
+      var gemBtn = firstControl(scope, 'simplified-input-menu button[aria-haspopup="menu"],gem-icon-button.gem-menu-button button,button[aria-label*="Upload & tools" i],button[aria-label*="上传和工具"],button[aria-label*="Add files" i],button[aria-label*="添加文件"]', trace, '上传和工具');
+      if (gemBtn) {
         entry = gemBtn;
         directFileButton = false;
         geminiEntry = true;
@@ -461,13 +476,13 @@
     }
     // 千问「AI生图」模式提供直出文件选择器的「参考图」按钮，避开 Radix 下拉菜单动画竞态。
     for (scope = comp.parentElement; !entry && scope && scope !== document.body; scope = scope.parentElement) {
-      var refBtn = scope.querySelector('button[aria-label="参考图"],[role="button"][aria-label="参考图"]');
-      if (visible(refBtn) && !refBtn.getAttribute('aria-haspopup')) {
+      var refBtn = firstControl(scope, 'button[aria-label="参考图"],[role="button"][aria-label="参考图"]', trace, '参考图按钮');
+      if (refBtn && !refBtn.getAttribute('aria-haspopup')) {
         entry = refBtn;
         directFileButton = true;
         break;
       }
-      var refCandidates = scope.querySelectorAll('button,[role=button]');
+      var refCandidates = scope.querySelectorAll(buttonSel);
       for (var ri = 0; ri < refCandidates.length; ri++) {
         var rc = refCandidates[ri];
         if (visible(rc) && !rc.getAttribute('aria-haspopup') && String(rc.innerText || rc.textContent || '').replace(/\s+/g, ' ').trim() === '参考图') {
@@ -476,18 +491,20 @@
           break;
         }
       }
+      trace?.match('按钮文字「参考图」', buttonSel, refCandidates.length, entry);
     }
     for (scope = comp.parentElement; !entry && scope && scope !== document.body; scope = scope.parentElement) {
-      var buttons = scope.querySelectorAll('button,[role=button]');
+      var buttons = scope.querySelectorAll(buttonSel);
       for (var i = 0; i < buttons.length; i++) {
         if (visible(buttons[i]) && /添加附件/.test(combined(buttons[i]))) { entry = buttons[i]; break; }
       }
+      trace?.match('按钮文字「添加附件」', buttonSel, buttons.length, entry);
     }
     // 千问国际（chat.qwen.ai）的「+」按钮 .mode-select-open 位于 #filesUpload 同级容器内但没有 aria-haspopup，
     // 点击后会弹出 .qwen-chat-v2-dropdown-menu-popup 菜单，再点「上传附件 / Upload attachment」才触发文件选择器。
     for (scope = comp.parentElement; !entry && scope && scope !== document.body; scope = scope.parentElement) {
-      var modeOpen = scope.querySelector('.mode-select-open,[role="button"][aria-label="Select Mode"],[role="button"][aria-label="选择模式"],button[aria-label="Select Mode"],button[aria-label="选择模式"]');
-      if (visible(modeOpen)) {
+      var modeOpen = firstControl(scope, '.mode-select-open,[role="button"][aria-label="Select Mode"],[role="button"][aria-label="选择模式"],button[aria-label="Select Mode"],button[aria-label="选择模式"]', trace, '模式菜单入口');
+      if (modeOpen) {
         entry = modeOpen;
         directFileButton = false;
         break;
@@ -495,14 +512,16 @@
     }
     // 豆包图像生成模式去掉了 upload_file_button testid，把按钮与 upload-file-input 放在同一 36×36 容器内。
     for (scope = comp.parentElement; !entry && scope && scope !== document.body; scope = scope.parentElement) {
-      var fileInputs = scope.querySelectorAll('input[type="file"][data-testid="upload-file-input"],input[type="file"]');
+      var fileSel = 'input[type="file"][data-testid="upload-file-input"],input[type="file"]';
+      var fileInputs = scope.querySelectorAll(fileSel);
+      trace?.match('上传文件控件', fileSel, fileInputs.length, fileInputs.length > 0);
       for (var f = 0; f < fileInputs.length && !entry; f++) {
         var inp = fileInputs[f];
         var accept = String(inp.getAttribute('accept') || '');
         if (accept && !/image|png|jpe?g|webp|gif|\*/i.test(accept)) continue;
         var wrap = inp.parentElement;
         if (!wrap || wrap === document.body) continue;
-        var peers = wrap.querySelectorAll('button,[role=button]');
+        var peers = wrap.querySelectorAll(buttonSel);
         for (var p = 0; p < peers.length; p++) {
           if (visible(peers[p])) {
             entry = peers[p];
@@ -511,8 +530,10 @@
             break;
           }
         }
+        trace?.match('文件控件旁的按钮', buttonSel, peers.length, entry);
       }
     }
+    trace?.note('可用上传入口', entry ? '命中' : '未找到');
     if (!entry) throw new Error('未找到当前输入区上传入口');
     var previewScope = attachmentScope(comp, entry), initialImages = new Map();
     Array.from(document.images).forEach(function (img) { initialImages.set(img, img.currentSrc || img.src); });
@@ -530,7 +551,7 @@
     window.__tulaiUploadState = { scope: previewScope, entry: entry, images: initialImages, doubaoBaseline: doubaoBaseline, files: new Map(Array.from(document.querySelectorAll('input[type=file]')).map(function(input){return [input,input.files]})) };
     log.push('scope=' + (previewScope ? previewScope.tagName + '#' + (previewScope.id || '').slice(0, 40) + '.' + cls(previewScope).slice(0, 60) + '; role=' + (previewScope.getAttribute('role') || '').slice(0, 40) : 'none'));
     log.push('entry=' + entry.tagName + '; testid=' + (entry.getAttribute('data-testid') || '').slice(0, 60) + '; id=' + (entry.id || '').slice(0, 50) + '; aria=' + (entry.getAttribute('aria-label') || '').slice(0, 60) + '; direct=' + directFileButton);
-    var oldPanels = new Set(Array.from(document.querySelectorAll('[role=menu],[role=listbox],[role=dialog],[data-radix-popper-content-wrapper],[popover],.qwen-chat-v2-dropdown-menu-popup,.mat-mdc-menu-panel')).filter(visible));
+    var oldPanels = new Set(Array.from(document.querySelectorAll(uploadPanelSelector)).filter(visible));
     // Chromium 在启用 CDP Page.setInterceptFileChooserDialog 时会以 AbortError 拒接 window.showOpenFilePicker
     // 且不触发 filechooser 事件；临时屏蔽后网页（如即梦）会自动回退到 <input type="file"> 原生选择器，结束后立即恢复。
     var origShowOpenFilePicker = typeof window.showOpenFilePicker === 'function' ? window.showOpenFilePicker : null;
@@ -542,7 +563,9 @@
       } catch (e) {}
     }
     try {
-      if (!await openUploadEntry(entry, directFileButton, log)) throw new Error('点击上传入口失败');
+      var opened = await openUploadEntry(entry, directFileButton, log);
+      trace?.click('上传入口', opened);
+      if (!opened) throw new Error('点击上传入口失败');
       if (directFileButton || window.__tulaiChooserOpened) {
         return JSON.stringify({ opened: true });
       }
@@ -550,7 +573,7 @@
       var panel = null;
       for (var deadline = Date.now() + 1800; Date.now() < deadline;) {
         if (window.__tulaiChooserOpened) return JSON.stringify({ opened: true });
-        panel = findUploadPanel(comp, oldPanels);
+        panel = findUploadPanel(comp, oldPanels, trace);
         if (panel && !oldPanels.has(panel)) break;
         panel = null;
         await sleep(20);
@@ -566,18 +589,21 @@
             await sleep(15);
           }
         }
-        var gemMenuUpload = Array.from(panel.querySelectorAll('gem-menu-item[role="menuitem"],gem-menu-item')).find(function (el) {
+        var gemMenuSel = 'gem-menu-item[role="menuitem"],gem-menu-item';
+        var gemItems = Array.from(panel.querySelectorAll(gemMenuSel));
+        var gemMenuUpload = gemItems.find(function (el) {
           if (!visible(el) || isDisabledItem(el)) return false;
           if (el.querySelector && el.querySelector('mat-icon[fonticon="attach_file"],mat-icon[data-mat-icon-name="attach_file"]')) return true;
           return /^(?:上传文件|上传图片|Upload files?|Upload images?)$/i.test(normText(el));
         });
+        trace?.match('Gemini 上传文件菜单项', gemMenuSel, gemItems.length, gemMenuUpload);
         if (gemMenuUpload && !window.__tulaiChooserOpened) {
           log.push('menu-item=gemini-menu-upload');
           if (!await clickEl(gemMenuUpload)) throw new Error('点击上传菜单失败');
           menuClicked = true;
         }
-        var gemUploadItem = !menuClicked && panel.querySelector && panel.querySelector('button[data-test-id="local-images-files-uploader-button"]');
-        if (gemUploadItem && visible(gemUploadItem) && !isDisabledItem(gemUploadItem) && !window.__tulaiChooserOpened) {
+        var gemUploadItem = !menuClicked && panel.querySelector && firstControl(panel, 'button[data-test-id="local-images-files-uploader-button"]', trace, 'Gemini 本地上传按钮');
+        if (gemUploadItem && !isDisabledItem(gemUploadItem) && !window.__tulaiChooserOpened) {
           var gr = gemUploadItem.getBoundingClientRect ? gemUploadItem.getBoundingClientRect() : { width: 0, height: 0 };
           var hiddenWrap = gemUploadItem.closest && gemUploadItem.closest('.hidden-uploader');
           if (!hiddenWrap && gr.width > 24 && gr.height > 16) {
@@ -587,22 +613,26 @@
           }
         }
         if (!menuClicked) {
-          var items = panel.querySelectorAll('[role=menuitem],[role=option],.qwen-chat-v2-dropdown-menu-item,button,a');
+          var itemSel = '[role=menuitem],[role=option],.qwen-chat-v2-dropdown-menu-item,button,a';
+          var items = panel.querySelectorAll(itemSel);
           for (var j = 0; j < items.length; j++) {
             var item = items[j], label = textOf(item), text = combined(item);
             if (qwenIntlWash && /^(?:上传附件|上傳附件|Upload attachments?\b)/i.test(normText(item)) &&
                 (item.hasAttribute('data-disabled') || isDisabledItem(item) || /不可用|無法使用|unavailable/i.test(normText(item)))) {
               log.push('wash-upload-disabled');
+              trace?.match('上传菜单项', itemSel, items.length, false, '已禁用');
               throw new Error('千问国际网页显示「上传附件」不可用');
             }
             if (!visible(item) || isDisabledItem(item)) continue;
             if (isMode(label || text) || !/本地图片|上传图片|本地上传|上传文件|上传附件|选择图片|选择文件|upload attachment|upload image|upload files?|add files?|attach file/i.test(text)) continue;
             if (window.__tulaiChooserOpened) return JSON.stringify({ opened: true });
             log.push('menu-item=' + item.tagName + '#' + (item.id || '').slice(0, 50));
+            trace?.match('上传菜单项', itemSel, items.length, true);
             if (!await clickEl(item)) throw new Error('点击上传菜单失败');
             menuClicked = true;
             break;
           }
+          if (!menuClicked) trace?.match('上传菜单项', itemSel, items.length, false);
         }
       }
       // Gemini 首次上传会先弹出「Creating content from images and files / 同意」确认框，点同意后若仍未弹 chooser 则再点一次上传项。
@@ -611,11 +641,11 @@
         if (agreed && !window.__tulaiChooserOpened) {
           await sleep(150);
           if (!window.__tulaiChooserOpened) {
-            var retryPanel = findUploadPanel(comp, oldPanels);
+            var retryPanel = findUploadPanel(comp, oldPanels, trace);
             if (!retryPanel && visible(entry)) {
               await openUploadEntry(entry, directFileButton, log);
               for (var rd = Date.now() + 800; Date.now() < rd && !window.__tulaiChooserOpened;) {
-                retryPanel = findUploadPanel(comp, oldPanels);
+                retryPanel = findUploadPanel(comp, oldPanels, trace);
                 if (retryPanel && !oldPanels.has(retryPanel)) break;
                 retryPanel = null;
                 await sleep(20);
@@ -638,10 +668,10 @@
         try { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); } catch (e) {}
         await sleep(150);
         await waitClosingMenus(400);
-        var reopenSeen = new Set(Array.from(document.querySelectorAll('[role=menu],[role=listbox],[role=dialog],[data-radix-popper-content-wrapper],[popover],.qwen-chat-v2-dropdown-menu-popup,.mat-mdc-menu-panel')).filter(visible));
+        var reopenSeen = new Set(Array.from(document.querySelectorAll(uploadPanelSelector)).filter(visible));
         if (visible(entry) && await openUploadEntry(entry, false, log)) {
           for (var reopenUntil = Date.now() + 3000; Date.now() < reopenUntil && !window.__tulaiChooserOpened;) {
-            var reopenPanel = findUploadPanel(comp, reopenSeen);
+            var reopenPanel = findUploadPanel(comp, reopenSeen, trace);
             var reopenItem = reopenPanel && geminiUploadItem(reopenPanel);
             if (reopenItem) {
               log.push('menu-item=gemini-menu-upload-reopen');
@@ -732,8 +762,9 @@
     return lines.map(function(line){return line.slice(0, 320)});
   };
 
-  window.tulaiMarkComposer = function () {
-    var comp = findComposer();
+  window.tulaiMarkComposer = function (trace) {
+    var comp = findComposer(trace);
+    if (comp && comp.readOnly) trace?.note('输入框', '只读');
     if (!comp || comp.readOnly) return false;
     window.__tulaiComposer = comp;
     return true;
@@ -756,17 +787,22 @@
   function sendEnabled(el) {
     return shown(el) && !isStopButton(el) && !el.disabled && (!el.getAttribute || (el.getAttribute('aria-disabled') !== 'true' && el.getAttribute('data-generator-submit-available') !== 'false'));
   }
-  function findSendButton(comp) {
+  function findSendButton(comp, trace) {
     // 上传区/“更多”可能只包住编辑器，发送按钮在其外层兄弟中。
     // 千问箭头是 data-session-switch-target=send-query，千问国际是 button.send-button，Gemini 是 arrow_upward / aria-label="发送"/"Send message"，即梦是 dreamina.generator.submit。
     for (var scope = comp.parentElement; scope; scope = scope.parentElement) {
-      var buttons = scope.querySelectorAll('button,[role=button]');
+      var selector = 'button,[role=button]';
+      var buttons = scope.querySelectorAll(selector);
       for (var i = buttons.length - 1; i >= 0; i--) {
         var el = buttons[i];
         if (!shown(el) || isStopButton(el)) continue;
         var hasSendIcon = !!(el.querySelector && el.querySelector('mat-icon[fonticon="arrow_upward"],mat-icon[fonticon="send"],[data-mat-icon-name="arrow_upward"],[data-mat-icon-name="send"]'));
-        if ((el.classList && el.classList.contains('send-button')) || el.getAttribute('data-session-switch-target') === 'send-query' || el.getAttribute('data-testid') === 'chat_input_send_button' || el.getAttribute('data-testid') === 'dreamina.generator.submit' || hasSendIcon || /发送|发消息|\bsend\b/i.test(combined(el))) return el;
+        if ((el.classList && el.classList.contains('send-button')) || el.getAttribute('data-session-switch-target') === 'send-query' || el.getAttribute('data-testid') === 'chat_input_send_button' || el.getAttribute('data-testid') === 'dreamina.generator.submit' || hasSendIcon || /发送|发消息|\bsend\b/i.test(combined(el))) {
+          trace?.match('按发送标记、图标或文字查找', selector, buttons.length, true);
+          return el;
+        }
       }
+      trace?.match('按发送标记、图标或文字查找', selector, buttons.length, false);
     }
     return null;
   }
@@ -870,30 +906,38 @@
     }
   }
 
-  function realSendButton(comp) {
-    var jimengBtns = document.querySelectorAll('button[data-testid="dreamina.generator.submit"]');
+  function realSendButton(comp, trace) {
+    var selector = 'button[data-testid="dreamina.generator.submit"]';
+    var jimengBtns = document.querySelectorAll(selector);
     for (var ji = jimengBtns.length - 1; ji >= 0; ji--) {
       var jb = jimengBtns[ji];
       var jst = typeof getComputedStyle === 'function' ? getComputedStyle(jb) : null;
-      if (visible(jb) && !hiddenComposer(jb) && !isStopButton(jb) && (!jst || parseFloat(jst.opacity || '1') > 0.05)) return jb;
+      if (visible(jb) && !hiddenComposer(jb) && !isStopButton(jb) && (!jst || parseFloat(jst.opacity || '1') > 0.05)) {
+        trace?.match('生成按钮', selector, jimengBtns.length, true);
+        return jb;
+      }
     }
-    var exact = document.querySelector('button[data-testid="chat_input_send_button"]');
-    if (exact && !hiddenComposer(exact) && !isStopButton(exact)) return exact;
-    var qwenIntlSend = document.querySelector('.chat-prompt-send-button button.send-button:not(.stop),button.send-button:not(.stop)');
-    if (qwenIntlSend && !hiddenComposer(qwenIntlSend) && !isStopButton(qwenIntlSend)) return qwenIntlSend;
-    return comp ? findSendButton(comp) : null;
+    trace?.match('生成按钮', selector, jimengBtns.length, false);
+    function isSend(el) { return !hiddenComposer(el) && !isStopButton(el); }
+    var exact = firstControl(document, 'button[data-testid="chat_input_send_button"]', trace, '输入区发送按钮', isSend);
+    if (exact) return exact;
+    var qwenIntlSend = firstControl(document, '.chat-prompt-send-button button.send-button:not(.stop),button.send-button:not(.stop)', trace, '备用发送按钮', isSend);
+    if (qwenIntlSend) return qwenIntlSend;
+    return comp ? findSendButton(comp, trace) : null;
   }
 
-  window.tulaiSendPrompt = async function () {
+  window.tulaiSendPrompt = async function (trace) {
     var comp = window.__tulaiComposer;
     if (!comp || !comp.isConnected) return JSON.stringify({ attempted: false, error: '未找到已定位的输入框' });
     commitComposer(comp);
     var deadline = Date.now() + 5000, button;
     while (Date.now() < deadline) {
-      if (!comp.isConnected) comp = findComposer();
+      if (!comp.isConnected) comp = findComposer(trace);
       if (!comp) return JSON.stringify({ attempted: false, error: '输入框已消失' });
-      button = realSendButton(comp);
-      if (sendEnabled(button)) break;
+      button = realSendButton(comp, trace);
+      const enabled = sendEnabled(button);
+      trace?.note('确认发送按钮可用', enabled ? '可用' : (button ? '不可用' : '未找到'));
+      if (enabled) break;
       button = null;
       await sleep(30);
     }
@@ -915,9 +959,11 @@
       if ((!hit || !button.contains(hit)) && window.tulaiPressEnter) {
         comp.focus();
         if (document.activeElement !== comp) return JSON.stringify({ attempted: false, error: '发送按钮被遮挡，输入框无法获得焦点' });
+        trace?.note('发送方式', '按钮被遮挡，按回车');
         attempted = true;
         try { await window.tulaiPressEnter(); } catch (e) {}
       } else {
+        trace?.note('发送方式', '点击发送按钮');
         attempted = true;
         try {
           if (window.tulaiClick) await window.tulaiClick(button);

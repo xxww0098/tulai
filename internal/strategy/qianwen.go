@@ -72,8 +72,8 @@ func ensureQianwenImageModeWithTimeout(s *cdp.Session, timeoutMs int) error {
 		timeoutMs = 10000
 	}
 	s.EnsureBase()
-	out, err := s.EvaluateAsync(`(async () => {
-		var timeoutMs = ` + fmt.Sprintf("%d", timeoutMs) + `;
+	return requireSelectorAction(s, "进入千问 AI生图模式", `(async () => {
+		var timeoutMs = `+fmt.Sprintf("%d", timeoutMs)+`;
 		function norm(v) { return String(v || '').replace(/\s+/g, ' ').trim(); }
 		function shown(el) {
 			if (!el || !el.isConnected) return false;
@@ -137,13 +137,12 @@ func ensureQianwenImageModeWithTimeout(s *cdp.Session, timeoutMs int) error {
 			return lbl === 'AI生图' || txt === 'AI生图';
 		}
 		function isImageModeActive() {
-			var btns = Array.from(document.querySelectorAll('button,[role="button"]'));
-			return btns.some(function (el) {
+			return !!trace.find('确认生图模式、比例或参考图', document, 'button,[role="button"]', function (el) {
 				return isAIActive(el) || isRatioBtn(el) || isRefImageBtn(el);
 			});
 		}
 		function openMenus() {
-			return Array.from(document.querySelectorAll('[role="menu"],[role="listbox"]')).filter(function (m) {
+			return trace.filter('已打开的菜单', document, '[role="menu"],[role="listbox"]', function (m) {
 				return m.getAttribute('data-state') !== 'closed' && visible(m);
 			});
 		}
@@ -155,16 +154,16 @@ func ensureQianwenImageModeWithTimeout(s *cdp.Session, timeoutMs int) error {
 			}
 		}
 		function findInlineAIButton() {
-			var preferred = Array.from(document.querySelectorAll('[data-overflow-placement="inline"] button[aria-label="AI生图"],[data-role="visible-capsule"] button[aria-label="AI生图"]')).find(isAIButton);
+			var preferred = trace.find('工具栏「AI生图」', document, '[data-overflow-placement="inline"] button[aria-label="AI生图"],[data-role="visible-capsule"] button[aria-label="AI生图"]', isAIButton);
 			if (preferred) return preferred;
-			var exact = Array.from(document.querySelectorAll('button[aria-label="AI生图"],[role="button"][aria-label="AI生图"]')).find(isAIButton);
+			var exact = trace.find('「AI生图」标签', document, 'button[aria-label="AI生图"],[role="button"][aria-label="AI生图"]', isAIButton);
 			if (exact) return exact;
-			return Array.from(document.querySelectorAll('button,[role="button"]')).find(isAIButton) || null;
+			return trace.find('按钮文字「AI生图」', document, 'button,[role="button"]', isAIButton) || null;
 		}
 		function findMenuAIButton() {
 			var menus = openMenus();
 			for (var i = 0; i < menus.length; i++) {
-				var hit = Array.from(menus[i].querySelectorAll('[role="menuitem"],[role="menuitemcheckbox"],[role="menuitemradio"],button,[role="button"]')).find(isAIButton);
+				var hit = trace.find('菜单「AI生图」', menus[i], '[role="menuitem"],[role="menuitemcheckbox"],[role="menuitemradio"],button,[role="button"]', isAIButton);
 				if (hit) return hit;
 			}
 			return null;
@@ -188,7 +187,7 @@ func ensureQianwenImageModeWithTimeout(s *cdp.Session, timeoutMs int) error {
 			}) || null;
 		}
 		function findMoreTrigger() {
-			return Array.from(document.querySelectorAll('button[aria-label="更多"][aria-haspopup="menu"],[role="button"][aria-label="更多"][aria-haspopup="menu"]')).find(visible) || null;
+			return trace.find('更多入口', document, 'button[aria-label="更多"][aria-haspopup="menu"],[role="button"][aria-label="更多"][aria-haspopup="menu"]', visible) || null;
 		}
 		function hasLoginButton() {
 			return Array.from(document.querySelectorAll('button,[role="button"],a')).some(function (el) {
@@ -208,20 +207,20 @@ func ensureQianwenImageModeWithTimeout(s *cdp.Session, timeoutMs int) error {
 			var btn = findInlineAIButton() || findMenuAIButton();
 			if (btn) {
 				if (clicks < 3 && (clicks === 0 || Date.now() - lastClick >= 1500)) {
-					await press(btn);
+					trace.click('「AI生图」', await press(btn));
 					clicks++;
 					lastClick = Date.now();
 				}
 			} else {
 				var other = findOtherActiveCapsule();
 				if (other && exits < 2 && (exits === 0 || Date.now() - lastExit >= 1200)) {
-					await press(other);
+					trace.click('退出其他模式', await press(other));
 					exits++;
 					lastExit = Date.now();
 				} else if (!openMenus().length && !Array.from(document.querySelectorAll('[role="menu"][data-state="closed"],[role="listbox"][data-state="closed"]')).some(shown)) {
 					var more = findMoreTrigger();
 					if (more && moreOpens < 2 && (moreOpens === 0 || Date.now() - lastMoreOpen >= 1500)) {
-						await press(more);
+						trace.click('「更多」', await press(more));
 						moreOpens++;
 						lastMoreOpen = Date.now();
 					}
@@ -239,23 +238,6 @@ func ensureQianwenImageModeWithTimeout(s *cdp.Session, timeoutMs int) error {
 		}
 		return JSON.stringify({ ok: false, error: clicks ? '点击千问「AI生图」后模式未生效' : '未找到千问「AI生图」入口' });
 	})()`)
-	if err != nil {
-		return err
-	}
-	var res struct {
-		OK    bool   `json:"ok"`
-		Error string `json:"error"`
-	}
-	if err := cdp.ParseJSValue(out, &res); err != nil {
-		return err
-	}
-	if !res.OK {
-		if res.Error == "" {
-			res.Error = "模式未生效"
-		}
-		return fmt.Errorf("进入千问 AI生图模式: %s", res.Error)
-	}
-	return nil
 }
 
 // EnsureImageMode 确认千问处于「AI生图」模式；已激活时零点击直接返回。
@@ -281,8 +263,8 @@ func (Qianwen) SetOutputRatio(s *cdp.Session, ratio string) (bool, string) {
 	}
 	s.EnsureBase()
 	for attempt := 0; attempt < 2; attempt++ {
-		out, err := s.EvaluateAsync(`(async () => {
-		var want = String(` + string(arg) + ` || '').trim();
+		res, err := runSelectorAction(s, "设置千问输出比例", `(async () => {
+		var want = String(`+string(arg)+` || '').trim();
 		var wantAuto = /^(?:自动|自动比例|原比例|智能|智能比例)$/.test(want);
 		if (!wantAuto && !/^\d+:\d+$/.test(want)) return JSON.stringify({ ok: false, error: '比例格式应为 4:3' });
 		function shown(el) {
@@ -306,21 +288,21 @@ func (Qianwen) SetOutputRatio(s *cdp.Session, ratio string) (bool, string) {
 			return m ? m[1] : '';
 		}
 		function findShownControl() {
-			var all = Array.from(document.querySelectorAll('button,[role="button"]')).filter(function (el) {
+			var all = trace.filter('可见的比例控件', document, 'button,[role="button"]', function (el) {
 				return shown(el) && ratioOf(el) !== '';
 			});
 			if (!all.length) return null;
 			return all.find(function (el) { return el.getAttribute('aria-haspopup') === 'menu'; }) || all[0];
 		}
 		function findControl() {
-			var all = Array.from(document.querySelectorAll('button,[role="button"]')).filter(function (el) {
+			var all = trace.filter('可操作的比例入口', document, 'button,[role="button"]', function (el) {
 				return visible(el) && ratioOf(el) !== '';
 			});
 			if (!all.length) return null;
 			return all.find(function (el) { return el.getAttribute('aria-haspopup') === 'menu'; }) || all[0];
 		}
 		function findMenu() {
-			return Array.from(document.querySelectorAll('[role="menu"],[role="listbox"]')).find(function (m) {
+			return trace.find('比例菜单', document, '[role="menu"],[role="listbox"]', function (m) {
 				if (m.getAttribute('data-state') === 'closed') return false;
 				if (!visible(m)) return false;
 				var txt = norm(m.innerText);
@@ -333,11 +315,9 @@ func (Qianwen) SetOutputRatio(s *cdp.Session, ratio string) (bool, string) {
 		}
 		function findOption(menu) {
 			if (!menu) return null;
-			var roleItems = Array.from(menu.querySelectorAll('[role="menuitemcheckbox"],[role="menuitemradio"],[role="menuitem"],[role="option"]'));
-			var hit = roleItems.find(function (el) { return visible(el) && norm(el.innerText) === want; });
+			var hit = trace.find('目标比例', menu, '[role="menuitemcheckbox"],[role="menuitemradio"],[role="menuitem"],[role="option"]', function (el) { return visible(el) && norm(el.innerText) === want; });
 			if (hit) return hit;
-			var fallback = Array.from(menu.querySelectorAll('button,div'));
-			return fallback.find(function (el) {
+			return trace.find('备用比例选项', menu, 'button,div', function (el) {
 				return visible(el) && norm(el.innerText) === want && (el.tagName === 'BUTTON' || el.children.length <= 2);
 			}) || null;
 		}
@@ -450,7 +430,7 @@ func (Qianwen) SetOutputRatio(s *cdp.Session, ratio string) (bool, string) {
 					return JSON.stringify({ ok: true });
 				}
 				if (lastOpen === 0 || Date.now() - lastOpen >= 1000) {
-					if (!await press(ctrl)) {
+					if (!trace.click('比例入口', await press(ctrl))) {
 						if (!findShownControl()) {
 							await closeMenu(null, false);
 							return JSON.stringify({ ok: false, lostMode: true, error: '未找到千问比例入口' });
@@ -489,7 +469,7 @@ func (Qianwen) SetOutputRatio(s *cdp.Session, ratio string) (bool, string) {
 				await closeMenu(ctrl, false);
 				return JSON.stringify({ ok: false, error: '千问比例菜单没有 ' + want });
 			}
-			if (!await press(item)) {
+			if (!trace.click('目标比例', await press(item))) {
 				await closeMenu(ctrl, false);
 				lastError = '无法点击千问比例 ' + want;
 				continue;
@@ -513,14 +493,6 @@ func (Qianwen) SetOutputRatio(s *cdp.Session, ratio string) (bool, string) {
 		return JSON.stringify({ ok: false, error: lastError });
 	})()`)
 		if err != nil {
-			return false, err.Error()
-		}
-		var res struct {
-			OK       bool   `json:"ok"`
-			Error    string `json:"error"`
-			LostMode bool   `json:"lostMode"`
-		}
-		if err := cdp.ParseJSValue(out, &res); err != nil {
 			return false, err.Error()
 		}
 		if res.OK || !res.LostMode || attempt > 0 {

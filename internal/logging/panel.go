@@ -53,7 +53,14 @@ func entryDetail(line Line) string {
 	if run := strings.TrimSpace(line.RunID); run != "" {
 		parts = append(parts, "run_id="+run)
 	}
-	return strings.Join(parts, " · ")
+	summary := strings.Join(parts, " · ")
+	if detail := strings.TrimSpace(line.Detail); detail != "" {
+		if summary == "" {
+			return detail
+		}
+		return summary + "\n" + detail
+	}
+	return summary
 }
 
 var (
@@ -166,7 +173,7 @@ func CopyLine(entry Entry) string {
 		entry.Text,
 	}
 	if entry.Detail != "" {
-		parts = append(parts, entry.Detail)
+		parts = append(parts, cleanText(entry.Detail))
 	}
 	if entry.Elapsed > 0 {
 		parts = append(parts, entry.Elapsed.Round(time.Millisecond).String())

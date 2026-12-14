@@ -35,28 +35,18 @@ func doubaoPagePrelude() string {
 
 // ensureDoubaoImageMode 确认输入区处于「图像生成」模式；已选中时不点击。
 func ensureDoubaoImageMode(s *cdp.Session) error {
+	return ensureDoubaoImageModeWithTimeout(s, 0)
+}
+
+func ensureDoubaoImageModeWithTimeout(s *cdp.Session, timeoutMs int) error {
 	if s == nil {
 		return nil
 	}
 	s.EnsureBase()
-	out, err := s.EvaluateAsync(`(async () => {
-		` + doubaoPagePrelude() + `
-		return JSON.stringify(await window.__tulaiWashPage.ensureImageMode(document));
+	return requireSelectorAction(s, "进入豆包图像生成模式", `(async () => {
+		`+doubaoPagePrelude()+`
+		return window.__tulaiWashPage.ensureImageMode(document, null, `+fmt.Sprint(timeoutMs)+`, trace);
 	})()`)
-	if err != nil {
-		return err
-	}
-	var mode struct {
-		OK    bool   `json:"ok"`
-		Error string `json:"error"`
-	}
-	if err := cdp.ParseJSValue(out, &mode); err != nil {
-		return err
-	}
-	if !mode.OK {
-		return fmt.Errorf("进入豆包图像生成模式: %s", mode.Error)
-	}
-	return nil
 }
 
 // EnsureImageMode 确认豆包处于「图像生成」模式；已选中时零点击直接返回。
@@ -80,22 +70,14 @@ func (Doubao) SetOutputRatio(s *cdp.Session, ratio string) (bool, string) {
 	}
 	s.EnsureBase()
 	for attempt := 0; attempt < 2; attempt++ {
-		out, err := s.EvaluateAsync(`(async () => {
-			` + doubaoPagePrelude() + `
+		res, err := runSelectorAction(s, "设置豆包输出比例", `(async () => {
+			`+doubaoPagePrelude()+`
 			if (!window.__tulaiWashPage || typeof window.__tulaiWashPage.setOutputRatio !== 'function') {
-				return JSON.stringify({ ok: false, error: '页面脚本不支持原生比例' });
+				return { ok: false, error: '页面脚本不支持原生比例' };
 			}
-			return JSON.stringify(await window.__tulaiWashPage.setOutputRatio(document, ` + string(arg) + `));
+			return window.__tulaiWashPage.setOutputRatio(document, `+string(arg)+`, null, 0, trace);
 		})()`)
 		if err != nil {
-			return false, err.Error()
-		}
-		var res struct {
-			OK       bool   `json:"ok"`
-			Error    string `json:"error"`
-			LostMode bool   `json:"lostMode"`
-		}
-		if err := cdp.ParseJSValue(out, &res); err != nil {
 			return false, err.Error()
 		}
 		if res.OK || !res.LostMode || attempt > 0 {

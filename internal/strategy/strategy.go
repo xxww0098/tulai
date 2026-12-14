@@ -152,8 +152,7 @@ func (b base) uploadFiles(s *cdp.Session, files []string, qwenIntlWash bool) err
 			}
 		}
 	}
-	open := fmt.Sprintf(`window.tulaiOpenUpload ? tulaiOpenUpload(%t) : Promise.reject(new Error('上传脚本未注入'))`, qwenIntlWash)
-	if err := s.UploadFiles(open, files); err != nil {
+	if err := chooseUpload(s, files, qwenIntlWash); err != nil {
 		if qwenIntlWash && s.EvaluateBool(`!!window.__tulaiUploadDiagnostic?.includes('wash-upload-disabled')`) {
 			return errQwenIntlUploadDisabled
 		}
@@ -256,18 +255,18 @@ func (b base) fetchResultCandidates(s *cdp.Session, candidates ...string) ([]byt
 }
 
 func (base) fillAndVerifyComposer(s *cdp.Session, prompt string) error {
-	out, err := s.Evaluate(`window.tulaiMarkComposer ? tulaiMarkComposer() : false`)
+	found, err := runSelectorAction(s, "定位提示词输入框", `window.tulaiMarkComposer && tulaiMarkComposer(trace)
+		? {ok: true} : {error: '未找到可写入提示词的输入框'}`)
 	if err != nil {
 		return fmt.Errorf("定位输入框: %w", err)
 	}
-	var found bool
-	if err := cdp.ParseJSValue(out, &found); err != nil || !found {
+	if !found.OK {
 		return fmt.Errorf("未找到可写入提示词的输入框")
 	}
 	if err := s.InsertTextElement(`window.__tulaiComposer`, prompt); err != nil {
 		return fmt.Errorf("写入提示词: %w", err)
 	}
-	out, err = s.Evaluate(`window.tulaiReadComposer ? tulaiReadComposer(window.__tulaiComposer) : null`)
+	out, err := s.Evaluate(`window.tulaiReadComposer ? tulaiReadComposer(window.__tulaiComposer) : null`)
 	if err != nil {
 		return fmt.Errorf("校验提示词: %w", err)
 	}
@@ -324,13 +323,16 @@ func (b base) sendPromptWithPostInsertGuard(s *cdp.Session, prompt string, ensur
 		beforeChat = chatKey(s)
 	}
 	// 点击与确认之间出错时，不能靠重发判断平台是否已接受消息。
+	start := time.Now()
+	var trace selectorResult
 	uncertain := true
 	defer func() {
 		if sendErr != nil && uncertain {
 			sendErr = fmt.Errorf("%w: %w", ErrSubmissionUncertain, sendErr)
 		}
+		trace.log("定位发送按钮并确认发送", time.Since(start), sendErr)
 	}()
-	out, err := s.EvaluateAsync(`window.tulaiSendPrompt ? tulaiSendPrompt() : '{"error":"发送脚本未注入"}'`)
+	out, err := s.EvaluateAsync(selectorExpression(`window.tulaiSendPrompt ? tulaiSendPrompt(trace) : '{"error":"发送脚本未注入"}'`))
 	if err != nil {
 		return fmt.Errorf("点击发送: %w", err)
 	}
@@ -339,6 +341,7 @@ func (b base) sendPromptWithPostInsertGuard(s *cdp.Session, prompt string, ensur
 		Attempted  *bool    `json:"attempted"`
 		Error      string   `json:"error"`
 		Diagnostic []string `json:"diagnostic"`
+		Steps      []string `json:"steps"`
 		Chat       string   `json:"chat"`
 		Wrap       string   `json:"wrap"`
 	}
@@ -348,6 +351,7 @@ func (b base) sendPromptWithPostInsertGuard(s *cdp.Session, prompt string, ensur
 	if result.Attempted != nil && !*result.Attempted {
 		uncertain = false
 	}
+	trace = selectorResult{OK: result.Sent, Error: result.Error, Steps: result.Steps}
 	if isQwen && result.Sent {
 		chat := result.Chat
 		if chat == "" {
