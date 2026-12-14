@@ -362,6 +362,15 @@ globalThis.TULAIPage = (function () {
     return menus
   }
 
+  // 同一个技能在不同版本的入口和已选标签上可能异名，只接受完整名称。
+  const IMAGE_SKILL_NAMES = ['图像生成', '图片生成']
+  const IMAGE_SKILL_LABELS = '「' + IMAGE_SKILL_NAMES.join('」或「') + '」'
+
+  function imageSkillName(el) {
+    const text = String(el.innerText || '').trim()
+    return IMAGE_SKILL_NAMES.find(function (name) { return text === name })
+  }
+
   function imageModeControl(doc, trace) {
     const scope = skillToolbarScope(doc) || imageModeScope(doc)
     const buttonSel = '[data-testid="skill_bar_button_3"],[data-skill-id="skill_bar_button_3"]'
@@ -370,21 +379,21 @@ globalThis.TULAIPage = (function () {
     const bars = all(scope, '[data-testid="guidance-skill-bar"]', trace, '技能栏')
     for (let i = 0; i < bars.length; i++) {
       const btn = findControl(bars[i], 'button', function (el) {
-        return enabled(el) && exactText(el, '图像生成')
-      }, trace, '技能栏文字「图像生成」')
+        return enabled(el) && imageSkillName(el)
+      }, trace, '技能栏文字' + IMAGE_SKILL_LABELS)
       if (btn) return btn
     }
     const item = findControl(scope, '[data-component-type="skill-item"]', function (el) {
-      return enabled(el) && exactText(el, '图像生成')
-    }, trace, '技能项文字「图像生成」')
+      return enabled(el) && imageSkillName(el)
+    }, trace, '技能项文字' + IMAGE_SKILL_LABELS)
     if (item) return item
     if (scope && hasSiblingSkillButton(scope, null)) {
       const btn = findControl(scope, 'button,[role="button"]', function (el) {
-        return enabled(el) && exactText(el, '图像生成') && !closest(el, '[data-testid="skill_input_exit_button"]')
-      }, trace, '同组按钮文字「图像生成」')
+        return enabled(el) && imageSkillName(el) && !closest(el, '[data-testid="skill_input_exit_button"]')
+      }, trace, '同组按钮文字' + IMAGE_SKILL_LABELS)
       if (btn) return btn
     } else if (trace && scope) {
-      trace.note('同组按钮文字「图像生成」', '缺少相邻技能按钮，已跳过')
+      trace.note('同组按钮文字' + IMAGE_SKILL_LABELS, '缺少相邻技能按钮，已跳过')
     }
     const menus = openSkillPopups(doc, trace)
     for (let i = 0; i < menus.length; i++) {
@@ -392,13 +401,13 @@ globalThis.TULAIPage = (function () {
       if (byId) return byId
       const entry = findControl(menus[i], 'button,[role="menuitem"],[role="option"],[data-component-type="skill-item"],div,span', function (el) {
         if (!enabled(el)) return false
-        if (exactText(el, '图像生成')) {
+        if (imageSkillName(el)) {
           if ((el.tagName === 'DIV' || el.tagName === 'SPAN') && (!el.getAttribute || !el.getAttribute('role')) && el.children && el.children.length > 2) return false
           return true
         }
         return !!(el.matches && el.matches('button,[role="menuitem"],[role="option"],[data-component-type="skill-item"]')) &&
-          all(el, 'span,div,p').some(function (child) { return visible(child) && exactText(child, '图像生成') })
-      }, trace, '菜单文字「图像生成」')
+          all(el, 'span,div,p').some(function (child) { return visible(child) && imageSkillName(child) })
+      }, trace, '菜单文字' + IMAGE_SKILL_LABELS)
       if (entry) return entry
     }
     return null
@@ -408,19 +417,23 @@ globalThis.TULAIPage = (function () {
     const scope = imageModeScope(doc, trace)
     const comp = composer(doc)
     // 2026-11 起已选技能在输入区挂固定 testid 的退出按钮，文本就是技能名。
-    if (findControl(scope, '[data-testid="skill_input_exit_button"]', function (el) {
-      return visible(el) && exactText(el, '图像生成')
-    }, trace, '确认已选技能「图像生成」')) return true
+    const selected = findControl(scope, '[data-testid="skill_input_exit_button"]', function (el) {
+      return visible(el) && imageSkillName(el)
+    }, trace, '确认已选技能' + IMAGE_SKILL_LABELS)
+    if (selected) {
+      if (trace) trace.note('已选技能', imageSkillName(selected))
+      return true
+    }
     if (ratioControlShown(doc, trace)) return true
     return !!findControl(scope, 'button,[role="button"],span,div', function (el) {
-      if (!visible(el) || !exactText(el, '图像生成')) return false
+      if (!visible(el) || !imageSkillName(el)) return false
       if (el.getAttribute('aria-pressed') === 'true' || el.getAttribute('aria-checked') === 'true' || el.getAttribute('aria-selected') === 'true') return true
       // 未选中的工具栏按钮及其内外包裹层绝不可误判为已进入图像模式，即使 DOM 类名变动或兄弟技能尚未水合。
       if (closest(el, 'button,[role="button"],[role="menuitem"],[role="option"],[role="menu"],[role="listbox"]')) return false
       if (all(el, 'button,[role="button"],[role="menuitem"],[role="option"]').length > 0) return false
       // 普通工具栏始终有同名入口，只有输入区里的已选模式标签才算切换成功。
       return !inSkillToolbar(el, comp)
-    }, trace, '确认「图像生成」选中状态或标签')
+    }, trace, '确认' + IMAGE_SKILL_LABELS + '选中状态或标签')
   }
 
   // 2026-11 实测：冷加载页面点击「图像生成」后，输入区要 2 秒多才重绘出已选标签；
@@ -466,6 +479,7 @@ globalThis.TULAIPage = (function () {
   async function ensureImageMode(doc, cancelled, timeoutMs, trace) {
     const deadline = Date.now() + (timeoutMs > 0 ? timeoutMs : 12000)
     let clicks = 0
+    let clickedLabel = ''
     let lastClick = 0
     let moreClicks = 0
     let lastMoreClick = 0
@@ -487,7 +501,9 @@ globalThis.TULAIPage = (function () {
       }
       const control = imageModeControl(doc, trace)
       if (control && enabled(control) && clicks < 3 && (clicks === 0 || Date.now() - lastClick >= 2800)) {
-        if (!await pressMenuControl(control, trace, '「图像生成」')) return { error: '无法点击「图像生成」，未开始任务', code: 'E_SELECTOR_MISS' }
+        const name = imageSkillName(control)
+        clickedLabel = name ? '「' + name + '」' : IMAGE_SKILL_LABELS
+        if (!await pressMenuControl(control, trace, clickedLabel)) return { error: '无法点击' + clickedLabel + '，未开始任务', code: 'E_SELECTOR_MISS' }
         clicks++
         lastClick = Date.now()
       } else if (!control) {
@@ -520,7 +536,7 @@ globalThis.TULAIPage = (function () {
     if (!clicks && !all(doc, '[data-testid="chat_header_avatar_button"]').some(visible) && hasVisibleLoginButton(doc)) {
       return { error: '请先登录平台账号', code: 'E_NOT_LOGGED_IN' }
     }
-    return { error: clicks ? '点击「图像生成」后模式未生效，未开始任务' : '未找到「图像生成」入口，未开始任务', code: 'E_SELECTOR_MISS' }
+    return { error: clicks ? '点击' + clickedLabel + '后模式未生效，未开始任务' : '未找到「图像生成」入口，未开始任务', code: 'E_SELECTOR_MISS' }
   }
 
   // 图像模式的「比例」入口（触发按钮文本形如「自动比例」「比例 自动」「比例 4:3」「3:4」）。

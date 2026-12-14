@@ -370,13 +370,47 @@ async function testImageMode() {
   assert.strictEqual(Page.imageModeActive(exitChip.doc), true, '退出按钮代表图像模式已选中')
   assert.strictEqual((await Page.ensureImageMode(exitChip.doc, null, 250)).ok, true, '已有退出按钮时不再点击入口')
 
+  // 2026-12 实测：入口仍为 skill_bar_button_3，选中后显示「图片生成」，没有比例按钮。
+  const renamed = surface()
+  const input = renamed.box.parentElement
+  const renamedBtn = input.append(new El('button', { 'data-testid': 'skill_bar_button_3' })).addText('图片生成')
+  const hiddenChip = input.append(new El('div', { 'data-testid': 'skill_input_exit_button' })).addText('图片生成')
+  hiddenChip.display = 'none'
+  const activeChip = input.append(new El('div', { 'data-testid': 'skill_input_exit_button' })).addText('视频生成')
+  assert.strictEqual(Page.imageModeActive(renamed.doc), false, '隐藏的标签、未点击的入口和其他技能均不算已选中')
+  activeChip.innerText = '图片生成教程'
+  assert.strictEqual(Page.imageModeActive(renamed.doc), false, '技能名称必须完整匹配')
+  renamedBtn.click = function () {
+    renamedBtn.clicked = (renamedBtn.clicked || 0) + 1
+    renamedBtn.isConnected = false
+    activeChip.innerText = '图片生成'
+  }
+  const renamedTrace = traceScript.runInThisContext()
+  assert.strictEqual((await Page.ensureImageMode(renamed.doc, null, 500, renamedTrace)).ok, true, '新版图片生成标签应确认切换成功')
+  assert.strictEqual((await Page.ensureImageMode(renamed.doc, null, 250)).already, true)
+  assert.strictEqual(renamedBtn.clicked, 1)
+  assert.match(renamedTrace.lines().join('\n'), /点击「图片生成」.*已执行/)
+  assert.match(renamedTrace.lines().join('\n'), /skill_input_exit_button.*2 个候选，命中/)
+  assert.match(renamedTrace.lines().join('\n'), /已选技能 → 图片生成/)
+  assert.doesNotMatch(renamedTrace.lines().join('\n'), /图片生成教程|视频生成/)
+
+  // 按钮没有固定标识时，入口和已选标签也可能使用不同版本的文案。
+  const mixed = surface()
+  const mixedBar = mixed.box.parentElement.append(new El('div', { 'data-testid': 'guidance-skill-bar' }))
+  const mixedEntry = mixedBar.append(new El('button')).addText('图片生成')
+  mixedEntry.click = function () {
+    mixed.box.parentElement.append(new El('span')).addText('图像生成')
+  }
+  assert.strictEqual(Page.imageModeActive(mixed.doc), false)
+  assert.strictEqual((await Page.ensureImageMode(mixed.doc, null, 500)).ok, true, '新文案技能栏应能进入旧文案的图像模式')
+
   // 「更多」折叠菜单与技能栏文本按钮，以及游客态无入口的未登录归类。
   const overflow = surface()
   const moreBtn = overflow.box.parentElement.append(new El('button', { 'data-testid': 'skill_bar_button_more' })).addText('更多')
   moreBtn.click = function () {
     moreBtn.clicked = (moreBtn.clicked || 0) + 1
     const menu = overflow.doc.body.append(new El('div', { role: 'menu', 'data-state': 'open' }))
-    const entry = menu.append(new El('div', { role: 'menuitem' })).addText('图像生成')
+    const entry = menu.append(new El('div', { role: 'menuitem' })).addText('图片生成')
     entry.click = function () {
       entry.clicked = (entry.clicked || 0) + 1
       overflow.box.parentElement.append(new El('div', { 'data-testid': 'skill_input_exit_button' })).addText('图像生成')
