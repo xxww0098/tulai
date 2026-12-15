@@ -949,7 +949,11 @@ describe("DedupPage", () => {
     expect(dedupQueue.parentElement).toHaveClass("flex-col");
     expect(dedupQueue.parentElement).not.toHaveClass("flex-row");
 
-    // Level pills
+    // Level pills ordered from lightest cleanup (宽松) to heaviest (同场景)
+    expect(screen.getByTestId("dedup-level-0")).toHaveTextContent("宽松");
+    expect(screen.getByTestId("dedup-level-1")).toHaveTextContent("均衡 (推荐)");
+    expect(screen.getByTestId("dedup-level-2")).toHaveTextContent("严格");
+    expect(screen.getByTestId("dedup-level-3")).toHaveTextContent("同场景");
     fireEvent.click(screen.getByTestId("dedup-level-0"));
     expect(mockDedup.dedupSetLevel).toHaveBeenCalledWith(0);
     fireEvent.click(screen.getByTestId("dedup-level-3"));

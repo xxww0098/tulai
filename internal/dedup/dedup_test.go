@@ -6,9 +6,11 @@ import (
 	"image/color"
 	"image/draw"
 	"image/png"
+	"math"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 
 	xdraw "golang.org/x/image/draw"
@@ -702,5 +704,237 @@ func TestRunSceneGroupsReshots(t *testing.T) {
 		if sig.scene != nil {
 			t.Fatalf("%s 分完组还留着角点", sig.Path)
 		}
+		if sig.visual != nil {
+			t.Fatalf("%s 分完组还留着视觉指纹", sig.Path)
+		}
+	}
+}
+
+func TestVisualFeaturesFastPathsMatchGeneric(t *testing.T) {
+	const w, h = 97, 83
+	rgba := image.NewRGBA(image.Rect(3, 5, 3+w, 5+h))
+	nrgba := image.NewNRGBA(image.Rect(0, 0, w, h))
+	gray := image.NewGray(image.Rect(0, 0, w, h))
+	ycbcr := image.NewYCbCr(image.Rect(0, 0, w, h), image.YCbCrSubsampleRatio420)
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			r := uint8((x*7 + y*13) % 256)
+			g := uint8((x*11 + y*5) % 256)
+			b := uint8((x*3 + y*19) % 256)
+			a := uint8(120 + (x+y)%136)
+			rgba.SetRGBA(x+3, y+5, color.RGBA{R: r / 2, G: g / 2, B: b / 2, A: 200})
+			nrgba.SetNRGBA(x, y, color.NRGBA{R: r, G: g, B: b, A: a})
+			gray.SetGray(x, y, color.Gray{Y: uint8((int(r) + int(g) + int(b)) / 3)})
+			yy, cb, cr := color.RGBToYCbCr(r, g, b)
+			ycbcr.Y[ycbcr.YOffset(x, y)] = yy
+			ci := ycbcr.COffset(x, y)
+			ycbcr.Cb[ci] = cb
+			ycbcr.Cr[ci] = cr
+		}
+	}
+	for _, tc := range []struct {
+		name string
+		img  image.Image
+	}{
+		{"RGBA", rgba},
+		{"NRGBA", nrgba},
+		{"Gray", gray},
+		{"YCbCr", ycbcr},
+	} {
+		var fastBuf, slowBuf [visualSampleSide * visualSampleSide * 3]uint8
+		sampleRGB48(tc.img, &fastBuf)
+		sampleRGB48(genericImage{tc.img}, &slowBuf)
+		if fastBuf != slowBuf {
+			t.Fatalf("%s sampleRGB48 fast path mismatch", tc.name)
+		}
+		fastSig := visualFeatures(tc.img)
+		slowSig := visualFeatures(genericImage{tc.img})
+		if !reflect.DeepEqual(fastSig, slowSig) {
+			t.Fatalf("%s visualFeatures fast path mismatch", tc.name)
+		}
+	}
+	if got := visualFeatures(image.NewRGBA(image.Rect(0, 0, 12, 64))); got != nil {
+		t.Fatalf("too-small image should return nil visualFeatures, got %+v", got)
+	}
+}
+
+// vaseFlowerImage 画一幅带背景窗光、花瓶和花朵的合成构图，seed 控制花瓣位置与明暗纹理扰动，模拟 AI 裂变变体。
+func vaseFlowerImage(w, h int, variant int) *image.RGBA {
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	shiftX := float64(variant) * 0.025
+	for y := 0; y < h; y++ {
+		fy := float64(y) / float64(h)
+		for x := 0; x < w; x++ {
+			fx := float64(x) / float64(w)
+			// 暖米色背景 + 左侧略暗、右侧窗光
+			bg := 208.0 + 30.0*fx - 18.0*fy
+			if variant != 0 {
+				bg += 14.0*math.Sin(fx*10.0+float64(variant)) - 10.0*fy
+			}
+			r, g, b := bg, bg-10, bg-28
+
+			// 底部深橄榄花瓶
+			dxV := (fx - (0.50 + shiftX*0.3)) / 0.14
+			dyV := (fy - 0.78) / 0.20
+			if dxV*dxV+dyV*dyV < 1.0 {
+				sh := 0.75 + 0.25*math.Sin(fx*40)
+				r, g, b = 88*sh, 78*sh, 46*sh
+			}
+
+			// 中下部深绿枝叶
+			dxL := (fx - (0.50 + shiftX*0.4)) / 0.26
+			dyL := (fy - 0.48) / 0.18
+			if dxL*dxL+dyL*dyL < 1.0 {
+				r, g, b = 62, 84, 42
+			}
+
+			// 上中部橙黄花朵群（不同 variant 微调花朵位置与数量，造成 pHash 显著变化但构图配色一致）
+			blossoms := [][3]float64{
+				{0.34 + shiftX, 0.28, 0.085},
+				{0.48 - shiftX*0.5, 0.20 + float64(variant)*0.015, 0.095},
+				{0.64 + shiftX*0.5, 0.29, 0.085},
+				{0.42 + shiftX*0.7, 0.38, 0.080},
+				{0.58 - shiftX*0.7, 0.37, 0.082},
+			}
+			for k, c := range blossoms {
+				dx := fx - c[0]
+				dy := fy - c[1]
+				if dx*dx+dy*dy < c[2]*c[2] {
+					tone := 1.0 - 0.12*float64((k+variant)%3)
+					r, g, b = 238*tone, 146*tone, 52*tone
+				}
+			}
+
+			clamp := func(v float64) uint8 {
+				return uint8(max(0, min(255, int(math.Round(v)))))
+			}
+			img.SetRGBA(x, y, color.RGBA{R: clamp(r), G: clamp(g), B: clamp(b), A: 255})
+		}
+	}
+	return img
+}
+
+func mirrorHorizontal(src *image.RGBA) *image.RGBA {
+	b := src.Bounds()
+	w, h := b.Dx(), b.Dy()
+	out := image.NewRGBA(image.Rect(0, 0, w, h))
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			out.SetRGBA(w-1-x, y, src.RGBAAt(b.Min.X+x, b.Min.Y+y))
+		}
+	}
+	return out
+}
+
+func TestVisualMatchDetectsAIVariantsAndMirrors(t *testing.T) {
+	origImg := vaseFlowerImage(240, 240, 0)
+	varImg := vaseFlowerImage(240, 240, 1)
+	mirImg := mirrorHorizontal(origImg)
+	cropImg := reshoot(origImg, image.Rect(12, 12, 228, 228), 220)
+
+	orig := HashImage(origImg)
+	variant := HashImage(varImg)
+	mirrored := HashImage(mirImg)
+	cropped := HashImage(cropImg)
+
+	// 宽松档（只靠 pHash+8x8 布局）放行结构微调与水平镜像，只清理同图
+	loose := Options{MaxDistance: 6}
+	if Similar(orig, mirrored, loose) {
+		t.Fatal("前提不成立：水平镜像在仅同图档不应匹配")
+	}
+
+	balanced := Options{MaxDistance: 12, Visual: VisualBalanced}
+	strict := Options{MaxDistance: 12, Visual: VisualStrict}
+
+	if !Similar(orig, mirrored, balanced) || !Similar(mirrored, orig, balanced) {
+		t.Fatal("均衡档应双向识别水平镜像变体")
+	}
+	if !Similar(orig, cropped, balanced) || !Similar(cropped, orig, balanced) {
+		t.Fatal("均衡档应双向识别轻微裁剪变体")
+	}
+	if !Similar(orig, variant, strict) || !Similar(variant, orig, strict) {
+		t.Fatalf("严格档应无需角点即双向识别同构图重绘变体（pHash 差 %d 位）", Hamming(orig.Hash, variant.Hash))
+	}
+}
+
+func TestVisualMatchRejectsAdversarialNegatives(t *testing.T) {
+	balanced := Options{MaxDistance: 12, Visual: VisualBalanced}
+	strict := Options{MaxDistance: 12, Visual: VisualStrict}
+	scene := Options{MaxDistance: 12, Visual: VisualStrict, Scene: true}
+
+	red := HashImage(shapeOnWhite(300, 400, color.RGBA{R: 200, G: 30, B: 30, A: 255}, false))
+	blue := HashImage(shapeOnWhite(300, 400, color.RGBA{R: 30, G: 60, B: 200, A: 255}, false))
+	for _, opts := range []Options{balanced, strict, scene} {
+		if Similar(red, blue, opts) {
+			t.Fatalf("同款不同色在 %+v 下不应判重复", opts)
+		}
+	}
+
+	base := sceneImage(450, 600, 1)
+	other := sceneImage(450, 600, 2)
+	if Similar(HashImage(base), HashImage(other), scene) {
+		t.Fatal("不同随机场景不应判重复")
+	}
+
+	// 同背景框架配不同中心主体
+	tplA, tplB := sceneImage(450, 600, 3), sceneImage(450, 600, 3)
+	draw.Draw(tplA, image.Rect(125, 165, 325, 435), sceneImage(200, 270, 4), image.Point{}, draw.Src)
+	draw.Draw(tplB, image.Rect(125, 165, 325, 435), sceneImage(200, 270, 5), image.Point{}, draw.Src)
+	if Similar(HashImage(tplA), HashImage(tplB), scene) {
+		t.Fatal("同框不同主体不应判重复")
+	}
+
+	// 红蓝通道互换
+	swapped := image.NewRGBA(base.Bounds())
+	for i := 0; i < len(base.Pix); i += 4 {
+		swapped.Pix[i], swapped.Pix[i+1], swapped.Pix[i+2], swapped.Pix[i+3] = base.Pix[i+2], base.Pix[i+1], base.Pix[i], 255
+	}
+	if Similar(HashImage(base), HashImage(swapped), scene) {
+		t.Fatal("红蓝互换构图不应判重复")
+	}
+
+	// 纯白 vs 纯黑、极端宽高比
+	white := HashImage(image.NewRGBA(image.Rect(0, 0, 200, 200)))
+	black := HashImage(shapeOnWhite(200, 200, color.RGBA{R: 255, G: 255, B: 255, A: 255}, false))
+	if Similar(white, black, scene) {
+		t.Fatal("纯黑图与白底图不应判重复")
+	}
+	// 拉伸后的 1:2 与 2:1 图只测试 visualMatch 的宽高比保护（绕过拉伸不变的 pHash）
+	tall := HashImage(vaseFlowerImage(200, 400, 0))
+	wide := HashImage(vaseFlowerImage(400, 200, 0))
+	if Similar(tall, wide, Options{MaxDistance: 0, Visual: VisualStrict, Scene: true}) {
+		t.Fatal("宽高比差异过大（1:2 vs 2:1）不应通过视觉近似匹配")
+	}
+}
+
+func TestGroupIntoMedoidPreventsFragmentationAndChaining(t *testing.T) {
+	// 中心图(index=0, Bytes=100) 与 4 张单比特变体都差 1 位；其中 index=1 文件最大(Bytes=500)但与 index=2..4 差 2 位。
+	// 旧的按 Bytes 降序星心会把 index=1 选作保留并拆散其余节点；Medoid 应聚成 1 组并仍保留最大文件的 index=1。
+	sigs := []Signature{
+		{Path: "/x/center.png", Width: 800, Height: 800, Bytes: 100, Pixels: "c", Hash: 0b0000},
+		{Path: "/x/edge_big.png", Width: 800, Height: 800, Bytes: 500, Pixels: "e1", Hash: 0b0001},
+		{Path: "/x/edge2.png", Width: 800, Height: 800, Bytes: 120, Pixels: "e2", Hash: 0b0010},
+		{Path: "/x/edge3.png", Width: 800, Height: 800, Bytes: 110, Pixels: "e3", Hash: 0b0100},
+		{Path: "/x/edge4.png", Width: 800, Height: 800, Bytes: 105, Pixels: "e4", Hash: 0b1000},
+	}
+	groups := GroupInto(sigs, Options{MaxDistance: 1, Visual: VisualBalanced})
+	if len(groups) != 1 {
+		t.Fatalf("Medoid 分组数 = %d, want 1: %+v", len(groups), groups)
+	}
+	if groups[0].Keep != 1 || len(groups[0].Dups) != 4 {
+		t.Fatalf("分组 = %+v, want 保留最大字节 index=1 且包含其余 4 张", groups[0])
+	}
+
+	// 验证不会传递塌缩：链路 A(0) - B(1) - C(3) - D(7) - E(15)，MaxDistance=1
+	chain := []Signature{
+		{Path: "/x/a.png", Width: 800, Height: 800, Bytes: 500, Pixels: "a", Hash: 0b0000},
+		{Path: "/x/b.png", Width: 800, Height: 800, Bytes: 400, Pixels: "b", Hash: 0b0001},
+		{Path: "/x/c.png", Width: 800, Height: 800, Bytes: 300, Pixels: "c", Hash: 0b0011},
+		{Path: "/x/d.png", Width: 800, Height: 800, Bytes: 200, Pixels: "d", Hash: 0b0111},
+		{Path: "/x/e.png", Width: 800, Height: 800, Bytes: 100, Pixels: "e", Hash: 0b1111},
+	}
+	chainGroups := GroupInto(chain, Options{MaxDistance: 1, Visual: VisualBalanced})
+	if len(chainGroups) < 2 {
+		t.Fatalf("链路不应传递塌缩成 1 组: %+v", chainGroups)
 	}
 }

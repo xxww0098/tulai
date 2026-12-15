@@ -27,7 +27,7 @@ Codebase footprint after Wave 6 (`10ce5cf`, tracked `.go`, `.ts`, `.tsx`, `.js`,
 | `internal/prompts` | 2 / 454 | 1 / 182 | `prompts.go` | User prompt templates & structured prompt parsing |
 | `internal/imageedit` | 6 / 1,214 | 3 / 478 | `processor.go` | Pure Go image crop, resize, rotate, color/blur adjustments, AVIF/WebP/PNG/JPEG encode |
 | `internal/images` | 2 / 757 | 2 / 404 | `watermark.go` (660) | Output validation, safe non-overwriting saves, watermark detection/removal |
-| `internal/dedup` | 1 / 888 | 1 / 472 | `dedup.go` (888) | Perceptual-hash (pHash) visual similarity grouping & highest-res export |
+| `internal/dedup` | 3 | 1 | `dedup.go`, `visual.go`, `scene.go` | Perceptual-hash (pHash), multi-scale OKLab/structure visual matcher, Harris+BRIEF+RANSAC same-scene matcher, medoid clustering & highest-res export |
 | `internal/mcpserver` | 5 / 1049 | 1 / 381 | `jobs.go` (415), `tools.go` (227) | Loopback-only MCP Streamable HTTP service (`modelcontextprotocol/go-sdk`) with Bearer token auth, reference image staging (paths or base64, ≤6 × 20 MiB) and a FIFO job queue; execution goes through the `Runner` interface implemented by `internal/ui/mcp_ops.go`, so it imports only `images` and `logging` (leaf rule in `TestPackageDependencyBoundaries`) |
 | `internal/rename` | 10 / 861 | 4 / 551 | — | 5-mode batch file renaming (find/replace, insert, sequence, line-edit, AI naming) + conflict check + undo |
 | `internal/store` | 4 / 1,680 | 11 / 1,553 | `store.go` (1,026), `session.go` (315), `output_caps.go` (318) | Forward-only SQLite config & session persistence (`modernc.org/sqlite`, `sync.Mutex`), canonical `<key>_<id>` settings, `SessionPageKey`, account quota/health/output-caps |

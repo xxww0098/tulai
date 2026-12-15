@@ -18,9 +18,9 @@ import { Core, Dedup, invokeIpc, useFileDrop } from "@/lib/ipc";
 import { useDedup, usePageLoading, type DedupStateDTO } from "@/store";
 
 const LEVEL_TABS = [
-  { value: 0, label: "严格" },
+  { value: 0, label: "宽松" },
   { value: 1, label: "均衡 (推荐)" },
-  { value: 2, label: "宽松" },
+  { value: 2, label: "严格" },
   { value: 3, label: "同场景" },
 ];
 

@@ -14,14 +14,14 @@ import (
 )
 
 const (
-	dedupStrict = iota
+	dedupLoose = iota
 	dedupStandard
-	dedupLoose
+	dedupStrict
 	dedupScene
 )
 
-// 同场景档在宽松档的基础上再加角点判定。
-var dedupLevelDistance = [...]int{3, 6, 12, 12}
+// 宽松（仅同图）、均衡（高置信 AI 变体）、严格（深度 AI 变体/光影与稀疏构图）、同场景（严格 + 局部角点重拍）。
+var dedupLevelDistance = [...]int{6, 12, 12, 12}
 
 const dedupDefaultLevel = dedupStandard
 
@@ -52,23 +52,32 @@ func (a *App) dedupThreshold() int {
 }
 
 func (a *App) dedupOptions() dedup.Options {
+	level := clampInt(a.dedup.level, 0, len(dedupLevelDistance)-1)
+	visual := dedup.VisualOff
+	switch level {
+	case dedupStandard:
+		visual = dedup.VisualBalanced
+	case dedupStrict, dedupScene:
+		visual = dedup.VisualStrict
+	}
 	return dedup.Options{
 		MaxDistance:     a.dedupThreshold(),
 		IgnoreFlatColor: a.dedup.flatColorOK,
-		Scene:           clampInt(a.dedup.level, 0, len(dedupLevelDistance)-1) == dedupScene,
+		Visual:          visual,
+		Scene:           level == dedupScene,
 	}
 }
 
 func dedupLevelHint(level int) string {
 	switch clampInt(level, 0, len(dedupLevelDistance)-1) {
-	case dedupStrict:
-		return "只去几乎一样的图：同一张图重存、缩放、换了编码。"
 	case dedupLoose:
-		return "更松：轻微裁剪、换了角标的也算同一张，同款不同图也可能并到一组。"
+		return "放行最宽：只清理几乎一样的同一张图（重存、缩放、换编码、轻微压暗），相似变体尽量保留。"
+	case dedupStrict:
+		return "严格控重：强力清理 AI 多轮重绘、光影变化与稀疏剪影同构图，适合批量生图去重，速度较快。"
 	case dedupScene:
-		return "宽松档之外，同一场景换角度、远近、取景拍的也算重复。比其他档慢，适合连拍和同场景多张。"
+		return "严格档之外，再通过局部角点对齐认出同一场景换角度、远近、取景拍的重拍图。比其他档慢，适合连拍与实拍。"
 	default:
-		return "默认。同一张图重存、缩放、轻微裁剪都算重复。"
+		return "推荐。清理同一张图以及构图、配色高度一致的 AI 微调/水平镜像变体，区分同款不同色与不同主体。"
 	}
 }
 
@@ -159,8 +168,8 @@ func (a *App) dedupStart() {
 	a.dedup.report = dedup.Report{}
 	a.dedup.scanned = 0
 	a.dedup.total = len(paths)
-	logging.Log.Info("开始去重：%d 张，阈值 %d，纯色底也算重复=%v，同场景=%v，输出 %s",
-		len(paths), opts.MaxDistance, opts.IgnoreFlatColor, opts.Scene, out)
+	logging.Log.Info("开始去重：%d 张，阈值 %d，纯色底也算重复=%v，视觉近似=%v，同场景=%v，输出 %s",
+		len(paths), opts.MaxDistance, opts.IgnoreFlatColor, opts.Visual, opts.Scene, out)
 	a.emit("dedup")
 	if !a.hasWindow() {
 		rep, err := dedup.Run(paths, out, opts, nil)

@@ -81,7 +81,21 @@ type Signature struct {
 	Layout []uint8
 	// scene 是同场景判定用的角点，只有 Options.Scene 时 Run 才算，分完组就丢掉。
 	scene *sceneSig
+	// visual 是多尺度 OKLab 色彩与结构指纹，用于宽松档和同场景档识别 AI 裂变/微调变体，分完组就丢掉。
+	visual *visualSig
 }
+
+// VisualMode 控制多尺度 OKLab 视觉近似匹配的力度。
+type VisualMode int
+
+const (
+	// VisualOff 关闭视觉近似，仅按像素摘要与 pHash+8×8 色块判重（宽松/仅同图档）。
+	VisualOff VisualMode = iota
+	// VisualBalanced 均衡视觉近似：识别高置信同构图 AI 微调与水平镜像变体。
+	VisualBalanced
+	// VisualStrict 严格视觉近似：覆盖更宽的 AI 多轮重绘、光影变化与稀疏剪影同构图。
+	VisualStrict
+)
 
 // Options 是一次去重的口径。
 type Options struct {
@@ -89,8 +103,17 @@ type Options struct {
 	MaxDistance int
 	// IgnoreFlatColor 关掉平坦图的配色护栏：纯白底和纯黑底也会判成同一张。
 	IgnoreFlatColor bool
-	// Scene 打开同场景判定：同一场景换角度、远近、取景拍的图也算重复。
+	// Visual 控制多尺度 OKLab 与结构近似判定，能认出 AI 重绘/微调变体和水平镜像，仍拦下同款不同色或换主体图。
+	Visual VisualMode
+	// Scene 打开同场景判定：在 VisualStrict 之上再用局部角点对齐认同一场景不同取景。
 	Scene bool
+}
+
+func effectiveVisual(opts Options) VisualMode {
+	if opts.Scene && opts.Visual < VisualStrict {
+		return VisualStrict
+	}
+	return opts.Visual
 }
 
 // Pixels 一张图的像素数，挑保留哪张时先比它。
@@ -119,13 +142,14 @@ func hashFile(path string, scene bool) (Signature, error) {
 	return sig, nil
 }
 
-// HashImage 直接对已解码的图像计算感知哈希、平均色、色块布局与平坦度，不读盘也不算整图像素 SHA-256。
+// HashImage 直接对已解码的图像计算感知哈希、平均色、色块布局、视觉指纹与平坦度，不读盘也不算整图像素 SHA-256。
 func HashImage(img image.Image) Signature {
 	sig := PerceptualHashImage(img)
 	if img == nil {
 		return sig
 	}
 	sig.MeanR, sig.MeanG, sig.MeanB, sig.Layout = colorStats(img)
+	sig.visual = visualFeatures(img)
 	return sig
 }
 
@@ -669,22 +693,39 @@ func Hamming(a, b uint64) int {
 // 其余情况 pHash 够近之后还要比色块布局：pHash 只看灰度轮廓，
 // 同样白底、同样位置的蓝色圆和黄色六边形可能只差几位。
 //
-// 都不算时，opts.Scene 再按局部角点判一次是不是同一场景。
+// 打开 opts.Visual 或 opts.Scene 时再比多尺度 OKLab 色彩与结构指纹；
+// 仍不算时，opts.Scene 再按局部角点判一次是不是同一场景。
 func Similar(a, b Signature, opts Options) bool {
+	ok, _ := pairMatch(a, b, opts)
+	return ok
+}
+
+// pairMatch 是判重单一真源，返回是否重复及用于聚类排序的相似度权重。
+func pairMatch(a, b Signature, opts Options) (bool, float64) {
 	if a.Pixels != "" && a.Pixels == b.Pixels {
-		return true
+		return true, 2.0
 	}
-	if opts.MaxDistance > 0 && Hamming(a.Hash, b.Hash) <= opts.MaxDistance {
-		if a.Flat && b.Flat {
-			if opts.IgnoreFlatColor || colorGap(a, b) <= flatColorGap {
-				return true
+	if opts.MaxDistance > 0 {
+		if d := Hamming(a.Hash, b.Hash); d <= opts.MaxDistance {
+			if a.Flat && b.Flat {
+				if opts.IgnoreFlatColor || colorGap(a, b) <= flatColorGap {
+					return true, 1.5 - float64(d)/100.0
+				}
+			} else if !layoutDiffers(a.Layout, b.Layout) {
+				return true, 1.5 - float64(d)/100.0
 			}
-		} else if !layoutDiffers(a.Layout, b.Layout) {
-			return true
+		}
+	}
+	if vm := effectiveVisual(opts); vm != VisualOff {
+		if ok, sc := visualMatch(a, b, vm >= VisualStrict); ok {
+			return true, sc
 		}
 	}
 	// 同场景判定一对约 0.1 毫秒，比上面贵两个数量级，放最后。
-	return opts.Scene && sceneMatch(a.scene, b.scene)
+	if opts.Scene && sceneMatch(a.scene, b.scene) {
+		return true, 0.70
+	}
+	return false, 0
 }
 
 // layoutDiffers 比较两张图 8×8 格的平均色，任一张没有布局时不拦。
@@ -758,6 +799,9 @@ type Group struct {
 // 每张图只和已有的保留图比，最坏 O(n²)，一次只看异或后的位数，一万张也在毫秒级。
 // 同场景档每对多比一次角点（约 0.1 毫秒），一千张不同的图要比约五十万对，多核分摊后十秒上下。
 func GroupInto(sigs []Signature, opts Options) []Group {
+	if effectiveVisual(opts) != VisualOff || opts.Scene {
+		return groupIntoMedoid(sigs, opts)
+	}
 	n := len(sigs)
 	order := make([]int, n)
 	for i := range order {
@@ -839,6 +883,161 @@ func similarToKeeps(sigs []Signature, keeps []int, i int, opts Options) []bool {
 	}
 	wg.Wait()
 	return out
+}
+
+// groupIntoMedoid 用中心度最高的未分组图作为非传递星形中心（Medoid），
+// 避免宽松/视觉档里因文件大小偶发选到边缘图而把同一簇拆碎，同时保证组内每张图都直接与星心相似、绝不传递塌缩。
+// 每组最终仍按 better 选最高分辨率/最大文件保留。
+func groupIntoMedoid(sigs []Signature, opts Options) []Group {
+	n := len(sigs)
+	if n < 2 {
+		return nil
+	}
+	order := make([]int, n)
+	for i := range order {
+		order[i] = i
+	}
+	sort.SliceStable(order, func(x, y int) bool { return better(sigs[order[x]], sigs[order[y]]) })
+
+	// 先按完全一致的像素摘要折叠，避免重复图片进入 O(m²) 两两图构建。
+	var canon []int
+	var canonCopies [][]int
+	exact := map[string]int{}
+	for _, idx := range order {
+		p := sigs[idx].Pixels
+		if p != "" {
+			if c, ok := exact[p]; ok {
+				canonCopies[c] = append(canonCopies[c], idx)
+				continue
+			}
+			c := len(canon)
+			canon = append(canon, idx)
+			canonCopies = append(canonCopies, []int{idx})
+			exact[p] = c
+			continue
+		}
+		canon = append(canon, idx)
+		canonCopies = append(canonCopies, []int{idx})
+	}
+
+	m := len(canon)
+	type adjEdge struct {
+		to     int
+		weight float64
+	}
+	upper := make([][]adjEdge, m)
+	if m >= 2 {
+		workers := min(runtime.NumCPU(), 8, m)
+		var wg sync.WaitGroup
+		for w := 0; w < workers; w++ {
+			wg.Go(func() {
+				for a := w; a < m; a += workers {
+					sa := sigs[canon[a]]
+					for b := a + 1; b < m; b++ {
+						if ok, weight := pairMatch(sa, sigs[canon[b]], opts); ok {
+							upper[a] = append(upper[a], adjEdge{to: b, weight: weight})
+						}
+					}
+				}
+			})
+		}
+		wg.Wait()
+	}
+
+	adj := make([][]adjEdge, m)
+	for a := 0; a < m; a++ {
+		for _, e := range upper[a] {
+			adj[a] = append(adj[a], e)
+			adj[e.to] = append(adj[e.to], adjEdge{to: a, weight: e.weight})
+		}
+	}
+
+	assigned := make([]bool, m)
+	type taggedGroup struct {
+		minIdx int
+		group  Group
+	}
+	var out []taggedGroup
+
+	emitCluster := func(all []int) {
+		if len(all) < 2 {
+			return
+		}
+		keep := all[0]
+		minIdx := all[0]
+		for _, idx := range all[1:] {
+			if idx < minIdx {
+				minIdx = idx
+			}
+			if better(sigs[idx], sigs[keep]) {
+				keep = idx
+			}
+		}
+		dups := make([]int, 0, len(all)-1)
+		maxDist := 0
+		for _, idx := range all {
+			if idx == keep {
+				continue
+			}
+			dups = append(dups, idx)
+			if d := Hamming(sigs[keep].Hash, sigs[idx].Hash); d > maxDist {
+				maxDist = d
+			}
+		}
+		sort.Ints(dups)
+		out = append(out, taggedGroup{
+			minIdx: minIdx,
+			group:  Group{Keep: keep, Dups: dups, Distance: maxDist},
+		})
+	}
+
+	for {
+		bestU, bestDeg, bestW := -1, 0, -1.0
+		for u := 0; u < m; u++ {
+			if assigned[u] {
+				continue
+			}
+			deg := 0
+			var wsum float64
+			for _, e := range adj[u] {
+				if !assigned[e.to] {
+					deg++
+					wsum += e.weight
+				}
+			}
+			if deg == 0 {
+				continue
+			}
+			if deg > bestDeg || (deg == bestDeg && (wsum > bestW || (wsum == bestW && better(sigs[canon[u]], sigs[canon[bestU]])))) {
+				bestU, bestDeg, bestW = u, deg, wsum
+			}
+		}
+		if bestU < 0 {
+			break
+		}
+		assigned[bestU] = true
+		all := append([]int(nil), canonCopies[bestU]...)
+		for _, e := range adj[bestU] {
+			if !assigned[e.to] {
+				assigned[e.to] = true
+				all = append(all, canonCopies[e.to]...)
+			}
+		}
+		emitCluster(all)
+	}
+
+	for u := 0; u < m; u++ {
+		if !assigned[u] && len(canonCopies[u]) >= 2 {
+			emitCluster(canonCopies[u])
+		}
+	}
+
+	sort.Slice(out, func(i, j int) bool { return out[i].minIdx < out[j].minIdx })
+	groups := make([]Group, len(out))
+	for i := range out {
+		groups[i] = out[i].group
+	}
+	return groups
 }
 
 // better 挑保留哪张：先看像素数，再看文件大小，最后按路径排，保证同样的输入给同样的结果。
@@ -925,9 +1124,10 @@ func Run(paths []string, outDir string, opts Options, progress func(done, total 
 	rep.Signatures = kept
 	rep.Scanned = len(kept)
 	rep.Groups = GroupInto(kept, opts)
-	// 角点一张二十来 KB，报告会留在界面状态里，分完组就不用了。
+	// 角点与视觉指纹仅分组时使用，报告会留在界面状态里，分完组立即释放。
 	for i := range kept {
 		kept[i].scene = nil
+		kept[i].visual = nil
 	}
 	dupOf := map[int]bool{}
 	for _, g := range rep.Groups {
