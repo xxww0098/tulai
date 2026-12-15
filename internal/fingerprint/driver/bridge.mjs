@@ -1008,6 +1008,14 @@ function pageID(page) {
   return id;
 }
 
+// 导航刚提交就关临时资源页，这次 page.close() 会被 Chromium 丢掉并且永不返回，
+// 整个 resource 命令跟着卡到超时。等文档 load 之后再关；还没提交（仍在 about:blank）
+// 或已经关掉的页面不用等，等不到也只多等一小会儿。
+async function settleResourcePage(target) {
+  if (target.isClosed() || target.url() === 'about:blank') return;
+  await target.waitForLoadState('load', {timeout: 5000}).catch(() => {});
+}
+
 function pageFor(id) {
   const page = pages.get(String(id));
   if (!page || page.isClosed()) throw new Error('账号浏览器页面已关闭');
@@ -1558,9 +1566,15 @@ async function dispatch(method, params, target, signal) {
         resourcePage = await page.context().newPage();
         resourcePages.add(resourcePage);
         if (closedByAbort || signal.aborted) signal.throwIfAborted();
-        const response = await resourcePage.goto(params.url, {waitUntil:'commit',timeout:45000,referer});
+        const response = await resourcePage.goto(params.url, {waitUntil:'commit',timeout:45000,referer}).catch(async error => {
+          await settleResourcePage(resourcePage);
+          throw error;
+        });
         if (!response) throw new Error('浏览器未返回资源');
-        if (!response.ok()) throw new Error(`HTTP ${response.status()}`);
+        if (!response.ok()) {
+          await settleResourcePage(resourcePage);
+          throw new Error(`HTTP ${response.status()}`);
+        }
         if (Number(response.headers()['content-length']) > maxBytes) throw new Error('资源超过 64 MiB 上限');
         const body = await response.body();
         if (body.length > maxBytes) throw new Error('资源超过 64 MiB 上限');
