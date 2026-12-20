@@ -5,7 +5,7 @@
   "version": "0.2.4",
   "copyright": "Copyright (c) 2026 xxww0098",
   "publisher": "xxww0098",
-  "license": "MIT",
+  "license": "LicenseRef-MITNC-1.0",
   "icon": "cmd/tulai/assets/Icon.png",
   "main": "./cmd/tulai",
   "out": "build",

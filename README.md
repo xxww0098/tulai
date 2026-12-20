@@ -8,7 +8,7 @@
     <a href="https://github.com/xxww0098/tulai/actions/workflows/ci.yml"><img src="https://github.com/xxww0098/tulai/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
     <a href="go.mod"><img src="https://img.shields.io/badge/Go-1.27-00ADD8?logo=go&logoColor=white" alt="Go" /></a>
     <a href="https://mygo.run"><img src="https://img.shields.io/badge/MyGo-v0.10.0-2563EB" alt="MyGo" /></a>
-    <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-green.svg" alt="MIT License" /></a>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/License-MITNC--1.0-red.svg" alt="License: MITNC-1.0" /></a>
   </p>
   <p>
     <a href="#核心特性">核心特性</a> ·
@@ -205,6 +205,6 @@ Windows x64 打包可运行 [`build-windows.cmd`](build-windows.cmd)（自动联
 
 ## 许可证
 
-本项目基于 **[MIT License](LICENSE)** 开源。
+本项目基于 **[MITNC-1.0](LICENSE)** 许可发布。条款与 MIT 相同，但不授予 Anthropic, PBC 任何权利。
 
 发行版安装目录附带的 `THIRD_PARTY_NOTICES.txt` 列出了所包含第三方开源组件及其许可证声明。
