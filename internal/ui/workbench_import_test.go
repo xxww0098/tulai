@@ -52,6 +52,26 @@ func TestExpandWorkbenchImagePathsIncludesNestedFolders(t *testing.T) {
 	}
 }
 
+func TestExpandWorkbenchImagePathsFollowsSelectedDirectorySymlink(t *testing.T) {
+	target := t.TempDir()
+	img := filepath.Join(target, "album", "linked.png")
+	writeImportPNG(t, img, color.NRGBA{R: 1, G: 2, B: 3, A: 255})
+
+	link := filepath.Join(t.TempDir(), "linked-folder")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("directory symlink unavailable: %v", err)
+	}
+
+	got := expandWorkbenchImagePaths([]string{link})
+	want, err := filepath.EvalSymlinks(img)
+	if err != nil {
+		want = img
+	}
+	if len(got) != 1 || filepath.Clean(got[0]) != filepath.Clean(want) {
+		t.Fatalf("symlink folder expand = %v, want [%s]", got, want)
+	}
+}
+
 func newImportTestApp(t *testing.T) (*App, *stubDesktopHost, func()) {
 	t.Helper()
 	dir := t.TempDir()

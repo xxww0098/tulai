@@ -1640,13 +1640,17 @@ func expandWorkbenchImagePaths(paths []string) []string {
 			}
 			continue
 		}
-		_ = filepath.WalkDir(p, func(path string, entry fs.DirEntry, walkErr error) error {
+		walkRoot := p
+		if resolved, err := filepath.EvalSymlinks(p); err == nil {
+			walkRoot = resolved
+		}
+		_ = filepath.WalkDir(walkRoot, func(path string, entry fs.DirEntry, walkErr error) error {
 			if walkErr != nil {
 				return nil
 			}
 			name := entry.Name()
 			if entry.IsDir() {
-				if path != p && strings.HasPrefix(name, ".") {
+				if path != walkRoot && strings.HasPrefix(name, ".") {
 					return fs.SkipDir
 				}
 				return nil
