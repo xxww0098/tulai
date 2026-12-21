@@ -12,11 +12,12 @@ import { BentoCard, EmptyNotice, FlushPane, PaneHeader } from "@/components/prim
 import { Button, Tabs, Tooltip } from "@/components/ui";
 import { cn } from "@/lib/cn";
 import { getBatchStaggerDelay } from "@/lib/dotmatrix/config";
-import { Workbench, fireIpc } from "@/lib/ipc";
+import { Workbench, fireIpc, invokeIpc } from "@/lib/ipc";
 import { resolveWorkbenchPlatform } from "@/lib/providers";
 import { useEscapeHandler } from "@/lib/shortcuts";
 import {
   clearWorkbenchResults,
+  refreshWorkbench,
   requeueWorkbenchDone,
   undoWorkbenchRequeue,
   useWorkbench,
@@ -426,7 +427,12 @@ export function ResultGrid({ wb: propWb, starting = false }: { wb?: WorkbenchSta
                       size="small"
                       icon="plus"
                       variant="outline"
-                      onClick={() => fireIpc(() => Workbench.pickWorkbenchFiles())}
+                      onClick={() =>
+                        void invokeIpc(() => Workbench.pickWorkbenchFiles(), {
+                          after: () => refreshWorkbench(),
+                          toastOnError: true,
+                        })
+                      }
                     />
                   </div>
                 }
@@ -463,7 +469,12 @@ export function ResultGrid({ wb: propWb, starting = false }: { wb?: WorkbenchSta
                   size="small"
                   icon="plus"
                   variant="outline"
-                  onClick={() => fireIpc(() => Workbench.pickWorkbenchFiles())}
+                  onClick={() =>
+                    void invokeIpc(() => Workbench.pickWorkbenchFiles(), {
+                      after: () => refreshWorkbench(),
+                      toastOnError: true,
+                    })
+                  }
                 />
               }
             />

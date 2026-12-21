@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"image/png"
 	"io"
+	"io/fs"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -1456,22 +1457,37 @@ func (a *App) ingestSources(paths []string) {
 	}
 	needHash := page == pageHome
 	if !a.hasWindow() {
-		a.addLoadedFor(platform, page, loadSourceFilesFor(paths, needHash))
+		a.applyWorkbenchLoaded(platform, page, loadWorkbenchSources(paths, needHash))
 		return
 	}
 	go func() {
-		loaded := loadSourceFilesFor(paths, needHash)
-		a.postUI(func() { a.addLoadedFor(platform, page, loaded) })
+		loaded := loadWorkbenchSources(paths, needHash)
+		a.postUI(func() { a.applyWorkbenchLoaded(platform, page, loaded) })
 	}()
+}
+
+func (a *App) applyWorkbenchLoaded(platform string, page int, loaded []sourceImage) {
+	if len(loaded) == 0 {
+		a.pushToast("error", "没有找到可导入的图片")
+		return
+	}
+	a.addLoadedFor(platform, page, loaded)
 }
 
 func loadSourceFiles(paths []string) []sourceImage {
 	return loadSourceFilesFor(paths, true)
 }
 
+func loadWorkbenchSources(paths []string, needHash bool) []sourceImage {
+	return loadExpandedSources(expandWorkbenchImagePaths(paths), needHash)
+}
+
 // loadSourceFilesFor 批量校验并加载源图：洗图/裂变仅读 16 字节文件头验证，自由生图并发流式计算 SHA-256。
 func loadSourceFilesFor(paths []string, needHash bool) []sourceImage {
-	expanded := expandImagePaths(paths)
+	return loadExpandedSources(expandImagePaths(paths), needHash)
+}
+
+func loadExpandedSources(expanded []string, needHash bool) []sourceImage {
 	if len(expanded) == 0 {
 		return nil
 	}
@@ -1557,6 +1573,14 @@ func hashImageFile(path string) (string, bool) {
 	return hex.EncodeToString(h.Sum(nil)), true
 }
 
+func isWorkbenchImageName(name string) bool {
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".png", ".jpg", ".jpeg", ".webp", ".gif":
+		return true
+	}
+	return false
+}
+
 func expandImagePaths(paths []string) []string {
 	var out []string
 	for _, p := range paths {
@@ -1577,14 +1601,69 @@ func expandImagePaths(paths []string) []string {
 			if entry.IsDir() {
 				continue
 			}
-			switch strings.ToLower(filepath.Ext(entry.Name())) {
-			case ".png", ".jpg", ".jpeg", ".webp", ".gif":
+			if isWorkbenchImageName(entry.Name()) {
 				names = append(names, filepath.Join(p, entry.Name()))
 			}
 		}
 		sort.Strings(names)
 		out = append(out, names...)
 	}
+	return out
+}
+
+const workbenchImportMaxFiles = 5000
+
+// expandWorkbenchImagePaths 收录文件，以及文件夹内（含子文件夹）的图片。
+func expandWorkbenchImagePaths(paths []string) []string {
+	var out []string
+	seen := make(map[string]bool)
+	add := func(p string) bool {
+		if seen[p] {
+			return true
+		}
+		seen[p] = true
+		out = append(out, p)
+		return len(out) < workbenchImportMaxFiles
+	}
+	for _, raw := range paths {
+		p := strings.TrimSpace(raw)
+		if p == "" {
+			continue
+		}
+		info, err := os.Stat(p)
+		if err != nil {
+			continue
+		}
+		if !info.IsDir() {
+			if !add(p) {
+				return out
+			}
+			continue
+		}
+		_ = filepath.WalkDir(p, func(path string, entry fs.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return nil
+			}
+			name := entry.Name()
+			if entry.IsDir() {
+				if path != p && strings.HasPrefix(name, ".") {
+					return fs.SkipDir
+				}
+				return nil
+			}
+			if strings.HasPrefix(name, ".") || !isWorkbenchImageName(name) {
+				return nil
+			}
+			if !add(path) {
+				return fs.SkipAll
+			}
+			return nil
+		})
+		if len(out) >= workbenchImportMaxFiles {
+			return out
+		}
+	}
+	sort.Strings(out)
 	return out
 }
 

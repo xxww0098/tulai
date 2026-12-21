@@ -14,9 +14,9 @@ import (
 )
 
 type stubDesktopHost struct {
-	mu          sync.Mutex
-	topics      []string
-	darkHistory []bool
+	mu             sync.Mutex
+	topics         []string
+	darkHistory    []bool
 	clipboard      string
 	clipboardImage []byte
 	trashed        []string
@@ -24,18 +24,27 @@ type stubDesktopHost struct {
 	trashFn        func(string) error
 	topicCh        chan string
 	openedURLs     []string
+	pickFiles      []string
+	pickDirs       []string
+	onPick         func()
 }
 
 func (s *stubDesktopHost) PickFiles(context.Context, string, bool, []FileFilter) ([]string, error) {
-	return nil, nil
+	if s.onPick != nil {
+		s.onPick()
+	}
+	return append([]string(nil), s.pickFiles...), nil
 }
 func (s *stubDesktopHost) PickDirectories(context.Context, string, bool) ([]string, error) {
-	return nil, nil
+	if s.onPick != nil {
+		s.onPick()
+	}
+	return append([]string(nil), s.pickDirs...), nil
 }
 func (s *stubDesktopHost) SaveFile(context.Context, string, string, []byte) (bool, string, error) {
 	return false, "", nil
 }
-func (s *stubDesktopHost) OpenPath(string) error   { return nil }
+func (s *stubDesktopHost) OpenPath(string) error { return nil }
 func (s *stubDesktopHost) OpenExternal(rawURL string) error {
 	s.mu.Lock()
 	s.openedURLs = append(s.openedURLs, rawURL)

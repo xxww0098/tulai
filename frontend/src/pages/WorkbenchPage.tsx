@@ -23,7 +23,7 @@ import { ResultGrid } from "@/components/workbench/ResultGrid";
 import { WorkbenchDialogs } from "@/components/workbench/WorkbenchDialogs";
 import { toThumbUrl } from "@/lib/assets";
 import { cn } from "@/lib/cn";
-import { Prompts, Workbench, fireIpc, useFileDrop } from "@/lib/ipc";
+import { Prompts, Workbench, fireIpc, invokeIpc, useFileDrop } from "@/lib/ipc";
 import { PROVIDERS, PROVIDER_NAMES, getProviderSetting, resolveProviderName, resolveWorkbenchPlatform } from "@/lib/providers";
 import { useSyncedDraft } from "@/lib/useSyncedDraft";
 import {
@@ -1092,7 +1092,12 @@ export function WorkbenchPage() {
                       variant="outline"
                       className="px-2"
                       aria-label={isFission ? "导入主图文件" : "导入图片文件"}
-                      onClick={() => fireIpc(() => Workbench.pickWorkbenchFiles())}
+                      onClick={() =>
+                        void invokeIpc(() => Workbench.pickWorkbenchFiles(), {
+                          after: () => refreshWorkbench(),
+                          toastOnError: true,
+                        })
+                      }
                     />
                     {!isFission ? (
                       <Button
@@ -1102,7 +1107,12 @@ export function WorkbenchPage() {
                         variant="outline"
                         className="px-2"
                         aria-label="导入图片文件夹"
-                        onClick={() => fireIpc(() => Workbench.pickWorkbenchFolder())}
+                        onClick={() =>
+                          void invokeIpc(() => Workbench.pickWorkbenchFolder(), {
+                            after: () => refreshWorkbench(),
+                            toastOnError: true,
+                          })
+                        }
                       />
                     ) : null}
                     {sourceCount > 0 ? (
@@ -1150,7 +1160,12 @@ export function WorkbenchPage() {
                     <button
                       type="button"
                       data-testid="wb-sources-dropzone"
-                      onClick={() => fireIpc(() => Workbench.pickWorkbenchFiles())}
+                      onClick={() =>
+                        void invokeIpc(() => Workbench.pickWorkbenchFiles(), {
+                          after: () => refreshWorkbench(),
+                          toastOnError: true,
+                        })
+                      }
                       className={cn(
                         "flex min-h-[120px] w-full flex-1 cursor-pointer flex-col items-center justify-center gap-1 rounded-[12px] border border-dashed border-strong/80 bg-sunken/70 px-3 text-center transition-colors duration-150 hover:border-accent",
                         isFission && wb.skipImages && "opacity-60",

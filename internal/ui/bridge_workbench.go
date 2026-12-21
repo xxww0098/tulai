@@ -543,8 +543,7 @@ func (s *WorkbenchService) PickWorkbenchFiles(ctx context.Context) error {
 		return err
 	}
 	if len(paths) > 0 {
-		loaded := loadSourceFiles(paths)
-		_ = s.app.call(ctx, func() { s.app.addLoadedFor(slot.platform, slot.page, loaded) })
+		s.app.applyPickedWorkbenchSources(slot, paths)
 	}
 	return nil
 }
@@ -567,10 +566,21 @@ func (s *WorkbenchService) PickWorkbenchFolder(ctx context.Context) error {
 		return err
 	}
 	if len(paths) > 0 {
-		loaded := loadSourceFiles(paths)
-		_ = s.app.call(ctx, func() { s.app.addLoadedFor(slot.platform, slot.page, loaded) })
+		s.app.applyPickedWorkbenchSources(slot, paths)
 	}
 	return nil
+}
+
+// applyPickedWorkbenchSources 在文件框关闭后写入素材。对话框可能持续较久，不能再依赖
+// 可能已被取消的 IPC context，否则选中的图片会被静默丢弃。
+func (a *App) applyPickedWorkbenchSources(slot workspaceSlot, paths []string) {
+	if a == nil || len(paths) == 0 {
+		return
+	}
+	loaded := loadWorkbenchSources(paths, slot.page == pageHome)
+	_ = a.call(context.Background(), func() {
+		a.applyWorkbenchLoaded(slot.platform, slot.page, loaded)
+	})
 }
 
 // RemoveWorkbenchSource removes a queued source image by index.
