@@ -42,6 +42,57 @@ const resolved = TULAIDoubaoSourceMap.resolve(state(attachments, creations), nam
 assert.ok(resolved && resolved.images.length === 3, 'resolve 应从会话状态补全屏外漏采的生成图')
 assert.deepStrictEqual(resolved.indices, [3, 1, 2], 'resolve 补全后应返回完整源图索引')
 
+// 10 张附件，页面只显示 8 张。先核对当前回合，绝不按图卡顺序改名。
+{
+  const batch = Array.from({ length: 10 }, (_, i) => 'batch-' + (i + 1) + '.png')
+  const uploads = batch.map((name, i) => input(name, 'src/' + (i + 1)))
+  const order = [10, 2, 7, 8, 5, 1, 4, 3]
+  const visible = order.map(i => ({ url: preview(i) }))
+  const outputs = order.map(i => output(i, ['src/' + i]))
+  const resolve = items => TULAIDoubaoSourceMap.resolve(state(uploads, items), batch, visible)
+  const short = resolve(outputs)
+  assert.deepStrictEqual(short.indices, order)
+  assert.ok(!short.review)
+  assert.deepStrictEqual(resolve(outputs.concat(output(9, ['src/9']), output(6, ['src/6']))).indices, order.concat(9, 6))
+  const unfinished = state(uploads, outputs)
+  const assistant = unfinished.loaderData.page.messageList.message_list[0]
+  const diagnostic = {}
+  assistant.ext = { is_finish: '0' }
+  assert.ok(TULAIDoubaoSourceMap.resolve(unfinished, batch, visible, diagnostic).review)
+  assert.strictEqual(diagnostic.reason, 'pending', '会话明确标记未完成时必须继续等待')
+  assistant.ext.is_finish = '1'
+  assistant.content_block[0].is_finish = false
+  assert.ok(TULAIDoubaoSourceMap.resolve(unfinished, batch, visible, diagnostic).review)
+  assert.strictEqual(diagnostic.reason, 'pending', '生成块仍在更新时不能补跑')
+
+  const mixed = resolve(outputs.slice(0, 7).concat(output(3, ['src/4'])))
+  assert.deepStrictEqual(mixed.indices, [10, 2, 7, 8, 5, 1, 0, 0], '同源冲突的两张均不命名，保留其余已核对的结果')
+  assert.strictEqual(mixed.review, true, '有歧义时不得判定有哪几张源图没生成')
+  assert.deepStrictEqual(mixed.images.map(x => x.url), visible.map(x => x.url))
+  const missing = resolve(outputs.slice(0, 7))
+  assert.deepStrictEqual(missing.indices, [10, 2, 7, 8, 5, 1, 4, 0])
+  assert.strictEqual(missing.review, true)
+  assert.strictEqual(resolve(outputs.concat(output(11, ['src/6', 'src/9']))).review, true, '屏外还有多源结果，不能按少图补跑')
+  const split = state(uploads, outputs)
+  split.loaderData.page.messageList.message_list[1].content_block = [uploads.slice(0, 5), uploads.slice(5)].map(group => ({
+    content: { attachment_block: { attachments: group } },
+  }))
+  assert.deepStrictEqual(TULAIDoubaoSourceMap.resolve(split, batch, visible).indices, order, '同一条消息的分组附件可以一起核对')
+  const contradictory = output(3, ['src/3'])
+  contradictory.image.gen_params.img_uri = 'src/4'
+  assert.deepStrictEqual(resolve(outputs.slice(0, 7).concat(contradictory)).indices, [10, 2, 7, 8, 5, 1, 0, 0])
+  const unknown = output(11, ['src/4'])
+  delete unknown.image.image_ori_raw
+  assert.strictEqual(resolve(outputs.concat(unknown)).indices[6], 0, '没有地址的同源生成项也会阻止误配')
+  const wrongRaw = [{ ...visible[0], rawUrl: raw(2) }, ...visible.slice(1)]
+  assert.strictEqual(TULAIDoubaoSourceMap.resolve(state(uploads, outputs), batch, wrongRaw), null, '预览与原图地址不一致时不能核对')
+  const nextTurn = state(uploads, outputs)
+  nextTurn.loaderData.page.messageList.message_list.push({ index: '4', user_type: 1, content_block: [] })
+  assert.strictEqual(TULAIDoubaoSourceMap.resolve(nextTurn, batch, visible), null, '后续无附件用户消息也会结束原回合')
+  const repeated = state(uploads, outputs)
+  assert.strictEqual(TULAIDoubaoSourceMap.resolve({ a: repeated, b: state(uploads, outputs) }, batch, visible), null, '多个候选回合不得混配')
+}
+
 const recovered = TULAIDoubaoSourceMap.recover(state(attachments, [creations[2], creations[0], creations[1]]), names)
 assert.deepStrictEqual(recovered.indices, [1, 2, 3], '没有图卡时以会话附件名和引用 URI 恢复')
 assert.deepStrictEqual(recovered.images.map(item => item.rawUrl), [raw(1), raw(2), raw(3)])
@@ -221,4 +272,40 @@ assert.deepStrictEqual(
   assert.strictEqual(TULAIDoubaoSourceMap.inspectRoute(creationBatch, []).degraded, false)
 }
 
-console.log('doubao source mapping ok')
+async function verifyConversationReads() {
+  const pending = []
+  const env = vm.createContext({
+    URL, AbortController,
+    DOMParser: class {
+      parseFromString(html) { return { scripts: [{ textContent: html }] } }
+    },
+    setTimeout(fn, delay) { if (delay === 600) queueMicrotask(fn) },
+    clearTimeout() {},
+    fetch: async () => {
+      const data = pending.shift()
+      return { ok: !!data, text: async () => 'window._ROUTER_DATA = ' + JSON.stringify(data) }
+    },
+  })
+  vm.runInContext(fs.readFileSync(path.join(__dirname, 'source_map.js'), 'utf8'), env)
+  const visible = images.slice(0, 2)
+  const read = (...states) => {
+    pending.splice(0, pending.length, ...states)
+    return env.TULAIDoubaoSourceMap.resolveFromConversation('https://www.doubao.com/chat/1', names, visible)
+  }
+  const partial = state(attachments, [creations[2], creations[0]])
+  const conflict = state(attachments, [output(3, ['tos-input/1']), output(1, ['tos-input/3'])])
+  assert.ok(!(await read(null, partial, partial)).review, '连续两次一致才判为明确缺图')
+  assert.strictEqual((await read(partial, partial, null)).review, true, '最后一次读取失败时不能自动补跑')
+  assert.strictEqual((await read(null, null, partial)).review, true, '只有一次少图证据时需要核对')
+  assert.strictEqual(await read(partial, conflict, conflict), null, '同一张图的源图序号发生变化时不得采信')
+  const late = await read(partial, state(attachments, creations))
+  assert.deepStrictEqual(Array.from(late.indices), [3, 1, 2], '核对期间出现的屏外生成图不能漏掉')
+  visible.pop()
+  const one = state(attachments, [creations[2]])
+  assert.strictEqual((await read(partial, one, one)).review, true, '曾出现的屏外结果消失后不能当作明确缺图')
+}
+
+verifyConversationReads().then(() => console.log('doubao source mapping ok')).catch(err => {
+  console.error(err)
+  process.exitCode = 1
+})

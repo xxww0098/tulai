@@ -641,6 +641,39 @@ assert.strictEqual(codeShot.hasCode, true)
   await new Promise(r => setImmediate(r))
   const normalShot = sseCtx.__tulaiLiveImages()
   assert.notStrictEqual(normalShot.reason, 'degraded-reply', 'flow.agent.creation 不得误判为 degraded-reply')
+
+  body.childNodes = []
+  sseCtx.__tulaiMarkTask()
+  sseCtx.__tulaiWashPage = {
+    mark: () => ({}),
+    revealResults() {},
+    newAssistants: () => body.childNodes,
+  }
+  assert.ok(sseCtx.__tulaiMarkDoubaoTurn('本批'))
+  const current = reply([{ src: 'https://p3.byteimg.com/rc_gen_image/current.png' }], { action: '复制' })
+  current.setAttribute('data-finished', 'true')
+  body.appendChild(current)
+  const live = () => sseCtx.__tulaiLiveImages()
+  assert.strictEqual(live().done, true)
+  assert.strictEqual(live().pending, false)
+  current.setAttribute('data-streaming', 'true')
+  assert.strictEqual(live().pending, true, '有操作栏但回复仍在流式更新')
+  current.setAttribute('data-streaming', 'false')
+  body.appendChild(reply([]))
+  assert.strictEqual(live().pending, true, '另一条回复还没完成')
+  body.childNodes.pop()
+  delete current.attrs['data-finished']
+  const placeholder = current.appendChild(el('div'))
+  placeholder.setAttribute('data-testid', 'mdbox_image')
+  assert.strictEqual(live().pending, true, '有复制按钮但还存在空图格时不能收图')
+  current.childNodes.pop()
+  const history = sseCtx.fetch('/chat/99999')
+  assert.strictEqual(live().pending, false, '读取会话本身不影响少图计时')
+  const completion = sseCtx.fetch('/samantha/chat/completion')
+  assert.strictEqual(live().pending, true, '当前生成请求还未结束')
+  await Promise.all([history, completion])
+  await new Promise(r => setImmediate(r))
+  assert.strictEqual(live().pending, false, '流结束后允许进入少图核对')
 })().catch(err => {
   console.error(err)
   process.exit(1)

@@ -25,29 +25,38 @@
 
   function analyzeList(list, names) {
     let latest = null, ambiguous = false, invalidSequence = false
+    const unfinished = []
     const refs = new Map()
     const keySeqs = new Map()
     const uriOwners = new Map()
     const items = []
     for (const message of list) {
-      const msgSeq = /^\d{1,32}$/.test(String(message && message.index || '')) ? BigInt(String(message.index)) : null
-      for (const block of Array.isArray(message && message.content_block) ? message.content_block : []) {
-        const content = block && block.content || {}
-        const attachments = content.attachment_block && content.attachment_block.attachments
-        if (Array.isArray(attachments) && attachments.length) {
-          if (msgSeq === null) { invalidSequence = true; continue }
-          const group = new Map()
-          for (const entry of attachments) {
-            const image = entry && entry.image
-            const index = image && names.indexOf(image.name)
-            if (index >= 0 && typeof image.uri === 'string' && image.uri) group.set(image.uri, (group.get(image.uri) || []).concat(index + 1))
-          }
-          const sourceIndices = [...group.values()].flat()
-          const candidate = attachments.length === names.length && group.size === names.length &&
-            sourceIndices.length === names.length && new Set(sourceIndices).size === names.length ? group : null
-          if (!latest || msgSeq > latest.order) { latest = { order: msgSeq, group: candidate }; ambiguous = false }
-          else if (msgSeq === latest.order) ambiguous = true
+      const msgSeq = messageSeq(message)
+      const blocks = Array.isArray(message?.content_block) ? message.content_block : []
+      const attachments = blocks.flatMap(block => {
+        const entries = block?.content?.attachment_block?.attachments
+        return Array.isArray(entries) ? entries : []
+      })
+      if (attachments.length || isUserMessage(message)) {
+        if (msgSeq === null) { invalidSequence = true; continue }
+        const group = new Map()
+        for (const entry of attachments) {
+          const image = entry?.image
+          const index = names.indexOf(image?.name)
+          if (index >= 0 && typeof image?.uri === 'string' && image.uri) group.set(image.uri, index + 1)
         }
+        const candidate = attachments.length === names.length && group.size === names.length &&
+          new Set(group.values()).size === names.length && !isAssistantMessage(message) ? group : null
+        if (!latest || msgSeq > latest.order) { latest = { order: msgSeq, group: candidate }; ambiguous = false }
+        else if (msgSeq === latest.order) ambiguous = true
+        continue
+      }
+      if (isAssistantMessage(message) && (String(message.ext?.is_finish) === '0' ||
+          blocks.some(block => block?.content?.creation_block && block.is_finish === false))) {
+        unfinished.push(msgSeq)
+      }
+      for (const block of blocks) {
+        const content = block && block.content || {}
         const creations = content.creation_block && content.creation_block.creations
         for (const creation of Array.isArray(creations) ? creations : []) {
           const image = creation && creation.image, params = image && image.gen_params
@@ -55,35 +64,34 @@
           const urls = [raw, image && image.image_ori && image.image_ori.url, image && image.image_preview && image.image_preview.url].filter(imageKey)
           const rawUrl = imageKey(raw) ? raw : ''
           const imageKeys = new Set(urls.map(imageKey))
-          const valid = imageKeys.size === 1 && params && Array.isArray(params.img_uris) && params.img_uris.length === 1 &&
-            typeof params.img_uris[0] === 'string' && params.img_uris[0] && (!params.img_uri || params.img_uri === params.img_uris[0])
+          const inputs = Array.isArray(params?.img_uris) ? params.img_uris : []
+          const valid = imageKeys.size === 1 && inputs.length === 1 &&
+            typeof inputs[0] === 'string' && inputs[0] && (!params.img_uri || params.img_uri === inputs[0])
+          const outputKey = valid ? imageKey(urls[0]) : ''
           for (const key of imageKeys) {
             const uris = refs.get(key) || new Set()
-            uris.add(valid ? params.img_uris[0] : '')
+            uris.add(valid ? inputs[0] : '')
             refs.set(key, uris)
             if (valid && msgSeq !== null) {
               const seqs = keySeqs.get(key) || []
               seqs.push(msgSeq)
               keySeqs.set(key, seqs)
             }
-            if (params && Array.isArray(params.img_uris)) {
-              for (const uri of params.img_uris) {
-                if (typeof uri === 'string' && uri) {
-                  const owners = uriOwners.get(uri) || []
-                  owners.push({ key, seq: msgSeq })
-                  uriOwners.set(uri, owners)
-                }
-              }
-            }
           }
-          if (valid && msgSeq !== null) {
-            const key = [...imageKeys][0]
-            items.push({ seq: msgSeq, key, url: urls[0], rawUrl })
+          // 即使地址无效或两个引用字段冲突，也必须阻止同源的另一张冒充唯一结果。
+          for (const uri of new Set([...inputs, params?.img_uri])) {
+            if (typeof uri !== 'string' || !uri) continue
+            const owners = uriOwners.get(uri) || []
+            owners.push({ key: outputKey, seq: msgSeq })
+            uriOwners.set(uri, owners)
           }
+          // 未能识别的生成项也占据本轮结果，不能把它当成缺图自动重发。
+          items.push({ seq: msgSeq, key: outputKey, url: urls[0], rawUrl })
         }
       }
     }
-    return { latest, ambiguous, invalidSequence, refs, keySeqs, uriOwners, items }
+    const pending = latest && unfinished.some(seq => seq === null || seq > latest.order)
+    return { latest, ambiguous, invalidSequence, refs, keySeqs, uriOwners, items, pending }
   }
 
   function sourceIndex(analysis, key) {
@@ -95,80 +103,68 @@
     const entries = uriOwners.get(uri) || []
     const activeOwners = new Set(entries.filter(entry => entry.seq === null || entry.seq > latest.order).map(entry => entry.key))
     if (activeOwners.size !== 1) return 0
-    return latest.group.get(uri)?.[0] || 0
+    return latest.group.get(uri) || 0
   }
 
-  function matchLists(lists, names, keys) {
-    let matched = null
-    let winning = null
-    for (const list of lists) {
-      const analysis = analyzeList(list, names)
-      const { latest, ambiguous, invalidSequence } = analysis
-      if (latest && latest.group && !ambiguous && !invalidSequence) {
-        const indices = keys.map(key => sourceIndex(analysis, key))
-        if (!indices.includes(0) && new Set(indices).size === keys.length) {
-          if (matched && matched.some((index, i) => index !== indices[i])) return null
-          matched = indices
-          winning = analysis
-        }
-      }
-    }
-    return matched ? { indices: matched, winning } : null
-  }
-
-  function match(state, names, images) {
-    if (!Array.isArray(names) || names.length < 2 || new Set(names).size !== names.length ||
-        !Array.isArray(images) || images.length < 1 || images.length > names.length) return null
-    const keys = images.map(item => imageKey(item && (item.rawUrl || item.url)))
-    if (keys.some(key => !key) || new Set(keys).size !== keys.length) return null
-    const lists = collectLists(state)
-    if (!lists) return null
-    const res = matchLists(lists, names, keys)
-    return res ? res.indices : null
-  }
-
-  function resolve(state, names, images) {
-    if (!Array.isArray(names) || names.length < 2 || new Set(names).size !== names.length ||
-        !Array.isArray(images) || images.length < 1 || images.length > names.length) return null
-    const keys = images.map(item => imageKey(item && (item.rawUrl || item.url)))
-    if (keys.some(key => !key) || new Set(keys).size !== keys.length) return null
-    const lists = collectLists(state)
-    if (!lists) return null
-    const base = matchLists(lists, names, keys)
-    if (!base) return null
-    if (images.length < names.length && base.winning && base.winning.latest) {
-      const present = new Set(keys)
-      const extraImages = []
-      const extraKeys = []
-      for (const item of base.winning.items) {
-        if (item.seq <= base.winning.latest.order || present.has(item.key)) continue
-        present.add(item.key)
-        extraImages.push({ url: item.url, rawUrl: item.rawUrl || undefined })
-        extraKeys.push(item.key)
-      }
-      if (extraImages.length > 0 && images.length + extraImages.length <= names.length) {
-        const candidateKeys = keys.concat(extraKeys)
-        const merged = matchLists(lists, names, candidateKeys)
-        if (merged && merged.indices.slice(0, images.length).every((v, i) => v === base.indices[i])) {
-          return { images: images.concat(extraImages), indices: merged.indices }
-        }
-      }
-    }
-    return { images, indices: base.indices }
-  }
-
-  // 没有页面上的图卡时，只从会话里唯一对应本批附件的消息列表恢复。
-  function recover(state, names) {
+  function currentBatch(state, names) {
     if (!Array.isArray(names) || names.length < 2 || new Set(names).size !== names.length) return null
     const lists = collectLists(state)
     if (!lists) return null
     const matched = lists.map(list => analyzeList(list, names)).filter(analysis =>
       analysis.latest?.group && !analysis.ambiguous && !analysis.invalidSequence)
-    if (matched.length !== 1) return null
-    const analysis = matched[0]
+    return matched.length === 1 ? matched[0] : null
+  }
+
+  function match(state, names, images) {
+    const result = resolve(state, names, images)
+    if (!result || result.review) return null
+    return result.indices.slice(0, images.length)
+  }
+
+  function resolve(state, names, images, diagnostic = {}) {
+    diagnostic.reason = state ? 'batch' : 'unavailable'
+    const analysis = currentBatch(state, names)
+    if (!analysis || !Array.isArray(images) || images.length < 1 || images.length > names.length) return null
+    const pending = analysis.pending && images.length < names.length
+    diagnostic.reason = pending ? 'pending' : 'images'
+    const keys = images.map(item => {
+      const key = imageKey(item?.url)
+      return item?.rawUrl && imageKey(item.rawUrl) !== key ? '' : key
+    })
+    if (keys.some(key => !key) || new Set(keys).size !== keys.length) return null
+    diagnostic.reason = pending ? 'pending' : 'references'
+    const indices = keys.map(key => sourceIndex(analysis, key))
+    if (!indices.some(Boolean)) return null
+    const result = { images: images.slice(), indices }
+    const visible = new Set(keys)
+    const extras = []
+    if (pending || indices.includes(0)) result.review = true
+    for (const item of analysis.items) {
+      if (item.seq !== null && item.seq <= analysis.latest.order) continue
+      const index = item.seq !== null && item.key && sourceIndex(analysis, item.key)
+      if (!index) { result.review = true; continue }
+      if (visible.has(item.key)) continue
+      visible.add(item.key)
+      extras.push({ item, index })
+    }
+    // 页面中有未知项时，它可能就是会话里多出的某一张。只保存已证实的可见项。
+    if (!indices.includes(0)) {
+      for (const { item, index } of extras) {
+        result.images.push({ url: item.url, rawUrl: item.rawUrl || undefined })
+        indices.push(index)
+      }
+    }
+    if (!result.review) diagnostic.reason = ''
+    return result
+  }
+
+  // 没有页面上的图卡时，只从会话里唯一对应本批附件的消息列表恢复。
+  function recover(state, names) {
+    const analysis = currentBatch(state, names)
+    if (!analysis) return null
     const bySource = new Map()
     for (const item of analysis.items) {
-      if (item.seq <= analysis.latest.order) continue
+      if (item.seq === null || item.seq <= analysis.latest.order || !item.key) continue
       const index = sourceIndex(analysis, item.key)
       if (index && (!bySource.has(index) || item.rawUrl)) bySource.set(index, item)
     }
@@ -218,19 +214,40 @@
     return href ? recover(await readConversation(href), names) : null
   }
 
-  async function resolveFromConversation(conversation, names, images) {
+  async function resolveFromConversation(conversation, names, images, diagnostic = {}) {
     const href = validConversationURL(conversation)
+    diagnostic.reason = 'conversation'
     if (!href) return null
-    let best = null
+    let previous = null
+    const sourceByKey = new Map(), keyBySource = new Map()
     for (let attempt = 0; attempt < 3; attempt++) {
-      const resolved = resolve(await readConversation(href), names, images)
-      if (resolved) {
-        best = resolved
-        if (resolved.images.length === names.length) return resolved
+      const state = await readConversation(href)
+      const result = resolve(state, names, images, diagnostic)
+      for (const [i, source] of (result?.indices || []).entries()) {
+        if (!source) continue
+        const key = imageKey(result.images[i].url)
+        if ((sourceByKey.has(key) && sourceByKey.get(key) !== source) ||
+            (keyBySource.has(source) && keyBySource.get(source) !== key)) {
+          diagnostic.reason = 'unstable'
+          return null
+        }
+        sourceByKey.set(key, source)
+        keyBySource.set(source, key)
       }
-      if (attempt < 2) await new Promise(resolveDelay => setTimeout(resolveDelay, 600))
+      // 单次读到少图不代表缺图。最后两次核对都明确、且对应关系不变才允许补跑。
+      if (result && !result.review && result.images.length === names.length) return result
+      if (attempt === 2) {
+        if (!state && previous) return { ...previous, review: true }
+        if (result && !result.review && (!previous || previous.review || keyBySource.size !== result.indices.length ||
+            previous.indices.length !== result.indices.length || previous.indices.some((v, i) => v !== result.indices[i]))) {
+          diagnostic.reason = 'unstable'
+          result.review = true
+        }
+        return result
+      }
+      previous = result
+      await new Promise(resolveDelay => setTimeout(resolveDelay, 600))
     }
-    return best
   }
 
   async function fromConversation(conversation, names, images) {

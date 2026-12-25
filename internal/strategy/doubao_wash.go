@@ -18,6 +18,37 @@ import (
 // ErrWashWaitTimeout is returned only after a submitted batch yielded no results.
 var ErrWashWaitTimeout = errors.New("等待豆包批量洗图结果超时")
 
+// ErrWashNeedsReview allows saving individually proven SourceIndex values, but
+// the remaining sources must not be resubmitted as if they produced nothing.
+var ErrWashNeedsReview = errors.New("豆包已确认接收本批，部分结果无法确认，请在原对话核对后再重试")
+
+var errWashReplyPending = errors.New("豆包会话显示本轮仍在生成")
+
+// 图格完成可能只表示一组图已经出现。少图时等回复操作栏和所有图格连续稳定，
+// 再读一次会话；读取期间页面若有变化，丢弃这次核对，继续等本轮结果。
+const doubaoShortReplySettle = 8 * time.Second
+
+type doubaoShortReply struct {
+	key, here       string
+	expect, replies int
+	since           time.Time
+	checked         []Result
+	err             error
+}
+
+func (r *doubaoShortReply) settled(live liveShot, total int, key string, now time.Time) bool {
+	n := len(live.Images)
+	if n == 0 || n >= total || !live.Done || live.Busy || live.Pending || !live.Bar ||
+		live.Replies == 0 || live.Expect > n || live.Reason != "images-ready" {
+		*r = doubaoShortReply{}
+		return false
+	}
+	if key != r.key || live.Here != r.here || live.Replies != r.replies || live.Expect != r.expect || r.since.IsZero() {
+		*r = doubaoShortReply{key: key, here: live.Here, replies: live.Replies, expect: live.Expect, since: now}
+	}
+	return now.Sub(r.since) >= doubaoShortReplySettle
+}
+
 func DoubaoWashPrompt(instruction string, names []string) string {
 	var prompt strings.Builder
 	prompt.WriteString(instruction)
@@ -266,17 +297,19 @@ func inspectDoubaoRoute(s *cdp.Session, names []string) *doubaoRouteInfo {
 	return &info
 }
 
-// resolveDoubaoWash uses the same attachment URI checks as the page
-// bridge. A nil result leaves visible candidates unassigned for manual review.
-func resolveDoubaoWash(s *cdp.Session, names []string, visible []Result) []Result {
+// resolveDoubaoWash returns an index only for a unique, current-turn attachment
+// URI. Keep every unassigned visible candidate for manual review.
+func resolveDoubaoWash(s *cdp.Session, names []string, visible []Result) ([]Result, error) {
 	expected, _ := json.Marshal(names)
 	candidates, _ := json.Marshal(visible)
 	out, err := s.EvaluateAsync(fmt.Sprintf(`(async () => {
-		if (!window.__tulaiCurrentDoubaoTurn?.()) return null;
+		const turn = window.__tulaiDoubaoTurn;
+		if (!window.__tulaiCurrentDoubaoTurn?.()) return {reason:'turn'};
 		if (!window.TULAIDoubaoSourceMap) { %s }
 		const map = window.TULAIDoubaoSourceMap, names = %s, images = %s;
+		const diagnostic = {};
 		const here = () => location.origin + location.pathname.replace(/\/$/, '');
-		const read = url => images?.length ? map.resolveFromConversation(url, names, images)
+		const read = url => images?.length ? map.resolveFromConversation(url, names, images, diagnostic)
 			: map.recoverFromConversation(url, names);
 		let url = here(), found = await read(url);
 		const current = here();
@@ -285,17 +318,74 @@ func resolveDoubaoWash(s *cdp.Session, names []string, visible []Result) []Resul
 			url = current;
 			found = await read(url);
 		}
-		return found && here() === url && window.__tulaiCurrentDoubaoTurn?.() ? found : null;
+		if (here() !== url || turn !== window.__tulaiDoubaoTurn || !window.__tulaiCurrentDoubaoTurn?.()) return {reason:'turn'};
+		return { ...found, reason:diagnostic.reason };
 	})()`, extbundle.DoubaoSourceMapJS(), expected, candidates))
 	var matched struct {
 		Images  []Result `json:"images"`
 		Indices []int    `json:"indices"`
+		Review  bool     `json:"review"`
+		Reason  string   `json:"reason"`
 	}
-	if err != nil || cdp.ParseJSValue(out, &matched) != nil || len(matched.Images) != len(matched.Indices) {
-		return nil
+	if err := s.Ctx().Err(); err != nil {
+		return nil, err
 	}
-	for i := range matched.Images {
-		matched.Images[i].SourceIndex = matched.Indices[i]
+	parsed := err == nil && cdp.ParseJSValue(out, &matched) == nil
+	unresolved := ErrWashNeedsReview
+	if parsed && matched.Reason == "pending" {
+		unresolved = errWashReplyPending
 	}
-	return matched.Images
+	if !parsed || len(matched.Images) == 0 ||
+		len(matched.Images) != len(matched.Indices) || len(matched.Images) < len(visible) || len(matched.Images) > len(names) {
+		if len(visible) > 0 {
+			logging.Log.Debugf("豆包源图核对：本批 %d 张，页面 %d 张，%s", len(names), len(visible), washMappingReason(matched.Reason))
+		}
+		return visible, unresolved
+	}
+	seen := make([]bool, len(names)+1)
+	verified := 0
+	for i, index := range matched.Indices {
+		if index == 0 && matched.Review {
+			continue
+		}
+		if index < 1 || index > len(names) || seen[index] {
+			return visible, ErrWashNeedsReview
+		}
+		seen[index] = true
+		matched.Images[i].SourceIndex = index
+		verified++
+	}
+	logging.Log.Debugf("豆包源图核对：本批 %d 张，页面 %d 张，唯一关联 %d 张，待核对 %d 张", len(names), len(visible), verified, len(matched.Images)-verified)
+	if unresolved == errWashReplyPending {
+		return matched.Images, unresolved
+	}
+	if matched.Review {
+		logging.Log.Debugf("豆包本批不自动补跑：%s", washMappingReason(matched.Reason))
+		return matched.Images, ErrWashNeedsReview
+	}
+	return matched.Images, nil
+}
+
+// 仅记录预定义的原因，不输出附件名、会话内容或带签名的图片地址。
+func washMappingReason(reason string) string {
+	switch reason {
+	case "turn":
+		return "当前对话或消息轮次已改变"
+	case "conversation":
+		return "对话地址未就绪"
+	case "unavailable":
+		return "未读到对话记录"
+	case "batch":
+		return "无法唯一确认本批附件"
+	case "images":
+		return "结果地址无效、重复或与原图不一致"
+	case "references":
+		return "源图引用缺失或有冲突"
+	case "unstable":
+		return "多次读取的源图关联不一致"
+	case "pending":
+		return errWashReplyPending.Error()
+	default:
+		return "未取得可验证的关联"
+	}
 }

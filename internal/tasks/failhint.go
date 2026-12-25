@@ -98,6 +98,10 @@ func (t Task) CanRetryInBatch() bool {
 	return false
 }
 
+func sendUnconfirmed(text string) bool {
+	return strings.Contains(text, "发送状态未确认") || strings.Contains(text, "E_SEND_UNCERTAIN")
+}
+
 // ClassifyFailure 给一条失败任务一句话和一个按钮。
 // 额度、限流、验证码、登录沿用 classifyFault，不另写一套探测。
 // 超时、额度不足、需登录、已停止要写出类别，不能收成一句「出图失败」。
@@ -121,8 +125,11 @@ func ClassifyFailure(status Status, raw string) FailHint {
 		}
 		return FailHint{FailUnmatched, "结果已放入待核对，请检查", "查看待核对"}
 	}
-	if strings.Contains(text, "发送状态未确认") || strings.Contains(text, "E_SEND_UNCERTAIN") {
+	if sendUnconfirmed(text) {
 		return FailHint{FailReview, "发送状态未确认，请先检查原账号网页", "核对后重试"}
+	}
+	if strings.Contains(text, "已确认接收本批") {
+		return FailHint{FailReview, text, "核对后重试"}
 	}
 	if strings.Contains(text, "未按源图保存") {
 		return FailHint{FailUnknown, "无法确认图片对应关系，请检查豆包页面", "重试"}

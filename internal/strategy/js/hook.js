@@ -481,14 +481,18 @@
     }
     return JSON.stringify({ byUrl: byUrl, byIndex: byIndex });
   };
-  function beginGeneration() {
+  function beginGeneration(url) {
     if (!taskNumber) return null;
     pendingGeneration++;
-    return { task: taskNumber, done: false };
+    // 读取对话本身以及后台历史轮询也命中 generationURL。少图判定只等本轮的生成流。
+    var turn = doubaoTurn && doubaoCompletionURL(url) ? doubaoTurn : null;
+    if (turn) turn.pending = (turn.pending || 0) + 1;
+    return { task: taskNumber, done: false, turn: turn };
   }
   function finishGeneration(ticket) {
     if (!ticket || ticket.done) return;
     ticket.done = true;
+    if (ticket.turn) ticket.turn.pending--;
     if (ticket.task === taskNumber) pendingGeneration = Math.max(0, pendingGeneration - 1);
   }
   window.__tulaiPendingGeneration = function () { return pendingGeneration; };
@@ -562,7 +566,7 @@
     var wrappedFetch = new Proxy(origFetch, {apply: function (target, receiver, args) {
       var input = args[0];
       var url = (typeof input === 'string') ? input : (input && input.url) || (input && typeof input.href === 'string' ? input.href : '') || '';
-      var requestTask = taskNumber, isJimengAPI = jimengAPIURL(url), relevant = generationURL(url), ticket = relevant ? beginGeneration() : null, p;
+      var requestTask = taskNumber, isJimengAPI = jimengAPIURL(url), relevant = generationURL(url), ticket = relevant ? beginGeneration(url) : null, p;
       if (isJimengAPI) observeJimengRequest(url, args[1] && args[1].body, requestTask);
       try { p = Reflect.apply(target, realWindowReceiver(receiver), args); } catch (e) { finishGeneration(ticket); throw e; }
       if (relevant || isJimengAPI) {
@@ -623,7 +627,7 @@
   XMLHttpRequest.prototype.open = wrappedOpen;
   var origSend = XMLHttpRequest.prototype.send;
   var wrappedSend = new Proxy(origSend, {apply: function (target, xhr, args) {
-    var url = xhrURLs.get(xhr) || '', requestTask = taskNumber, isJimengAPI = jimengAPIURL(url), ticket = generationURL(url) ? beginGeneration() : null;
+    var url = xhrURLs.get(xhr) || '', requestTask = taskNumber, isJimengAPI = jimengAPIURL(url), ticket = generationURL(url) ? beginGeneration(url) : null;
     if (isJimengAPI) observeJimengRequest(url, args[0], requestTask);
     xhr.addEventListener('loadend', function () { finishGeneration(ticket); }, { once: true });
     xhr.addEventListener('load', function () {
@@ -1625,6 +1629,8 @@
     if (!scoped) nudgeUnscopedDoubaoSlots(replies);
     var groups = [];
     var busy = composerStopping();
+    var pending = !!scoped && (doubaoTurn.pending > 0 || !!doubaoTurn.followedByUser);
+    var slots = 0;
     var bar = false;
     var finished = false;
     var expect = 0;
@@ -1632,6 +1638,12 @@
       if (replyBusy(root)) busy = true;
       if (actionBar(root)) bar = true;
       if (replyFinished(root)) finished = true;
+      else if (scoped) pending = true;
+      if (scoped) {
+        slots += imageSlots(root).length;
+        if (root.getAttribute('data-streaming') === 'true' || root.getAttribute('data-finished') === 'false' ||
+            root.querySelector('[data-streaming="true"],[data-finished="false"]')) pending = true;
+      }
       var declared = declaredCount(root);
       if (declared > expect) expect = declared;
       root.querySelectorAll('img').forEach(function (img) {
@@ -1690,6 +1702,8 @@
     else reason = 'images-ready';
     return {
       busy: busy,
+      pending: pending || slots > images.length,
+      here: scoped ? location.origin + location.pathname : '',
       done: !busy && images.length > 0 && finished,
       expect: expect,
       bar: bar,

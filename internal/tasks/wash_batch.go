@@ -293,23 +293,50 @@ func (e *Engine) saveVerifiedWashBatch(ctx context.Context, sess *cdp.Session, t
 			return nil, reviewErr
 		}
 	}
-	if len(results) < len(t.batch) {
-		return nil, fmt.Errorf("本批发送 %d 张，已按源图关联保存 %d 张，缺少 %d 张结果，请重试未完成源图", len(t.batch), len(t.Results), len(t.batch)-len(t.Results))
-	}
 	return nil, nil
 }
 
 func (e *Engine) saveWashBatch(ctx context.Context, t *Task, results []strategy.Result, indices []int) error {
-	_, err := e.saveVerifiedWashBatch(ctx, nil, t, results, indices)
-	return err
+	return e.saveWashResults(ctx, nil, t, results, indices, nil)
+}
+
+// 只有策略已明确逐张核对的混合结果才能拆开保存。零序号只进待核对，
+// 其他序号仍由 saveVerifiedWashBatch 整组检查范围和唯一性。
+func (e *Engine) saveReviewedWashBatch(ctx context.Context, sess *cdp.Session, t *Task, results []strategy.Result, indices []int) ([]strategy.Result, error) {
+	if len(indices) != len(results) || len(results) > len(t.batch) {
+		return results, strategy.ErrWashNeedsReview
+	}
+	var verified, review []strategy.Result
+	var sources []int
+	for i, result := range results {
+		if indices[i] != result.SourceIndex {
+			return results, strategy.ErrWashNeedsReview
+		}
+		if result.SourceIndex == 0 {
+			review = append(review, result)
+			continue
+		}
+		verified = append(verified, result)
+		sources = append(sources, result.SourceIndex)
+	}
+	if len(verified) == 0 {
+		return review, strategy.ErrWashNeedsReview
+	}
+	unsaved, err := e.saveVerifiedWashBatch(ctx, sess, t, verified, sources)
+	return append(review, unsaved...), errors.Join(strategy.ErrWashNeedsReview, err)
 }
 
 func (e *Engine) saveWashResults(ctx context.Context, sess *cdp.Session, t *Task, results []strategy.Result, indices []int, resultErr error) error {
 	want := max(1, len(t.batch))
 	unsaved := results
-	if resultErr == nil {
+	if resultErr == strategy.ErrWashNeedsReview && want > 1 && t.Platform == "豆包" {
+		unsaved, resultErr = e.saveReviewedWashBatch(ctx, sess, t, results, indices)
+	} else if resultErr == nil {
 		if want > 1 {
 			unsaved, resultErr = e.saveVerifiedWashBatch(ctx, sess, t, results, indices)
+			if resultErr == nil && len(results) < want {
+				resultErr = fmt.Errorf("本批发送 %d 张，已按源图关联保存 %d 张，缺少 %d 张结果，请重试未完成源图", want, len(t.Results), want-len(t.Results))
+			}
 		} else if len(results) != 1 {
 			resultErr = fmt.Errorf("本批发送 1 张，但取得 %d 张结果，未按源图保存，请检查%s页面", len(results), washPlatformLabel(t.Platform))
 		} else {

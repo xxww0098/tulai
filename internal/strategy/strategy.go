@@ -437,6 +437,7 @@ func resultSettleFor(images []Result) time.Duration {
 
 type liveShot struct {
 	Busy       bool     `json:"busy"`
+	Pending    bool     `json:"pending"`
 	Done       bool     `json:"done"`
 	Expect     int      `json:"expect"`
 	Bar        bool     `json:"bar"`
@@ -523,18 +524,18 @@ func isReplyQuotaFault(fault string) bool {
 const replyFaultFor = 1500 * time.Millisecond
 
 func detectKey(live liveShot) string {
-	return fmt.Sprintf("%d %t %t %d %d %s", len(live.Images), live.Busy, live.Bar, live.Expect, live.Replies, live.Reason)
+	return fmt.Sprintf("%d %t %t %t %d %d %s", len(live.Images), live.Busy, live.Pending, live.Bar, live.Expect, live.Replies, live.Reason)
 }
 
 func detectLine(live liveShot, stable time.Duration) string {
-	return fmt.Sprintf("检测 images=%d busy=%t bar=%t expect=%d replies=%d stable_ms=%d reason=%s",
-		len(live.Images), live.Busy, live.Bar, live.Expect, live.Replies, stable.Milliseconds(), live.Reason)
+	return fmt.Sprintf("检测 images=%d busy=%t bar=%t expect=%d replies=%d stable_ms=%d reason=%s pending=%t",
+		len(live.Images), live.Busy, live.Bar, live.Expect, live.Replies, stable.Milliseconds(), live.Reason, live.Pending)
 }
 
 func liveKey(images []Result) string {
 	var b strings.Builder
 	for _, image := range images {
-		fmt.Fprintf(&b, "%s@%dx%d\n", image.URL, image.Width, image.Height)
+		fmt.Fprintf(&b, "%s\t%s@%dx%d\n", image.URL, image.RawURL, image.Width, image.Height)
 	}
 	return b.String()
 }
@@ -565,6 +566,8 @@ func waitForResultFor(s *cdp.Session, platform string, timeout time.Duration, wa
 	var since time.Time
 	var key string
 	var held []Result
+	var short doubaoShortReply
+	var mostSeen int
 	var lastDetect, lastFail string
 	var offSince, faultSince, degradedSince, textOnlySince, nextRouteProbe, geminiTextSince time.Time
 	routeCheckedCreation := false
@@ -682,7 +685,7 @@ func waitForResultFor(s *cdp.Session, platform string, timeout time.Duration, wa
 							if info.HasCreations || strings.EqualFold(info.AgentPSM, "flow.agent.creation") {
 								routeCheckedCreation = true
 								if len(washAttachments) > 1 && info.HasCreations {
-									if matched := resolveDoubaoWash(s, washAttachments, nil); len(matched) == len(washAttachments) {
+									if matched, err := resolveDoubaoWash(s, washAttachments, held); err == nil && len(matched) == len(washAttachments) {
 										return matched, nil
 									}
 								}
@@ -711,6 +714,7 @@ func waitForResultFor(s *cdp.Session, platform string, timeout time.Duration, wa
 			}
 			if len(live.Images) > 0 {
 				held = live.Images
+				mostSeen = max(mostSeen, len(held))
 			}
 			stable := time.Duration(0)
 			urls := liveKey(live.Images)
@@ -722,9 +726,7 @@ func waitForResultFor(s *cdp.Session, platform string, timeout time.Duration, wa
 				stable = time.Since(since)
 				if stable >= resultSettleFor(live.Images) && len(live.Images) >= len(washAttachments) {
 					if len(washAttachments) > 1 {
-						if matched := resolveDoubaoWash(s, washAttachments, live.Images); len(matched) > 0 {
-							return matched, nil
-						}
+						return resolveDoubaoWash(s, washAttachments, live.Images)
 					}
 					return live.Images, nil
 				}
@@ -736,14 +738,35 @@ func waitForResultFor(s *cdp.Session, platform string, timeout time.Duration, wa
 				lastDetect = sig
 				logging.Log.Debugf("%s", detectLine(live, stable))
 			}
-			if len(washAttachments) > 1 && !live.Busy && time.Now().After(nextProbe) && time.Until(deadline) > 5*time.Second {
+			if len(washAttachments) > 1 && short.settled(live, len(washAttachments), urls, time.Now()) {
+				if short.checked != nil {
+					logging.Log.Info("豆包本轮回复已完成，页面显示 %d/%d 张，核对后收取 %d 张", len(live.Images), len(washAttachments), len(short.checked))
+					if len(short.checked) < mostSeen {
+						// 页面虚拟滚动可能移除旧图卡，不能把曾出现过的图当作明确缺图。
+						logging.Log.Debugf("豆包本轮曾检测到 %d 张，现有结果不足以确认缺图，不自动补跑", mostSeen)
+						return short.checked, ErrWashNeedsReview
+					}
+					return short.checked, short.err
+				}
+				short.checked, short.err = resolveDoubaoWash(s, washAttachments, live.Images)
+				if errors.Is(short.err, errWashReplyPending) {
+					short = doubaoShortReply{}
+				}
+				// 核对是异步的。立即重新读页面，确认期间没有继续生成或补图。
+				continue
+			}
+			if len(washAttachments) > 1 && short.since.IsZero() && !live.Busy && time.Now().After(nextProbe) && time.Until(deadline) > 5*time.Second {
 				nextProbe = time.Now().Add(15 * time.Second)
-				if matched := resolveDoubaoWash(s, washAttachments, nil); len(matched) == len(washAttachments) {
+				matched, err := resolveDoubaoWash(s, washAttachments, held)
+				mostSeen = max(mostSeen, len(matched))
+				if err == nil && len(matched) == len(washAttachments) {
 					return matched, nil
 				}
 			}
-		} else if err != nil {
-			if msg := err.Error(); msg != lastFail {
+		} else {
+			short = doubaoShortReply{}
+			if err != nil && err.Error() != lastFail {
+				msg := err.Error()
 				lastFail = msg
 				logging.Log.Debugf("检测失败 %s", msg)
 			}
@@ -758,12 +781,19 @@ func waitForResultFor(s *cdp.Session, platform string, timeout time.Duration, wa
 		}
 	}
 	if len(washAttachments) > 1 {
-		if matched := resolveDoubaoWash(s, washAttachments, held); len(matched) > 0 {
-			return matched, nil
+		matched, err := resolveDoubaoWash(s, washAttachments, held)
+		if ctxErr := s.Ctx().Err(); ctxErr != nil {
+			return nil, ctxErr
 		}
-		if len(held) == 0 {
+		if len(matched) == 0 {
 			return nil, ErrWashWaitTimeout
 		}
+		if len(matched) < len(washAttachments) || errors.Is(err, errWashReplyPending) {
+			// 到点仍未确认回复结束，缺少的图可能还在生成，不自动补跑。
+			logging.Log.Info("豆包等待超时，保留已有的 %d/%d 张结果，其余需核对", len(matched), len(washAttachments))
+			return matched, ErrWashNeedsReview
+		}
+		return matched, err
 	}
 	if len(held) > 0 && timeout >= imageStableFor {
 		logging.Log.Info("出图超时，先保存已有的 %d 张", len(held))

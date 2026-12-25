@@ -85,6 +85,33 @@ func TestCaptchaBeforeSendResendsAfterVerify(t *testing.T) {
 	}
 }
 
+func TestCaptchaAfterUncertainSendNeverResubmits(t *testing.T) {
+	for _, failure := range []error{
+		errors.Join(strategy.ErrSubmissionUncertain, context.Canceled),
+		errors.New("E_SEND_UNCERTAIN: 验证码"),
+	} {
+		t.Run(failure.Error(), func(t *testing.T) {
+			saveCaptchaHooks(t)
+			var blocked bool
+			captchaVisible = func(*cdp.Session) (bool, error) { return blocked, nil }
+			captchaAlert = func(string, string) { blocked = false }
+			strat := &flowStrategy{}
+			strat.send = func() error {
+				if strat.sends == 1 {
+					blocked = true
+					return failure
+				}
+				return nil
+			}
+			task := &Task{Index: 1, Platform: "豆包", Prompt: "洗图", Status: StatusRunning}
+			err := (&Engine{}).submitTask(t.Context(), task, strat, nil)
+			if !errors.Is(err, failure) || strat.sends != 1 || !task.everSent || task.submitted {
+				t.Fatalf("err=%v sends=%d everSent=%t submitted=%t", err, strat.sends, task.everSent, task.submitted)
+			}
+		})
+	}
+}
+
 func TestHumanWaitSurvivesImageDeadlineAndKeepsSubmittedTask(t *testing.T) {
 	saveCaptchaHooks(t)
 	humanVerifyLimit = 80 * time.Millisecond

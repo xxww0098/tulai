@@ -353,8 +353,10 @@ func (e *Engine) drivePlatform(ctx context.Context, platform string, queue []Tas
 		if taskHitExitRisk(t) {
 			e.noteExitRisk(platform, used)
 		}
-		if e.opts.Wash && washBatchCap(platform) > 1 && ctxDone != nil && ctx.Err() == nil && len(t.batch) > 1 &&
-			t.Status == StatusFailed && len(t.Results) == 0 && isModeration(errors.New(t.Error)) &&
+		// 多个错误可以同时出现。需要核对的批次不能因为错误里另有审核或少图提示而重新发送。
+		canSplit := e.opts.Wash && washBatchCap(platform) > 1 && ctxDone != nil && ctx.Err() == nil &&
+			len(t.batch) > 1 && t.Status == StatusFailed && t.CanRetryInBatch()
+		if canSplit && len(t.Results) == 0 && isModeration(errors.New(t.Error)) &&
 			(soloFails < 3 || splitSaves > 0) {
 			subLimit := max(1, len(t.batch)/2)
 			logging.Log.Info("[queue]  #%d-%d %s批次触发内容审核，自动拆分为每批最多 %d 张重试", t.batch[0].Index, t.batch[len(t.batch)-1].Index, platform, subLimit)
@@ -369,8 +371,7 @@ func (e *Engine) drivePlatform(ctx context.Context, platform string, queue []Tas
 			return
 		}
 		// 多图洗图只返回部分已验证结果时：先将成功项结案，再自动将缺少的源图单独补跑一次。
-		if e.opts.Wash && washBatchCap(platform) > 1 && ctxDone != nil && ctx.Err() == nil && len(t.batch) > 1 &&
-			t.Status == StatusFailed && !t.partialRetried && strings.Contains(t.Error, "已按源图关联保存") {
+		if canSplit && t.submitted && !t.partialRetried && strings.Contains(t.Error, "已按源图关联保存") {
 			members := batchMembers(t)
 			var succeeded, missing []Task
 			for _, item := range members {

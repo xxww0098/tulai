@@ -37,6 +37,8 @@ flowchart TD
 | 边界 | 行为 | 实现位置 |
 |---|---|---|
 | 发送已尝试但未确认 | 仅结束当前任务，保留错误与已保存结果；错误同时包含网络、验证码、额度等信息时也不能进入自动重发 | `tasks.execute`（[`internal/tasks/execute.go`](../internal/tasks/execute.go)） |
+| 豆包批量洗图少图 | 本轮有回复操作栏，所有图格已就绪且连续 8 秒无变化后，核对本批附件和生成图引用。核对期间页面有变化或会话仍在生成时继续等待。只有连续两次核对一致、所有结果都能唯一关联且保存成功时，才对明确缺少的源图各单独补跑一次 | [结果等待](../internal/strategy/strategy.go)、[源图关联](../extension/doubao/source_map.js)、[补跑调度](../internal/tasks/platform_run.go) |
+| 关联有歧义、到时仍未完成或已提交后断开 | 保留已核对的结果。无法关联的图片使用独立文件名存入「待核对」。未确认的源图需逐项核对，跳过自动拆批和批量重试 | [批量保存](../internal/tasks/wash_batch.go)、[失败分类](../internal/tasks/failhint.go) |
 | 已确认发送后出现账号故障 | 更新账号健康，保留本任务的账号及提交状态；后续未提交任务可选其他账号 | `tasks.maybeRotate`（[`internal/tasks/rotate.go`](../internal/tasks/rotate.go)） |
 | 平台明确返回回复异常或审核拒绝 | 按各平台已有次数限制处理。已提交任务不能仅凭普通错误文本清空提交状态 | `tasks.execute` 与 `softenModeration`（[`internal/tasks/execute.go`](../internal/tasks/execute.go)、[`internal/tasks/failhint.go`](../internal/tasks/failhint.go)） |
 | 保存失败 | 中止本次启动，保留当前草稿、队列、会话 ID 和错误日志 | `ui.persistWorkspaceFor`（[`internal/ui/workbench_session.go`](../internal/ui/workbench_session.go)） |

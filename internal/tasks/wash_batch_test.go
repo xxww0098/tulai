@@ -262,7 +262,7 @@ func TestBoundWashKeepsTenPerFreshBatchAfterWaitTimeout(t *testing.T) {
 	}
 	for i, task := range e.View().Snapshot() {
 		if i < 20 {
-			if task.Status != StatusFailed || task.Attempts != 1 || !strings.Contains(task.Error, "原对话核对") {
+			if task.Status != StatusFailed || task.Attempts != 1 || !strings.Contains(task.Error, "原对话核对") || task.CanRetryInBatch() {
 				t.Fatalf("timed-out image %d should wait for review: %+v", i+1, task)
 			}
 		} else if task.Status != StatusSuccess || !slices.Equal(task.Results, []string{sources[i] + ".out"}) {
@@ -479,6 +479,103 @@ func TestUnverifiedWashAssociationsAreQuarantined(t *testing.T) {
 	}
 }
 
+func TestDoubaoTenWithEightVerifiedResultsOnlyRetriesMissingSources(t *testing.T) {
+	st := openRotateStore(t)
+	addNamed(t, st, "豆包", "甲")
+	e := NewEngine(st, nil, nil, "")
+	defer e.CloseSessions()
+	sources := numberedWashSources(10)
+	var dispatches [][]string
+	err := e.RunObserved(t.Context(), Options{
+		Platforms: []string{"豆包"}, Images: sources, Prompts: []string{"洗图"}, OutputPath: t.TempDir(),
+		Wash: true, WaitResult: true, RetryCount: 3, Concurrency: 1,
+	}, func(Task) {}, func(Progress) {}, func(ctx context.Context, task *Task) error {
+		dispatches = append(dispatches, slices.Clone(task.Images))
+		task.submitted = true
+		indices := []int{10, 2, 7, 8, 5, 1, 4, 3}
+		if len(dispatches) > 1 {
+			indices = []int{task.Index}
+		}
+		var results []strategy.Result
+		for _, idx := range indices {
+			results = append(results, strategy.Result{Data: resultPNG(t, byte(80+idx)), SourceIndex: idx, WatermarkRemoved: true})
+		}
+		return e.waitAndSave(ctx, task, &resultSequenceStrategy{rounds: [][]strategy.Result{results}}, nil)
+	})
+	if err != nil || !reflect.DeepEqual(dispatches, [][]string{sources, {sources[5]}, {sources[8]}}) {
+		t.Fatalf("expected exactly one solo attempt for sources 6 and 9, got %v, err=%v", dispatches, err)
+	}
+	for _, item := range e.View().Snapshot() {
+		if item.Status != StatusSuccess || len(item.Results) != 1 {
+			t.Fatalf("expected one result per source: %+v", item)
+		}
+		got, err := os.ReadFile(item.Results[0])
+		if err != nil || !bytes.Equal(got, resultPNG(t, byte(80+item.Index))) {
+			t.Fatalf("wrong result for source %d: %v", item.Index, err)
+		}
+	}
+}
+
+func TestDoubaoMixedWashResultsOnlySaveProvenSources(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		indices []int
+		review  int
+	}{
+		{"two conflicting images", []int{10, 2, 7, 8, 5, 1, 0, 0}, 2},
+		{"no references", make([]int, 8), 8},
+		{"interrupted after eight verified images", []int{10, 2, 7, 8, 5, 1, 3, 6}, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := openRotateStore(t)
+			addNamed(t, st, "豆包", "甲")
+			e := NewEngine(st, nil, nil, "")
+			defer e.CloseSessions()
+			results := make([]strategy.Result, len(tc.indices))
+			bySource := map[int][]byte{}
+			for i, index := range tc.indices {
+				results[i] = strategy.Result{Data: resultPNG(t, byte(75+i)), SourceIndex: index, WatermarkRemoved: true}
+				bySource[index] = results[i].Data
+			}
+			out := t.TempDir()
+			calls := 0
+			err := e.RunObserved(t.Context(), Options{
+				Platforms: []string{"豆包"}, Images: numberedWashSources(10), Prompts: []string{"洗图"},
+				Wash: true, WaitResult: true, RetryCount: 3, Concurrency: 1, OutputPath: out,
+			}, func(Task) {}, func(Progress) {}, func(ctx context.Context, task *Task) error {
+				calls++
+				task.submitted = true
+				strat := &resultSequenceStrategy{rounds: [][]strategy.Result{results}, waitErr: strategy.ErrWashNeedsReview}
+				return e.waitAndSave(ctx, task, strat, nil)
+			})
+			if err != nil || calls != 1 {
+				t.Fatalf("unexpected requeue: calls=%d err=%v", calls, err)
+			}
+			for _, item := range e.View().Snapshot() {
+				if want := bySource[item.Index]; want != nil {
+					if item.Status != StatusSuccess || len(item.Results) != 1 {
+						t.Fatalf("missing verified result: %+v", item)
+					}
+					if got, err := os.ReadFile(item.Results[0]); err != nil || !bytes.Equal(got, want) {
+						t.Fatalf("wrong data for source %d: %v", item.Index, err)
+					}
+				} else if len(item.Results) > 0 || !item.RequiresIndividualReview() || item.CanRetryInBatch() {
+					t.Fatalf("unresolved source must stay for review: %+v", item)
+				}
+			}
+			files, err := filepath.Glob(filepath.Join(out, "待核对", "洗图", "*", "*.png"))
+			if err != nil || len(files) != tc.review {
+				t.Fatalf("review files: %v, want %d, err=%v", files, tc.review, err)
+			}
+			for _, file := range files {
+				if !strings.Contains(filepath.Base(file), "未匹配") {
+					t.Errorf("unverified image was named after a source: %s", file)
+				}
+			}
+		})
+	}
+}
+
 func TestSentWashBatchDoesNotResendAfterFailure(t *testing.T) {
 	e := &Engine{opts: Options{RetryCount: 3}}
 	task := Task{batch: []Task{{}, {}}, Images: []string{"a", "b"}}
@@ -490,6 +587,54 @@ func TestSentWashBatchDoesNotResendAfterFailure(t *testing.T) {
 	})
 	if calls != 1 || got.Status != StatusFailed {
 		t.Fatalf("submitted batch retried: calls=%d task=%+v", calls, got)
+	}
+}
+
+func TestWashBatchReviewNeverSplitsOrRequeues(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+	}{
+		{"connection lost", errHealCrashed},
+		{"page canceled", context.Canceled},
+		{"uncertain with cancellation", errors.Join(strategy.ErrSubmissionUncertain, context.Canceled)},
+		{"uncertain code with moderation", errors.New("E_SEND_UNCERTAIN: 审核不通过")},
+		{"uncertain with moderation", errors.Join(strategy.ErrSubmissionUncertain, strategy.ErrModeration)},
+		{"uncertain with partial save", errors.Join(strategy.ErrSubmissionUncertain, errors.New("已按源图关联保存 1 张"))},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := openRotateStore(t)
+			addNamed(t, st, "豆包", "甲")
+			e := NewEngine(st, nil, nil, "")
+			defer e.CloseSessions()
+			calls := 0
+			err := e.RunObserved(t.Context(), Options{
+				Platforms: []string{"豆包"}, Prompts: []string{"洗图"}, Images: numberedWashSources(10),
+				Wash: true, WaitResult: true, RetryCount: 3, Concurrency: 1,
+			}, func(Task) {}, func(Progress) {}, func(_ context.Context, task *Task) error {
+				calls++
+				task.submitted = !errors.Is(tc.err, strategy.ErrSubmissionUncertain)
+				if calls == 1 && strings.Contains(tc.err.Error(), "已按源图关联保存") {
+					task.batch[0].Results = []string{"saved.png"}
+					task.Results = []string{"saved.png"}
+				}
+				return tc.err
+			})
+			if err != nil || calls != 1 {
+				t.Fatalf("review-only batch dispatched %d times, err=%v", calls, err)
+			}
+			for _, task := range e.View().Snapshot() {
+				if len(task.Results) > 0 {
+					continue
+				}
+				if task.CanRetryInBatch() || !task.RequiresIndividualReview() {
+					t.Fatalf("must review before retrying: %+v", task)
+				}
+				if errors.Is(tc.err, errHealCrashed) && (!strings.Contains(task.Error, "连接中断") || strings.Contains(task.Error, "崩溃")) {
+					t.Fatalf("session cancellation is not proof of a crash: %s", task.Error)
+				}
+			}
+		})
 	}
 }
 

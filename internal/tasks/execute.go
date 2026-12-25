@@ -52,6 +52,10 @@ type uploadFailure struct{ err error }
 func (u uploadFailure) Error() string   { return u.err.Error() }
 func (u uploadFailure) Unwrap() []error { return []error{u.err, errUploadFailed} }
 
+func submissionUncertain(err error) bool {
+	return err != nil && (errors.Is(err, strategy.ErrSubmissionUncertain) || sendUnconfirmed(err.Error()))
+}
+
 // execute 执行单个任务（含重试）。
 func (e *Engine) execute(ctx context.Context, t Task, attempt func(context.Context, *Task) error) Task {
 	maxAttempts := 1 + e.opts.RetryCount
@@ -70,18 +74,20 @@ func (e *Engine) execute(ctx context.Context, t Task, attempt func(context.Conte
 			t.ranOn = t.BrowserID
 		}
 		err := attempt(ctx, &t)
-		if errors.Is(ctx.Err(), context.Canceled) || errors.Is(err, context.Canceled) {
-			t.Status = StatusSkipped
-			t.Error = "已停止"
-			return t
+		if ctx.Err() != nil && !endedByTimeout(ctx, nil) {
+			return stoppedTask(ctx, t)
 		}
 		// 点击后的错误可能同时含网络、验证码或额度信息，先守住不能重发的边界。
-		if errors.Is(err, strategy.ErrSubmissionUncertain) {
+		if submissionUncertain(err) {
 			t.Status = StatusFailed
 			t.Error = err.Error()
 			if endedByTimeout(ctx, err) {
 				t.Error = "出图超时；" + err.Error()
 			}
+			return t
+		}
+		if errors.Is(err, context.Canceled) && ctx.Err() == nil && !(t.submitted && len(t.batch) > 1) {
+			t.Status, t.Error = StatusSkipped, "已停止"
 			return t
 		}
 		if errors.Is(err, errJimengBatchShrink) {
@@ -141,8 +147,12 @@ func (e *Engine) execute(ctx context.Context, t Task, attempt func(context.Conte
 				t.Error = fmt.Sprintf("%s已确认接收本批，等待生成结果超时，请在原对话核对结果后再重试", plat)
 				return t
 			}
+			if errors.Is(err, errHealCrashed) || errors.Is(err, context.Canceled) {
+				t.Error = fmt.Sprintf("%s已确认接收本批，页面连接中断，请在原对话核对结果后再重试", plat)
+				return t
+			}
 			msg := err.Error()
-			if strings.Contains(msg, "未按源图保存") || strings.Contains(msg, "已按源图关联保存") || strings.Contains(msg, "未匹配结果保存在 ") || isModeration(err) || classifyFault(err) != faultNone || errors.Is(err, strategy.ErrSubmissionUncertain) || errors.Is(err, strategy.ErrPlatformReply) {
+			if strings.Contains(msg, "未按源图保存") || strings.Contains(msg, "已按源图关联保存") || strings.Contains(msg, "未匹配结果保存在 ") || isModeration(err) || classifyFault(err) != faultNone || errors.Is(err, strategy.ErrWashNeedsReview) || errors.Is(err, strategy.ErrPlatformReply) {
 				t.Error = msg
 			} else {
 				t.Error = fmt.Sprintf("本批已发送或发送状态未确认，请检查%s结果后再重试：%s", plat, msg)
@@ -377,7 +387,8 @@ func (e *Engine) attempt(ctx context.Context, t *Task) (attemptErr error) {
 	work, workCancel := context.WithCancel(ctx)
 	defer workCancel()
 	// 调试连接断了就结束这一次尝试，整批任务继续，交给自愈重启。
-	context.AfterFunc(sess.Ctx(), workCancel)
+	stopWatching := context.AfterFunc(sess.Ctx(), workCancel)
+	defer stopWatching()
 	closed := make(chan struct{})
 	stopSession := context.AfterFunc(ctx, func() {
 		sess.Close()
@@ -403,8 +414,8 @@ func (e *Engine) attempt(ctx context.Context, t *Task) (attemptErr error) {
 		if sess.Ctx().Err() != nil {
 			sess.Close()
 			e.forgetSession(sess)
-			if attemptErr == nil || errors.Is(attemptErr, context.Canceled) || errors.Is(attemptErr, context.DeadlineExceeded) {
-				attemptErr = fmt.Errorf("%w", errHealCrashed)
+			if !submissionUncertain(attemptErr) && (attemptErr == nil || errors.Is(attemptErr, context.Canceled) || errors.Is(attemptErr, context.DeadlineExceeded)) {
+				attemptErr = errHealCrashed
 			}
 		}
 	}()
@@ -485,7 +496,7 @@ func (e *Engine) submitTask(ctx context.Context, t *Task, strat strategy.Strateg
 			return err
 		}
 		err := e.submitOnce(t, strat, sess)
-		if err == nil || t.submitted {
+		if err == nil || t.submitted || submissionUncertain(err) {
 			return err
 		}
 		blocked, _ := captchaVisible(sess)
@@ -660,7 +671,7 @@ func (e *Engine) submitOnce(t *Task, strat strategy.Strategy, sess *cdp.Session)
 			e.setTaskPhase(t, PhaseGenerating)
 			return nil
 		}
-		if errors.Is(err, strategy.ErrSubmissionUncertain) {
+		if submissionUncertain(err) {
 			t.everSent = true
 			t.noUse = false
 		} else if !t.everSent {

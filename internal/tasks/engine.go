@@ -654,7 +654,8 @@ func (e *Engine) session(ctx context.Context, platform string, browserID int64, 
 	captcha.Attach(sess, solver, false, func() {
 		e.store.UpdateBrowser(browserID, true, false)
 	})
-	sess.KeepAlive(ctx, 30*time.Second)
+	// 页面会跨批次复用，创建它的单批任务结束时不能停掉保活。
+	sess.KeepAlive(sess.Ctx(), 30*time.Second)
 
 	e.mu.Lock()
 	// 竞态：他人先建了就复用

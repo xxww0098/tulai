@@ -75,3 +75,45 @@ func TestDetectLogOnlyOnChange(t *testing.T) {
 		t.Fatal("the line itself still carries stable_ms when the state does change")
 	}
 }
+
+func TestDoubaoShortReplyRequiresContinuousCompletion(t *testing.T) {
+	now := time.Unix(1000, 0)
+	live := liveShot{Done: true, Bar: true, Replies: 1, Reason: "images-ready", Here: "/chat/1", Images: make([]Result, 8)}
+	for i := range live.Images {
+		live.Images[i].URL = string(rune('a' + i))
+	}
+	for name, change := range map[string]func(*liveShot){
+		"no action bar":      func(s *liveShot) { s.Bar = false },
+		"still generating":   func(s *liveShot) { s.Busy = true },
+		"pending stream":     func(s *liveShot) { s.Pending = true },
+		"not done":           func(s *liveShot) { s.Done = false },
+		"no reply":           func(s *liveShot) { s.Replies = 0 },
+		"unfinished":         func(s *liveShot) { s.Reason = "unfinished" },
+		"more expected":      func(s *liveShot) { s.Expect = 10 },
+		"empty":              func(s *liveShot) { s.Images = nil },
+		"full":               func(s *liveShot) { s.Images = make([]Result, 10) },
+		"four more appeared": func(s *liveShot) { s.Images = s.Images[:4] },
+		"another reply":      func(s *liveShot) { s.Replies++ },
+		"chat changed":       func(s *liveShot) { s.Here = "/chat/2" },
+		"new original":       func(s *liveShot) { s.Images[0].RawURL = "new" },
+		"pixels changed":     func(s *liveShot) { s.Images[0].Width++ },
+	} {
+		t.Run(name, func(t *testing.T) {
+			var short doubaoShortReply
+			check := func(s liveShot, at time.Duration) bool {
+				return short.settled(s, 10, liveKey(s.Images), now.Add(at))
+			}
+			const grace = doubaoShortReplySettle
+			if check(live, 0) || check(live, grace-time.Millisecond) || !check(live, grace) {
+				t.Fatal("short reply must stay finished throughout the grace period")
+			}
+			short.checked = live.Images
+			changed := live
+			changed.Images = append([]Result(nil), live.Images...)
+			change(&changed)
+			if check(changed, grace+time.Second) || short.checked != nil || check(live, grace+2*time.Second) {
+				t.Fatal("stale verification survived a change in the reply")
+			}
+		})
+	}
+}
