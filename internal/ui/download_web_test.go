@@ -303,40 +303,30 @@ func TestDownloadPageBatchTracksRealTimeBytesAndSpeed(t *testing.T) {
 	raw := imageData.Bytes()
 	payload := append(append([]byte(nil), raw...), bytes.Repeat([]byte{0x00}, 32*1024)...)
 
+	// 逐张放行：等界面确认第一张的字节数，再跨过测速窗口发送第二张。
+	// 小块写入可能被下载器合并，不能靠服务端 Write 的间隔推断界面采样时机。
+	nextImage := make(chan struct{}, 1)
+	nextImage <- struct{}{}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/gallery" {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			fmt.Fprint(w, `<title>速率测试相册</title><img src="/1.png"><img src="/2.png"><img src="/3.png"><img src="/4.png">`)
 			return
 		}
-		if r.URL.Path == "/4.png" {
-			// 最后一张按 120ms 分块下发：进度事件以大于 updateTaskSpeed 最小窗口（100ms）
-			// 的间隔持续增长，实时速率必然出现多次非零采样。此前是卡住最后一张直到
-			// 采到速率才放行，但等待期间零字节流动、没有任何进度事件；CI 高负载下
-			// 前三张 70ms 的间隔可能被压进最小窗口，速率整场为零（2026-12-12 CI 红的形态）。
-			w.Header().Set("Content-Type", "image/png")
-			chunk := len(payload) / 4
-			for i := range 4 {
-				time.Sleep(120 * time.Millisecond)
-				lo, hi := i*chunk, (i+1)*chunk
-				if i == 3 {
-					hi = len(payload)
-				}
-				if _, err := w.Write(payload[lo:hi]); err != nil {
-					return
-				}
-			}
+		select {
+		case <-nextImage:
+		case <-r.Context().Done():
 			return
 		}
-		time.Sleep(70 * time.Millisecond)
 		w.Header().Set("Content-Type", "image/png")
 		_, _ = w.Write(payload)
 	}))
 	defer server.Close()
+	defer close(nextImage)
 
 	a, _ := newDownloadApp(t)
 	a.dlDir = t.TempDir()
-	a.downloadConc = 1 // serialize image downloads so duration > 140ms and speed samples fire reliably
+	a.downloadConc = 1
 	a.BindHost(&recordingDownloadHost{})
 	a.StartActor()
 	defer a.StopActor()
@@ -347,6 +337,7 @@ func TestDownloadPageBatchTracksRealTimeBytesAndSpeed(t *testing.T) {
 
 	var sawLiveSpeed bool
 	var sawLiveWritten bool
+	released := 1
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
 		state := svc.GetDownloadState(ctx)
@@ -355,6 +346,13 @@ func TestDownloadPageBatchTracksRealTimeBytesAndSpeed(t *testing.T) {
 		}
 		if len(state.Tasks) == 1 && state.Tasks[0].Written > 0 && state.Tasks[0].Phase == "下载中" {
 			sawLiveWritten = true
+			if released < 4 && state.Tasks[0].ImagesDone == released {
+				if released == 1 {
+					time.Sleep(200 * time.Millisecond)
+				}
+				nextImage <- struct{}{}
+				released++
+			}
 		}
 		if state.CountDone == 1 {
 			break
