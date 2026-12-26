@@ -23,7 +23,7 @@ func TestRunDispatchesIdleBrowserPastBusyTask(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	st.Set("browser_backend", "Chrome")
+
 	for _, platform := range []string{"豆包", "千问", "千问"} {
 		if _, err := st.AddBrowser(platform, "test", ""); err != nil {
 			t.Fatal(err)
@@ -79,7 +79,7 @@ func TestRunSendWaitPerResourceWithoutTrailingDelay(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer st.Close()
-			st.Set("browser_backend", backend)
+
 			opts := Options{Platforms: []string{"豆包"}, Images: []string{"a.png", "b.png"}, Concurrency: 4, SendWait: 10}
 			if _, err := st.AddBrowser("豆包", "test", ""); err != nil {
 				t.Fatal(err)
@@ -161,7 +161,7 @@ func TestRunCoolingBrowserDoesNotOccupyWorker(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	st.Set("browser_backend", "Chrome")
+
 	for _, platform := range []string{"豆包", "千问"} {
 		if _, err := st.AddBrowser(platform, "test", ""); err != nil {
 			t.Fatal(err)
@@ -346,7 +346,7 @@ func TestOneFailedWorkerDoesNotCancelTheOther(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	st.Set("browser_backend", "Chrome")
+
 	first, err := st.AddBrowser("豆包", "豆包1", "")
 	if err != nil {
 		t.Fatal(err)
@@ -446,7 +446,7 @@ func TestAutoConcurrencyRunsOneJobPerAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	st.Set("browser_backend", "Chrome")
+
 	for range 3 {
 		if _, err := st.AddBrowser("豆包", "test", ""); err != nil {
 			t.Fatal(err)
@@ -473,7 +473,7 @@ func TestManualConcurrencyCapsBelowAccountCount(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	st.Set("browser_backend", "Chrome")
+
 	for range 3 {
 		if _, err := st.AddBrowser("豆包", "test", ""); err != nil {
 			t.Fatal(err)
@@ -533,7 +533,7 @@ func TestAutoConcurrencyFollowsAccountRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	st.Set("browser_backend", "Chrome")
+
 	first, err := st.AddBrowser("豆包", "甲", "")
 	if err != nil {
 		t.Fatal(err)
@@ -586,7 +586,7 @@ func TestAutoConcurrencyPicksUpRecoveredAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	st.Set("browser_backend", "Chrome")
+
 	first, err := st.AddBrowser("豆包", "甲", "")
 	if err != nil {
 		t.Fatal(err)
@@ -643,7 +643,7 @@ func TestTwoAccountsOverlapOneTaskTime(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	st.Set("browser_backend", "Chrome")
+
 	if _, err := st.AddBrowser("豆包", "豆包1", ""); err != nil {
 		t.Fatal(err)
 	}
@@ -682,7 +682,7 @@ func TestQianwenIsNotBlockedByDoubao(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	st.Set("browser_backend", "Chrome")
+
 	if _, err := st.AddBrowser("豆包", "豆包1", ""); err != nil {
 		t.Fatal(err)
 	}
@@ -728,7 +728,7 @@ func TestFourInFlightAcrossPlatforms(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	st.Set("browser_backend", "Chrome")
+
 	for range 2 {
 		if _, err := st.AddBrowser("豆包", "豆包", ""); err != nil {
 			t.Fatal(err)

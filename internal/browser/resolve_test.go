@@ -1,46 +1,31 @@
 package browser
 
 import (
-	"slices"
+	"os"
+	"path/filepath"
 	"testing"
 
-	"github.com/xxww0098/tulai/internal/store"
+	"github.com/xxww0098/tulai/fingerprint/kernel"
 )
 
-func TestManagedEngineDefaultsToFingerprint(t *testing.T) {
-	for _, goos := range []string{"windows", "darwin", "linux"} {
-		if DefaultBackend(goos) != KindFingerprint {
-			t.Fatal(goos)
-		}
-		for _, value := range []string{"", "unknown", "other", "Fingerprint"} {
-			if NormalizeStoredBackend(goos, value) != KindFingerprint || CanonicalBackend(value) != KindFingerprint || ChoiceLabel(value) != KindFingerprint {
-				t.Fatal(value)
-			}
-		}
-		wantAMD64 := goos == "windows" || goos == "linux"
-		wantARM64 := goos == "darwin"
-		if RuntimeSupported(goos, "amd64", KindFingerprint) != wantAMD64 || RuntimeSupported(goos, "arm64", KindFingerprint) != wantARM64 {
-			t.Fatalf("unexpected Fingerprint platform support on %s", goos)
-		}
+func TestOnlyManagedChromiumCanLaunch(t *testing.T) {
+	dir := fakeLauncherRuntime(t)
+	if _, ok := kernel.Installed(dir); !ok {
+		t.Fatal("valid Chromium runtime was not detected")
 	}
-	if _, ok := InstalledRuntime(t.TempDir(), KindFingerprint); ok {
-		t.Fatal("empty directory looks installed for Fingerprint")
+	// Even a complete runtime and its activation marker in the old location
+	// must not satisfy the launcher's preflight.
+	root := filepath.Join(dir, "runtime")
+	if err := os.Rename(filepath.Join(root, "chromium"), filepath.Join(root, "fingerprint")); err != nil {
+		t.Fatal(err)
 	}
-	if status, exe := FormatDetected(nil); status != "Fingerprint 尚未安装" || exe != "" {
-		t.Fatalf("FormatDetected(nil) = %q, %q", status, exe)
+	if _, ok := kernel.Installed(dir); ok {
+		t.Fatal("runtime found outside the managed Chromium directory")
 	}
-}
-
-func TestAccountEnginesAlwaysReturnsFingerprint(t *testing.T) {
-	rows := []store.Browser{
-		{Platform: "豆包", Engine: KindFingerprint},
-		{Platform: "豆包", Disabled: true},
-		{Platform: "千问"},
+	if err := NewManagerWithConfig(dir).CheckLauncher(t.Context()); err == nil {
+		t.Fatal("missing Chromium kernel accepted")
 	}
-	if got := AccountEngines(rows, "豆包", KindFingerprint); !slices.Equal(got, []string{KindFingerprint}) {
-		t.Fatal(got)
-	}
-	if got := AccountEngines(nil, "千问", ""); !slices.Equal(got, []string{KindFingerprint}) {
-		t.Fatal(got)
+	if rel, err := AvailableRuntimeUpdate(t.Context(), dir); err != nil || rel != nil {
+		t.Fatalf("no installed kernel should mean no online update, got %+v, %v", rel, err)
 	}
 }

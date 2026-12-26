@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/xxww0098/tulai/internal/cdp"
 	"github.com/xxww0098/tulai/internal/store"
 	"github.com/xxww0098/tulai/internal/strategy"
 )
@@ -77,7 +78,7 @@ func TestQianwenBundlesAtMostTwoWashReferences(t *testing.T) {
 
 func TestFingerprintBundlesWash(t *testing.T) {
 	st := openRotateStore(t)
-	fp, err := st.AddManagedBrowser("豆包", "Fingerprint", "", store.EngineFingerprint)
+	fp, err := st.AddBrowser("豆包", "测试账号", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,17 +87,17 @@ func TestFingerprintBundlesWash(t *testing.T) {
 	e.opts = Options{Wash: true, WaitResult: true}
 	items := []Task{{Platform: "豆包", BrowserID: fp.ID, Prompt: "图", Images: []string{"a.png"}}, {Platform: "豆包", Prompt: "图", Images: []string{"b.png"}}}
 	if _, indices := e.bundleWashTasks(items, 0, items[0], 10, time.Now()); len(indices) != 2 {
-		t.Fatal("lost Fingerprint direct-CDP batch", indices)
+		t.Fatal("lost Chromium direct-CDP batch", indices)
 	}
 }
 
 func TestUnsentWashBatchKeepsEachSourceOnRotatedAccount(t *testing.T) {
 	st := openRotateStore(t)
-	first, err := st.AddManagedBrowser("豆包", "账号1", "", store.EngineFingerprint)
+	first, err := st.AddBrowser("豆包", "账号1", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := st.AddManagedBrowser("豆包", "账号2", "", store.EngineFingerprint)
+	second, err := st.AddBrowser("豆包", "账号2", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -197,7 +198,7 @@ func TestWashSendOnlyKeepsTheTenImageMessage(t *testing.T) {
 func TestRotatedWashBatchFitsRemainingAccountQuota(t *testing.T) {
 	st := openRotateStore(t)
 	first := addNamed(t, st, "豆包", "甲")
-	second, err := st.AddManagedBrowser("豆包", "Fingerprint", "", store.EngineFingerprint)
+	second, err := st.AddBrowser("豆包", "测试账号", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -409,6 +410,55 @@ func TestUnsentWashBatchDoesNotUseDailyLimit(t *testing.T) {
 	}
 }
 
+type washPrefetchStrategy struct {
+	resultSequenceStrategy
+	requested []string
+	raw       [][]byte
+}
+
+func (s *washPrefetchStrategy) FetchResultList(_ *cdp.Session, urls []string) [][]byte {
+	s.requested = slices.Clone(urls)
+	return s.raw
+}
+
+func TestWashPrefetchKeepsRawPositionsAndRetriesBrokenItems(t *testing.T) {
+	a, b, c, d := resultPNG(t, 51), resultPNG(t, 52), resultPNG(t, 53), resultPNG(t, 54)
+	var fetched []string
+	strat := &washPrefetchStrategy{
+		resultSequenceStrategy: resultSequenceStrategy{
+			data:    map[string][]byte{"raw-a": a, "preview-c": c},
+			onFetch: func(url string) { fetched = append(fetched, url) },
+		},
+		raw: [][]byte{b, a[:len(a)/2]},
+	}
+	results := []strategy.Result{
+		{URL: "preview-b", RawURL: "raw-b", SourceIndex: 2},
+		{URL: "preview-c", SourceIndex: 3},
+		{URL: "preview-d", RawURL: "raw-d", Data: d, WatermarkRemoved: true, SourceIndex: 4},
+		{URL: "preview-a", RawURL: "raw-a", SourceIndex: 1},
+	}
+	got := prefetchWashOriginals(strat, &cdp.Session{}, results)
+	if !slices.Equal(strat.requested, []string{"raw-b", "raw-a"}) || len(got) != 4 || got[1] != nil || got[2] != nil {
+		t.Fatalf("requested %v for %d slots", strat.requested, len(got))
+	}
+	e := NewEngine(nil, nil, nil, "")
+	e.opts = Options{Wash: true, OutputPath: t.TempDir()}
+	for i, r := range results {
+		task := &Task{Index: r.SourceIndex, Platform: "豆包", Images: []string{fmt.Sprintf("src-%d.png", r.SourceIndex)}}
+		saved, err := e.savePrefetchedResults(t.Context(), task, strat, nil, results[i:i+1], got[i:i+1])
+		if err != nil || len(saved) != 1 {
+			t.Fatalf("slot %d: saved=%v err=%v", i, saved, err)
+		}
+		data, err := os.ReadFile(saved[0])
+		if err != nil || !bytes.Equal(data, [][]byte{a, b, c, d}[r.SourceIndex-1]) {
+			t.Fatalf("wrong bytes for slot %d: %v", i, err)
+		}
+	}
+	if !slices.Equal(fetched, []string{"preview-c", "raw-a"}) {
+		t.Fatalf("unexpected single downloads: %v", fetched)
+	}
+}
+
 func TestSaveWashBatchKeepsMappingAndRejectsMissingResults(t *testing.T) {
 	dir := t.TempDir()
 	e := NewEngine(nil, nil, nil, "")
@@ -513,6 +563,47 @@ func TestDoubaoTenWithEightVerifiedResultsOnlyRetriesMissingSources(t *testing.T
 		if err != nil || !bytes.Equal(got, resultPNG(t, byte(80+item.Index))) {
 			t.Fatalf("wrong result for source %d: %v", item.Index, err)
 		}
+	}
+}
+
+func TestDoubaoUnmappedBatchOnlySwitchesUnsentImagesToSolo(t *testing.T) {
+	st := openRotateStore(t)
+	addNamed(t, st, "豆包", "甲")
+	e := NewEngine(st, nil, nil, "")
+	defer e.CloseSessions()
+	sources := numberedWashSources(13)
+	out := t.TempDir()
+	var sent [][]string
+	opts := Options{Platforms: []string{"豆包"}, Prompts: []string{"洗图"}, Images: sources,
+		Wash: true, WaitResult: true, RetryCount: 3, Concurrency: 1, OutputPath: out}
+	err := e.RunObserved(t.Context(), opts, func(Task) {}, func(Progress) {}, func(ctx context.Context, task *Task) error {
+		sent = append(sent, slices.Clone(task.Images))
+		task.submitted = true
+		results := make([]strategy.Result, len(task.Images))
+		for i := range results {
+			results[i] = strategy.Result{Data: resultPNG(t, byte(70+task.Index+i)), WatermarkRemoved: true}
+		}
+		strat := &resultSequenceStrategy{rounds: [][]strategy.Result{results}}
+		if len(task.Images) > 1 {
+			strat.waitErr = strategy.ErrWashNeedsReview
+		}
+		return e.waitAndSave(ctx, task, strat, nil)
+	})
+	if err != nil || !reflect.DeepEqual(sent, [][]string{sources[:10], {sources[10]}, {sources[11]}, {sources[12]}}) {
+		t.Fatalf("expected no resend and only fresh images sent solo: %v, err=%v", sent, err)
+	}
+	for i, task := range e.View().Snapshot() {
+		if i < 10 {
+			if !task.RequiresIndividualReview() || task.CanRetryInBatch() || len(task.Results) != 0 {
+				t.Fatalf("unverified source %d: %+v", i+1, task)
+			}
+		} else if task.Status != StatusSuccess || len(task.Results) != 1 || !strings.HasPrefix(filepath.Base(task.Results[0]), fmt.Sprintf("%02d_", i+1)) {
+			t.Fatalf("fresh source %d: %+v", i+1, task)
+		}
+	}
+	files, err := filepath.Glob(filepath.Join(out, "待核对", "洗图", "*", "*.png"))
+	if err != nil || len(files) != 10 {
+		t.Fatalf("preserved %d unverified files: %v", len(files), err)
 	}
 }
 

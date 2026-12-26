@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useState } from "react";
+import { PageSkeleton, PageToolbar } from "@/components/primitives";
 import { BrowserDrawer } from "@/components/BrowserDrawer";
 import { HoverPreviewHost, clearHoverPreview } from "@/components/HoverPreview";
 import { LogDrawer } from "@/components/LogDrawer";
@@ -9,17 +10,12 @@ import { PROVIDER_OPTIONS } from "@/lib/providers";
 import { installGlobalShortcuts } from "@/lib/shortcuts";
 import { BrowserPage } from "@/pages/BrowserPage";
 import { DedupPage } from "@/pages/DedupPage";
-import { DownloadPage } from "@/pages/DownloadPage";
-import { ImageEditPage } from "@/pages/ImageEditPage";
 import { PromptsPage } from "@/pages/PromptsPage";
-import { RenamePage } from "@/pages/RenamePage";
-import { SettingsPage } from "@/pages/SettingsPage";
 import { WizardView } from "@/pages/WizardView";
 import { WorkbenchPage } from "@/pages/WorkbenchPage";
 import {
   TAB_BROWSER,
   TAB_DEDUP,
-  TAB_DOWNLOAD,
   TAB_FISSION,
   TAB_GEN,
   TAB_IMAGE_EDIT,
@@ -38,6 +34,26 @@ import {
   useBrowserDrawerOpen,
   useShell,
 } from "@/store";
+import "@/styles/batch.css";
+
+// These tools have independent editors. Load their code only on first use.
+const TOOL_PAGES = [
+  {
+    tab: TAB_RENAME,
+    skeleton: "rename",
+    View: lazy(async () => ({ default: (await import("@/pages/RenamePage")).RenamePage })),
+  },
+  {
+    tab: TAB_IMAGE_EDIT,
+    skeleton: "imageEdit",
+    View: lazy(async () => ({ default: (await import("@/pages/ImageEditPage")).ImageEditPage })),
+  },
+  {
+    tab: TAB_SETTINGS,
+    skeleton: "settings",
+    View: lazy(async () => ({ default: (await import("@/pages/SettingsPage")).SettingsPage })),
+  },
+] as const;
 
 // Exact workbench mode order required by PRODUCT.md & ui_test.go
 const WORKBENCH_MODE_OPTIONS = [
@@ -50,11 +66,10 @@ const SHORTCUT_TAB_MAP: Record<number, () => number> = {
   1: () => getLastWorkbenchTab(),
   2: () => TAB_BROWSER,
   3: () => TAB_PROMPTS,
-  4: () => TAB_DOWNLOAD,
-  5: () => TAB_DEDUP,
-  6: () => TAB_RENAME,
-  7: () => TAB_IMAGE_EDIT,
-  8: () => TAB_SETTINGS,
+  4: () => TAB_DEDUP,
+  5: () => TAB_RENAME,
+  6: () => TAB_IMAGE_EDIT,
+  7: () => TAB_SETTINGS,
 };
 
 export function App() {
@@ -64,6 +79,15 @@ export function App() {
   const [winWidth, setWinWidth] = useState(() =>
     typeof window !== "undefined" ? window.innerWidth : 1160,
   );
+
+  // Radix portals share the same native title bar as the page.
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    root.dataset.os = s.os;
+    return () => {
+      delete root.dataset.os;
+    };
+  }, [s.os]);
 
   useEffect(() => {
     const cleanup = initStore();
@@ -111,8 +135,36 @@ export function App() {
   }, []);
 
   const tab = s.tab;
-  const activePlatform = s.platform || "豆包";
+  const tool = TOOL_PAGES.find((page) => page.tab === tab);
   const folded = Boolean(s.navCollapsed || (!s.navManual && winWidth < 960));
+  const inlineModes = s.os === "darwin";
+  const workbenchControls = isWorkbenchTab(tab)
+    ? {
+        modes: (
+          <Tabs
+            data-testid="wb-mode-tabs"
+            aria-label="图片生成模式"
+            size="small"
+            fullWidth={inlineModes}
+            options={WORKBENCH_MODE_OPTIONS}
+            value={String(tab)}
+            onValueChange={(value) => void goTab(Number(value))}
+          />
+        ),
+        platform: folded ? (
+          <Select
+            data-testid="wb-platform-select"
+            aria-label="出图平台"
+            options={PROVIDER_OPTIONS}
+            value={s.platform || PROVIDER_OPTIONS[0].value}
+            disabled={Boolean(s.running)}
+            size="small"
+            className={inlineModes ? "app-no-drag w-[104px]" : "w-[120px]"}
+            onValueChange={(value) => void selectWorkbenchPlatform(value)}
+          />
+        ) : null,
+      }
+    : null;
 
   return (
     <TooltipProvider>
@@ -120,58 +172,45 @@ export function App() {
         data-testid="app-root"
         className="relative flex h-full w-full flex-row overflow-hidden bg-paper text-ink"
       >
-        <SidebarRail shell={s} folded={folded} />
+        {tab !== TAB_IMAGE_EDIT && <SidebarRail shell={s} folded={folded} />}
 
         {/* Right Bento Main Canvas */}
-        <main className="flex min-h-0 min-w-0 flex-1 flex-col bg-paper">
-          {/* Floating Workbench-only Topbar */}
-          {isWorkbenchTab(tab) ? (
-            <header data-testid="topbar" className="app-drag-region shrink-0 px-3 pt-2.5 pb-3">
-              <div
-                className="app-drag-region bento-shadow flex min-h-[42px] items-center justify-between gap-2.5 rounded-[16px] border border-hairline bg-card py-1.5 pl-3.5"
-                style={{ paddingRight: "calc(14px + var(--mygo-titlebar-inset-right, 0px))" }}
-              >
-                <div className="app-no-drag flex min-w-0 items-center gap-2.5">
-                  <Tabs
-                    data-testid="wb-mode-tabs"
-                    variant="segmented"
-                    size="small"
-                    options={WORKBENCH_MODE_OPTIONS}
-                    value={String(tab)}
-                    onValueChange={(value) => void goTab(Number(value))}
-                  />
-                  {folded ? (
-                    <>
-                      <div className="h-4 w-px bg-hairline" />
-                      <Select
-                        data-testid="wb-platform-select"
-                        options={PROVIDER_OPTIONS}
-                        value={activePlatform}
-                        disabled={Boolean(s.running)}
-                        size="small"
-                        className="w-[120px]"
-                        onValueChange={(value) => void selectWorkbenchPlatform(value)}
-                      />
-                    </>
-                  ) : null}
-                </div>
-              </div>
-            </header>
-          ) : null}
+        <main
+          className="flex min-h-0 min-w-0 flex-1 flex-col bg-paper"
+          data-folded={folded || undefined}
+        >
+          {workbenchControls && !inlineModes && (
+            <PageToolbar
+              data-testid="topbar"
+              left={
+                <>
+                  {workbenchControls.modes}
+                  {workbenchControls.platform && <div className="h-4 w-px bg-hairline" />}
+                  {workbenchControls.platform}
+                </>
+              }
+            />
+          )}
 
           {/* Page Route Slot */}
           <div
             key={isWorkbenchTab(tab) ? "workbench" : String(tab)}
-            className="animate-tulai-page-in relative flex min-h-0 flex-1 flex-col overflow-hidden"
+            className="relative flex min-h-0 flex-1 flex-col overflow-hidden"
           >
-            {isWorkbenchTab(tab) ? <WorkbenchPage /> : null}
+            {workbenchControls && (
+              <>
+                {inlineModes && <div className="app-drag-region h-3 shrink-0" />}
+                <WorkbenchPage inlineControls={inlineModes ? workbenchControls : undefined} />
+              </>
+            )}
             {tab === TAB_DEDUP ? <DedupPage /> : null}
             {tab === TAB_BROWSER ? <BrowserPage /> : null}
             {tab === TAB_PROMPTS ? <PromptsPage /> : null}
-            {tab === TAB_DOWNLOAD ? <DownloadPage /> : null}
-            {tab === TAB_RENAME ? <RenamePage /> : null}
-            {tab === TAB_IMAGE_EDIT ? <ImageEditPage /> : null}
-            {tab === TAB_SETTINGS ? <SettingsPage /> : null}
+            {tool && (
+              <Suspense fallback={<PageSkeleton page={tool.skeleton} />}>
+                <tool.View />
+              </Suspense>
+            )}
           </div>
         </main>
 

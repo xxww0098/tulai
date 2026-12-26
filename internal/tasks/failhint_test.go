@@ -68,6 +68,7 @@ func TestClassifyFailureNamesTheCategory(t *testing.T) {
 		{StatusFailed, "出图超时：已发送，请先在豆包网页核对是否已出图", "已发送，请先在豆包网页核对是否已出图", FailReview},
 		{StatusFailed, "额度不足", "额度不足，请重试", FailQuota},
 		{StatusFailed, "需登录", "需登录，请重试", FailAuth},
+		{StatusFailed, "清理输入区: 进入豆包图像生成模式: 「豆包工作」未找到生图入口，请切换到支持生图的个人账号，未开始任务", "「豆包工作」未找到生图入口，请切换到支持生图的个人账号", FailUnknown},
 		{StatusFailed, strategy.ErrSubmissionUncertain.Error(), "发送状态未确认，请先检查原账号网页", FailReview},
 		{StatusSkipped, "已停止", "已停止", FailUnknown},
 		{StatusSkipped, "", "已停止", FailUnknown},

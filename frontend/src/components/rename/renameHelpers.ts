@@ -3,16 +3,15 @@ import type { RenameStateDTO } from "@/store";
 export interface RenameModeDef {
   value: number;
   label: string;
-  icon: string;
 }
 
-// Exact uTools "批量重命名" tab order mapped to Go backend mode IDs
+// Display order is independent of the numeric mode IDs used by Go.
 export const RENAME_MODES: RenameModeDef[] = [
-  { value: 0, label: "查找替换", icon: "replace-loop" },
-  { value: 4, label: "智能重命名", icon: "wand-sparkles" },
-  { value: 2, label: "插入内容", icon: "insert-square" },
-  { value: 3, label: "自动编号", icon: "list-ordered" },
-  { value: 1, label: "手动编辑", icon: "pencil" },
+  { value: 0, label: "查找替换" },
+  { value: 4, label: "智能重命名" },
+  { value: 2, label: "插入内容" },
+  { value: 3, label: "自动编号" },
+  { value: 1, label: "手动编辑" },
 ];
 
 export const INSERT_CONTENT_TABS = [
@@ -122,40 +121,4 @@ export function toggleRegexFind(value: string): string {
     return match[1];
   }
   return `/${value}/g`;
-}
-
-export function formatNumberSample(
-  format: string,
-  start: number,
-  width: number,
-  prefix: string,
-  suffix: string,
-): string {
-  const n = Math.max(0, start);
-  let core = String(n);
-  if (format === "中文小写" || format === "中文大写") {
-    const digits =
-      format === "中文大写"
-        ? ["零", "壹", "贰", "叁", "肆", "伍", "陆", "柒", "捌", "玖"]
-        : ["零", "一", "二", "三", "四", "五", "六", "七", "八", "九"];
-    if (n < 10) {
-      core = digits[n] ?? String(n);
-    } else if (n < 20 && format === "中文小写") {
-      core = `十${n % 10 === 0 ? "" : digits[n % 10]}`;
-    } else {
-      core = n < 100 ? `${digits[Math.floor(n / 10)]}${format === "中文大写" ? "拾" : "十"}${n % 10 === 0 ? "" : digits[n % 10]}` : String(n);
-    }
-  } else if (format === "英文大写" || format === "英文小写") {
-    let val = "";
-    let cur = Math.max(1, n);
-    while (cur > 0) {
-      cur -= 1;
-      val = String.fromCharCode(65 + (cur % 26)) + val;
-      cur = Math.floor(cur / 26);
-    }
-    core = format === "英文小写" ? val.toLowerCase() : val;
-  } else if (width > core.length) {
-    core = "0".repeat(width - core.length) + core;
-  }
-  return `${prefix}${core}${suffix}`;
 }

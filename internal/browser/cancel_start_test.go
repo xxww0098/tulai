@@ -7,9 +7,12 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/xxww0098/tulai/fingerprint/kernel"
 	"github.com/xxww0098/tulai/internal/fingerprint"
 	"github.com/xxww0098/tulai/internal/store"
 )
@@ -19,6 +22,10 @@ func TestMain(m *testing.M) {
 	hold := os.Getenv("TULAI_BROWSER_PIPE_FIXTURE")
 	if hold == "" {
 		os.Exit(m.Run())
+	}
+	if slices.Contains(os.Args, "--moltskin-capabilities") {
+		os.Stdout.WriteString("Chromium " + strings.SplitN(kernel.Version(), "-v", 2)[0] + "\nmoltskin-hardware-profile\nmoltskin-locale\nmoltskin-screen-metrics\nmoltskin-canvas-noise\n")
+		os.Exit(0)
 	}
 	scanner := bufio.NewScanner(os.Stdin)
 	encoder := json.NewEncoder(os.Stdout)
@@ -34,7 +41,7 @@ func TestMain(m *testing.M) {
 			_ = os.WriteFile(os.Getenv("TULAI_BROWSER_PIPE_READY"), nil, 0o600)
 			continue
 		}
-		_ = encoder.Encode(map[string]any{"id": request.ID, "result": map[string]string{"targetId": "fixture-page"}})
+		_ = encoder.Encode(map[string]any{"id": request.ID, "result": map[string]string{"targetId": "fixture-page", "version": strings.SplitN(kernel.Version(), "-v", 2)[0]}})
 		if request.Method == "Browser.close" {
 			os.Exit(0)
 		}
@@ -52,7 +59,7 @@ func TestTaskStartCanCancelWhileWaitingForAccount(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	go func() {
-		_, err := manager.StartTask(ctx, store.Browser{ID: 1}, t.TempDir(), KindFingerprint, "about:blank")
+		_, err := manager.StartTask(ctx, store.Browser{ID: 1}, t.TempDir(), "about:blank")
 		done <- err
 	}()
 	select {
@@ -82,12 +89,12 @@ func TestTaskStartCancellationAndProcessLifetime(t *testing.T) {
 			manager.configDir = root
 			t.Cleanup(manager.StopAll)
 			dataRoot := t.TempDir()
-			account := store.Browser{ID: 1, Port: 49981, Name: "fixture", UserDataDir: ProfileDir(dataRoot, KindFingerprint, "fixture")}
+			account := store.Browser{ID: 1, Port: 49981, Name: "fixture", UserDataDir: ProfileDir(dataRoot, "fixture")}
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			done := make(chan error, 1)
 			go func() {
-				_, err := manager.StartTask(ctx, account, dataRoot, KindFingerprint, "https://example.invalid/")
+				_, err := manager.StartTask(ctx, account, dataRoot, "https://example.invalid/")
 				done <- err
 			}()
 			if hold != "none" {

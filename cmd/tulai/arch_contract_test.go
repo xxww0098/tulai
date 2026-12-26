@@ -55,7 +55,7 @@ type parsedGoFile struct {
 func walkRepoGoFiles(t *testing.T, repoRoot string, mode parser.Mode, includeTests bool) []parsedGoFile {
 	t.Helper()
 	var out []parsedGoFile
-	for _, top := range []string{"cmd", "internal"} {
+	for _, top := range []string{"cmd", "internal", "fingerprint"} {
 		base := filepath.Join(repoRoot, top)
 		if _, err := os.Stat(base); os.IsNotExist(err) {
 			continue
@@ -131,7 +131,6 @@ func TestPackageDependencyBoundaries(t *testing.T) {
 		"internal/strategy":    true,
 		"internal/browser":     true,
 		"internal/cdp":         true,
-		"internal/download":    true,
 		"internal/fingerprint": true,
 	}
 
@@ -144,7 +143,7 @@ func TestPackageDependencyBoundaries(t *testing.T) {
 			target := strings.TrimPrefix(raw, modulePrefix)
 
 			if pf.pkgPath == "internal/provider" || pf.pkgPath == "internal/netproxy" {
-				if strings.HasPrefix(target, "internal/") || strings.HasPrefix(target, "cmd/") {
+				if strings.HasPrefix(target, "internal/") || strings.HasPrefix(target, "cmd/") || strings.HasPrefix(target, "fingerprint/") {
 					t.Errorf("%s (%s) must have zero internal imports, found %s", pf.relPath, pf.pkgPath, target)
 				}
 			}
@@ -153,6 +152,12 @@ func TestPackageDependencyBoundaries(t *testing.T) {
 			}
 			if pf.pkgPath == "internal/store" && forbiddenFromLeafOrStore[target] {
 				t.Errorf("internal/store (%s) must not import %s", pf.relPath, target)
+			}
+			if strings.HasPrefix(pf.pkgPath, "fingerprint/") && !strings.HasPrefix(target, "fingerprint/") {
+				t.Errorf("standalone fingerprint module imports desktop package %s in %s", target, pf.relPath)
+			}
+			if pf.pkgPath == "fingerprint/profile" && !strings.HasPrefix(target, "fingerprint/internal/") {
+				t.Errorf("profile must stay independent of the browser launcher: %s imports %s", pf.relPath, target)
 			}
 			if noUIPkgs[pf.pkgPath] && target == "internal/ui" {
 				t.Errorf("%s (%s) must not import internal/ui", pf.pkgPath, pf.relPath)
@@ -371,9 +376,9 @@ func TestProductionHygieneGuards(t *testing.T) {
 		})
 	}
 
-	// Guard 3: No legacy stuttering names in internal/fingerprint/.
+	// Guard 3: Keep the launcher and the desktop adapter free of obsolete aliases.
 	for _, pf := range allFingerprintFiles {
-		if pf.pkgPath != "internal/fingerprint" {
+		if pf.pkgPath != "internal/fingerprint" && !strings.HasPrefix(pf.pkgPath, "fingerprint/") {
 			continue
 		}
 		ast.Inspect(pf.file, func(n ast.Node) bool {
@@ -388,6 +393,22 @@ func TestProductionHygieneGuards(t *testing.T) {
 	// Confirm shared netproxy.EnvKeys matches the standard proxy env precedence list.
 	if !slices.Equal(netproxy.EnvKeys, []string{"HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy", "HTTP_PROXY", "http_proxy"}) {
 		t.Fatalf("unexpected netproxy.EnvKeys: %v", netproxy.EnvKeys)
+	}
+}
+
+func TestManagedChromiumHasNoEngineSelector(t *testing.T) {
+	for _, dto := range []any{
+		ui.BrowserStateDTO{}, ui.BrowserRowDTO{}, ui.WizardStateDTO{},
+		ui.ResultTileDTO{}, ui.AccountLaneDTO{},
+	} {
+		typ := reflect.TypeOf(dto)
+		for _, field := range reflect.VisibleFields(typ) {
+			key, _, _ := strings.Cut(field.Tag.Get("json"), ",")
+			switch key {
+			case "engine", "engines", "backend", "backendLabel", "planBackend", "planKind":
+				t.Errorf("%s.%s still exposes a browser engine selection (%s)", typ.Name(), field.Name, key)
+			}
+		}
 	}
 }
 

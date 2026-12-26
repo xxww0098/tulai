@@ -1,5 +1,5 @@
-import { BentoCard, FormRow, InsetPillRow } from "@/components/primitives";
-import { Button, Select, Switch } from "@/components/ui";
+import { BentoCard, FormRow } from "@/components/primitives";
+import { Button, Select, Switch, Tooltip } from "@/components/ui";
 import { PROVIDERS, getProviderSetting } from "@/lib/providers";
 import type { SettingsStateDTO } from "@/store";
 import { SyncedSettingInput, type FlushRegistrar } from "./SyncedSettingInput";
@@ -26,49 +26,47 @@ export function AccountsTasksTab({
     : "顺序循环";
 
   return (
-    <div key="settings-tab-1" className="animate-tulai-panel-in flex flex-col gap-3">
-      <BentoCard compact icon="sliders-horizontal" title="队列与发送控制">
-        <div className="flex flex-col gap-2">
-          <InsetPillRow>
-            <FormRow
-              label="自动化开关"
-              hint="开启「执行时显示浏览器」后任务在独立窗口运行（无头模式验证码图片无法显示时建议开启）；「成功后自动删对话」仅在图片保存成功后清理本次网页对话；发送未确认或失败时会保留供核对"
-            >
-              <div className="flex flex-wrap items-center gap-4">
-                <Switch
-                  size="small"
-                  label="执行时显示浏览器"
-                  checked={Boolean(st.taskBrowserVisible)}
-                  onCheckedChange={(checked) =>
-                    commitSetting("taskBrowserVisible", checked ? "true" : "false")
-                  }
-                />
-                <Switch
-                  data-testid="settings-auto-delete-history-switch"
-                  size="small"
-                  label="成功后自动删对话"
-                  checked={Boolean(st.autoDeleteHistory)}
-                  onCheckedChange={(checked) =>
-                    commitSetting("autoDeleteHistory", checked ? "true" : "false")
-                  }
+    <div key="settings-tab-1" className="flex flex-col gap-3">
+      <BentoCard title="任务执行">
+        <div className="flex flex-col gap-4">
+          <FormRow
+            label="浏览器"
+            hint="验证码未显示时，可在独立窗口中查看。对话仅在图片保存成功后删除，发送未确认或失败时会保留。"
+          >
+            <div className="flex flex-wrap items-center gap-4">
+              <Switch
+                size="small"
+                label="执行时显示浏览器"
+                checked={Boolean(st.taskBrowserVisible)}
+                onCheckedChange={(checked) => commitSetting("taskBrowserVisible", checked ? "true" : "false")}
+              />
+              <Switch
+                data-testid="settings-auto-delete-history-switch"
+                size="small"
+                label="成功后自动删对话"
+                checked={Boolean(st.autoDeleteHistory)}
+                onCheckedChange={(checked) => commitSetting("autoDeleteHistory", checked ? "true" : "false")}
+              />
+            </div>
+          </FormRow>
+
+          <FormRow label="账号调度">
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="w-[152px] shrink-0">
+                <Select
+                  data-testid="settings-strategy-select"
+                  aria-label="账号调度策略"
+                  options={STRATEGY_OPTIONS}
+                  value={strategyValue}
+                  onValueChange={(value) => commitSetting("sendStrategy", value)}
                 />
               </div>
-            </FormRow>
-          </InsetPillRow>
-
-          <InsetPillRow>
-            <FormRow label="账号调度策略">
-              <div className="flex flex-wrap items-center gap-2.5">
-                <div className="w-[152px] shrink-0">
-                  <Select
-                    data-testid="settings-strategy-select"
-                    aria-label="账号调度策略"
-                    options={STRATEGY_OPTIONS}
-                    value={strategyValue}
-                    onValueChange={(value) => commitSetting("sendStrategy", value)}
-                  />
-                </div>
-                <span className="text-xs text-muted">失败重试</span>
+            </div>
+          </FormRow>
+          <FormRow label="失败与超时">
+            <div className="flex flex-wrap items-center gap-4">
+              <label className="flex items-center gap-2 text-xs">
+                重试次数
                 <SyncedSettingInput
                   field="retryCount"
                   serverValue={String(st.retryCount)}
@@ -79,7 +77,9 @@ export function AccountsTasksTab({
                   aria-label="任务重试次数"
                   className="w-[62px]"
                 />
-                <span className="text-xs text-muted">发送间隔(秒)</span>
+              </label>
+              <label className="flex items-center gap-2 text-xs">
+                发送间隔（秒）
                 <SyncedSettingInput
                   field="sendWait"
                   serverValue={String(st.sendWait)}
@@ -90,7 +90,9 @@ export function AccountsTasksTab({
                   aria-label="发送间隔秒数"
                   className="w-[62px]"
                 />
-                <span className="text-xs text-muted">等待超时(秒)</span>
+              </label>
+              <label className="flex items-center gap-2 text-xs">
+                等待超时（秒）
                 <SyncedSettingInput
                   field="waitResultSeconds"
                   serverValue={String(st.waitResultSeconds)}
@@ -101,71 +103,64 @@ export function AccountsTasksTab({
                   aria-label="等待结果超时秒数"
                   className="w-[70px]"
                 />
-              </div>
-            </FormRow>
-          </InsetPillRow>
+              </label>
+            </div>
+          </FormRow>
 
-          <InsetPillRow>
-            <FormRow label="风险过滤词" hint="命中关键词时跳过发送；每行或逗号分隔">
-              <div className="flex items-center gap-2">
-                <SyncedSettingInput
-                  field="riskyWords"
-                  serverValue={st.riskyWords || ""}
-                  syncKey="riskyWords"
-                  onCommit={commitSetting}
-                  registerFlush={registerFlush}
-                  aria-label="风险过滤词"
-                  className="flex-1"
-                />
-                <Button
-                  text="恢复默认"
-                  size="small"
-                  variant="ghost"
-                  onClick={() => commitSetting("resetRiskyWords", "1")}
-                />
-              </div>
-            </FormRow>
-          </InsetPillRow>
+          <FormRow label="风险过滤词" hint="包含这些词的任务会跳过发送。多个词用逗号或换行分隔。">
+            <div className="flex items-center gap-2">
+              <SyncedSettingInput
+                field="riskyWords"
+                serverValue={st.riskyWords || ""}
+                syncKey="riskyWords"
+                onCommit={commitSetting}
+                registerFlush={registerFlush}
+                aria-label="风险过滤词"
+                className="flex-1"
+              />
+              <Button
+                text="恢复默认"
+                size="small"
+                variant="ghost"
+                onClick={() => commitSetting("resetRiskyWords", "1")}
+              />
+            </div>
+          </FormRow>
         </div>
       </BentoCard>
 
       <BentoCard
-        compact
-        icon="layers"
-        title="平台每日出图上限"
-        subtitle="防止单一账号单日高频触发风控"
+        title="每个账号的每日出图上限"
+        right={<span className="tnum text-xs text-muted">填 0 不限量</span>}
       >
-        <InsetPillRow>
-          <FormRow label="单日账号上限" hint="填 0 表示不限制">
-            <div className="grid grid-cols-[repeat(auto-fit,minmax(130px,1fr))] gap-2">
-              {PROVIDERS.map((p) => {
-                const ps = getProviderSetting(st.providers, p.id);
-                return (
-                  <div
-                    key={p.id}
-                    className="flex flex-col gap-1 rounded-[10px] border border-hairline bg-card p-2"
-                  >
-                    <span className="text-[11px] font-medium text-muted">{p.name}</span>
-                    <SyncedSettingInput
-                      field="dailyCap"
-                      serverValue={String(ps.dailyCap)}
-                      syncKey={`${p.id}:dailyCap`}
-                      onCommit={(_, val) => commitProviderSetting(p.id, "dailyCap", val)}
-                      registerFlush={registerFlush}
-                      numeric
-                      aria-label={p.dailyCapLabel}
-                    />
-                    {p.dailyCapHint ? (
-                      <span className="tnum text-[10px] text-subtle">
-                        {`${p.dailyCapHint} · ${ps.concurrencyAuto ? `并发上限 ${ps.concurrencyMax}` : "串行 1"}`}
-                      </span>
-                    ) : null}
-                  </div>
-                );
-              })}
-            </div>
-          </FormRow>
-        </InsetPillRow>
+        <div className="grid grid-cols-5 gap-3">
+          {PROVIDERS.map((p) => {
+            const ps = getProviderSetting(st.providers, p.id);
+            return (
+              <label key={p.id} className="flex min-w-0 flex-col gap-2">
+                <Tooltip
+                  content={[p.dailyCapHint, ps.concurrencyAuto ? `并发上限 ${ps.concurrencyMax}` : "串行执行"]
+                    .filter(Boolean)
+                    .join("，")}
+                >
+                  <span className="flex items-center gap-1.5 text-xs font-medium">
+                    <img src={p.mark} alt="" className="size-4 object-contain" />
+                    {p.name}
+                  </span>
+                </Tooltip>
+                <SyncedSettingInput
+                  field="dailyCap"
+                  serverValue={String(ps.dailyCap)}
+                  syncKey={`${p.id}:dailyCap`}
+                  onCommit={(_, val) => commitProviderSetting(p.id, "dailyCap", val)}
+                  registerFlush={registerFlush}
+                  numeric
+                  aria-label={p.dailyCapLabel}
+                />
+              </label>
+            );
+          })}
+        </div>
       </BentoCard>
     </div>
   );

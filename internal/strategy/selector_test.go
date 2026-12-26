@@ -1,6 +1,7 @@
 package strategy
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -65,6 +66,18 @@ func TestDoubaoSelectorFailureLog(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer sess.Close()
+	t.Run("work-home", func(t *testing.T) {
+		_, err := sess.Evaluate(`document.body.innerHTML =
+			'<nav><button data-testid="workspace-switch-chip">豆包工作</button></nav>' +
+			'<main data-testid="flow_chat_guidance_page"><div data-testid="work-home-scene-tabs"><button>视觉创作</button></div>' +
+			'<div data-testid="chat_input"><textarea></textarea></div></main>'`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := ensureDoubaoImageModeWithTimeout(sess, 250); !errors.Is(err, cdp.ErrDoubaoWorkMode) {
+			t.Fatalf("工作版错误没有传递给调度器: %v", err)
+		}
+	})
 	for _, tc := range []struct{ name, control, message, status, step string }{
 		{"missing", "", "未找到「图像生成」入口", "未找到目标", "0 个候选，未命中"},
 		{"disabled", `<button data-testid="skill_bar_button_3" disabled>图像生成</button>`, "未找到「图像生成」入口", "未找到目标", "1 个候选，已禁用"},

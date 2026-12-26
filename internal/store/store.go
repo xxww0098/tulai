@@ -28,9 +28,6 @@ const (
 	HealthExhausted = "exhausted"
 )
 
-// EngineFingerprint 标识由 tulai 管理的 fingerprint-chromium 指纹浏览器账号运行环境。
-const EngineFingerprint = "Fingerprint"
-
 // AccountQuota 记录从平台网页同步回来的积分/额度、刷新时间、会员等级、限额比例与单号并发上限等状态。
 type AccountQuota struct {
 	CreditsRemain      int    // -1 表示未同步或无固定余额（如豆包免费版）；>=0 表示真实剩余积分/额度
@@ -49,14 +46,13 @@ type AccountQuota struct {
 	SyncedAt           int64  // 最近同步时间（Unix 秒，0 表示未同步）
 }
 
-// Browser 一行 browsers 表。一行是一个受管 Fingerprint 浏览器账号的独立 profile。
+// Browser 一行 browsers 表。一行是一个受管 Chromium 账号的独立 profile。
 type Browser struct {
 	ID                 int64
 	Platform           string
 	Name               string
 	Port               int
 	UserDataDir        string
-	Engine             string // Fingerprint or empty on legacy accounts.
 	Proxy              string // 空值继承全局代理，非空时只用于这个网页账号。
 	IsRunning          bool
 	IsLoggedIn         bool
@@ -134,11 +130,25 @@ func (b Browser) Quota() AccountQuota {
 	}
 }
 
+type sessionSnapshot struct {
+	dataVersion int64
+	tasks       []SessionTask
+	sources     map[string]SessionSource
+}
+
 // Store 线程安全的配置库。
 type Store struct {
 	mu   sync.Mutex
 	db   *sql.DB
 	path string
+
+	stmtGetSetting *sql.Stmt
+	stmtSetSetting *sql.Stmt
+	stmtBrowsers   *sql.Stmt
+	stmtRecordUse  *sql.Stmt
+	stmtTouch      *sql.Stmt
+	stmtIsDisabled *sql.Stmt
+	sessionCache   map[int64]*sessionSnapshot
 }
 
 // defaults 是新库的初始设置。各供应商的并发与每日上限键由 internal/provider 统一派生。
@@ -175,7 +185,6 @@ var defaults = map[string]string{
 	"captcha_ikunocr_track":   "dom2",
 	"minimize_browser":        "0",
 	"sent_count_total":        "0",
-	"browser_backend":         EngineFingerprint,
 	"auto_check_updates":      "1",
 	"update_mirror":           "",
 	"update_skipped_version":  "",
@@ -213,7 +222,6 @@ CREATE TABLE IF NOT EXISTS browsers (
 	day_failed INTEGER NOT NULL DEFAULT 0,
 	proxy TEXT DEFAULT '',
 	disabled INTEGER NOT NULL DEFAULT 0,
-	browser_engine TEXT NOT NULL DEFAULT '',
 	credits_remain INTEGER NOT NULL DEFAULT -1,
 	credits_total INTEGER NOT NULL DEFAULT 0,
 	credit_cost INTEGER NOT NULL DEFAULT 0,
@@ -294,7 +302,7 @@ func Open(path string) (*Store, error) {
 	// Reserve the writer before a transaction reads state it will later update.
 	// A deferred read-to-write upgrade can fail with SQLITE_BUSY_SNAPSHOT even
 	// when busy_timeout is set and another Store instance has already committed.
-	db, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_txlock=immediate")
+	db, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=temp_store(MEMORY)&_pragma=cache_size(-16000)&_pragma=mmap_size(67108864)&_txlock=immediate")
 	if err != nil {
 		return nil, err
 	}
@@ -310,7 +318,48 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
-	return &Store{db: db, path: path}, nil
+	s := &Store{db: db, path: path, sessionCache: make(map[int64]*sessionSnapshot)}
+	if err := s.prepareHotStatements(); err != nil {
+		_ = s.Close()
+		return nil, err
+	}
+	return s, nil
+}
+
+const queryBrowsersSQL = `SELECT id, platform, name, port, COALESCE(user_data_dir,''), is_running, is_logged_in,
+	COALESCE(health,'ready'), COALESCE(cool_until,0), COALESCE(last_used,0), COALESCE(last_error,''),
+	COALESCE(day_key,''), COALESCE(day_count,0), COALESCE(day_success,0), COALESCE(day_failed,0), COALESCE(proxy,''), COALESCE(disabled,0),
+	COALESCE(credits_remain,-1), COALESCE(credits_total,0), COALESCE(credit_cost,0), COALESCE(credits_reset_at,0),
+	COALESCE(credits_cycle,''), COALESCE(member_tier,''), COALESCE(member_name,''), COALESCE(account_concurrency,0),
+	COALESCE(watermark_free,0), COALESCE(usage_percent,-1), COALESCE(platform_limited,0), COALESCE(limit_tips,''), COALESCE(reset_card_count,0),
+	COALESCE(credits_synced_at,0)
+	FROM browsers ORDER BY id`
+
+func (s *Store) prepareHotStatements() error {
+	var err error
+	if s.stmtGetSetting, err = s.db.Prepare(`SELECT value FROM settings WHERE key = ?`); err != nil {
+		return err
+	}
+	if s.stmtSetSetting, err = s.db.Prepare(`INSERT INTO settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`); err != nil {
+		return err
+	}
+	if s.stmtBrowsers, err = s.db.Prepare(queryBrowsersSQL); err != nil {
+		return err
+	}
+	if s.stmtRecordUse, err = s.db.Prepare(`UPDATE browsers SET
+		day_count = CASE WHEN day_key = ? THEN COALESCE(day_count,0) ELSE 0 END + ?,
+		day_success = CASE WHEN day_key = ? THEN COALESCE(day_success,0) ELSE 0 END + ?,
+		day_failed = CASE WHEN day_key = ? THEN COALESCE(day_failed,0) ELSE 0 END + ?,
+		day_key = ? WHERE id = ?`); err != nil {
+		return err
+	}
+	if s.stmtTouch, err = s.db.Prepare(`UPDATE browsers SET last_used=? WHERE id=?`); err != nil {
+		return err
+	}
+	if s.stmtIsDisabled, err = s.db.Prepare(`SELECT COALESCE(disabled,0) FROM browsers WHERE id=?`); err != nil {
+		return err
+	}
+	return nil
 }
 
 func checkIntegrity(path string) error {
@@ -406,8 +455,20 @@ func initSettings(db *sql.DB) error {
 	return nil
 }
 
-// Close 关闭数据库。
-func (s *Store) Close() error { return s.db.Close() }
+// Close 关闭数据库并释放预编译语句。
+func (s *Store) Close() error {
+	s.mu.Lock()
+	for _, st := range []*sql.Stmt{s.stmtGetSetting, s.stmtSetSetting, s.stmtBrowsers, s.stmtRecordUse, s.stmtTouch, s.stmtIsDisabled} {
+		if st != nil {
+			_ = st.Close()
+		}
+	}
+	s.stmtGetSetting, s.stmtSetSetting, s.stmtBrowsers = nil, nil, nil
+	s.stmtRecordUse, s.stmtTouch, s.stmtIsDisabled = nil, nil, nil
+	s.sessionCache = nil
+	s.mu.Unlock()
+	return s.db.Close()
+}
 
 // File 是配置库文件路径。
 func (s *Store) File() string {
@@ -423,7 +484,12 @@ func (s *Store) File() string {
 func (s *Store) Get(key string) string {
 	s.mu.Lock()
 	var v string
-	err := s.db.QueryRow(`SELECT value FROM settings WHERE key = ?`, key).Scan(&v)
+	var err error
+	if s.stmtGetSetting != nil {
+		err = s.stmtGetSetting.QueryRow(key).Scan(&v)
+	} else {
+		err = s.db.QueryRow(`SELECT value FROM settings WHERE key = ?`, key).Scan(&v)
+	}
 	s.mu.Unlock()
 	if err != nil {
 		if !errors.Is(err, sql.ErrNoRows) {
@@ -440,13 +506,56 @@ func (s *Store) Set(key, value string) { _ = s.SetChecked(key, value) }
 // SetChecked 写入设置并向需要确认落盘的调用者返回错误。
 func (s *Store) SetChecked(key, value string) error {
 	s.mu.Lock()
-	_, err := s.db.Exec(`INSERT INTO settings(key, value) VALUES(?, ?)
-		ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, value)
+	var err error
+	if s.stmtSetSetting != nil {
+		_, err = s.stmtSetSetting.Exec(key, value)
+	} else {
+		_, err = s.db.Exec(`INSERT INTO settings(key, value) VALUES(?, ?)
+			ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, value)
+	}
 	s.mu.Unlock()
 	if err != nil {
 		logging.Log.Errorf("保存设置 %s 失败: %v", key, err)
 	}
 	return err
+}
+
+// SetMany 在单个 SQLite 事务内批量写入多组设置，大幅减少事务提交次数。
+func (s *Store) SetMany(pairs map[string]string) error {
+	if s == nil || len(pairs) == 0 {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx, err := s.db.Begin()
+	if err != nil {
+		logging.Log.Errorf("批量保存设置失败: %v", err)
+		return err
+	}
+	defer tx.Rollback()
+	var stmt *sql.Stmt
+	if s.stmtSetSetting != nil {
+		stmt = tx.Stmt(s.stmtSetSetting)
+	} else {
+		stmt, err = tx.Prepare(`INSERT INTO settings(key, value) VALUES(?, ?)
+			ON CONFLICT(key) DO UPDATE SET value = excluded.value`)
+		if err != nil {
+			logging.Log.Errorf("批量保存设置失败: %v", err)
+			return err
+		}
+	}
+	defer stmt.Close()
+	for k, v := range pairs {
+		if _, err := stmt.Exec(k, v); err != nil {
+			logging.Log.Errorf("保存设置 %s 失败: %v", k, err)
+			return err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		logging.Log.Errorf("批量提交设置失败: %v", err)
+		return err
+	}
+	return nil
 }
 
 // GetInt 读取整型设置。
@@ -490,14 +599,15 @@ func (s *Store) Browsers() []Browser {
 
 func (s *Store) browsersLocked() ([]Browser, error) {
 	now := time.Now()
-	rows, err := s.db.Query(`SELECT id, platform, name, port, COALESCE(user_data_dir,''), is_running, is_logged_in,
-		COALESCE(health,'ready'), COALESCE(cool_until,0), COALESCE(last_used,0), COALESCE(last_error,''),
-		COALESCE(day_key,''), COALESCE(day_count,0), COALESCE(day_success,0), COALESCE(day_failed,0), COALESCE(proxy,''), COALESCE(disabled,0), COALESCE(browser_engine,''),
-		COALESCE(credits_remain,-1), COALESCE(credits_total,0), COALESCE(credit_cost,0), COALESCE(credits_reset_at,0),
-		COALESCE(credits_cycle,''), COALESCE(member_tier,''), COALESCE(member_name,''), COALESCE(account_concurrency,0),
-		COALESCE(watermark_free,0), COALESCE(usage_percent,-1), COALESCE(platform_limited,0), COALESCE(limit_tips,''), COALESCE(reset_card_count,0),
-		COALESCE(credits_synced_at,0)
-		FROM browsers ORDER BY id`)
+	var (
+		rows *sql.Rows
+		err  error
+	)
+	if s.stmtBrowsers != nil {
+		rows, err = s.stmtBrowsers.Query()
+	} else {
+		rows, err = s.db.Query(queryBrowsersSQL)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -508,7 +618,7 @@ func (s *Store) browsersLocked() ([]Browser, error) {
 		var run, login, disabled, watermarkFree, platformLimited int
 		if err := rows.Scan(
 			&b.ID, &b.Platform, &b.Name, &b.Port, &b.UserDataDir, &run, &login, &b.Health, &b.CoolUntil, &b.LastUsed, &b.LastError,
-			&b.DayKey, &b.DayCount, &b.DaySuccess, &b.DayFailed, &b.Proxy, &disabled, &b.Engine,
+			&b.DayKey, &b.DayCount, &b.DaySuccess, &b.DayFailed, &b.Proxy, &disabled,
 			&b.CreditsRemain, &b.CreditsTotal, &b.CreditCost, &b.CreditsResetAt,
 			&b.CreditsCycle, &b.MemberTier, &b.MemberName, &b.AccountConcurrency,
 			&watermarkFree, &b.UsagePercent, &platformLimited, &b.LimitTips, &b.ResetCardCount,
@@ -580,7 +690,13 @@ func (s *Store) IsBrowserDisabled(id int64) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var disabled int
-	if err := s.db.QueryRow(`SELECT COALESCE(disabled,0) FROM browsers WHERE id=?`, id).Scan(&disabled); err != nil {
+	var err error
+	if s.stmtIsDisabled != nil {
+		err = s.stmtIsDisabled.QueryRow(id).Scan(&disabled)
+	} else {
+		err = s.db.QueryRow(`SELECT COALESCE(disabled,0) FROM browsers WHERE id=?`, id).Scan(&disabled)
+	}
+	if err != nil {
 		return false
 	}
 	return disabled != 0
@@ -624,12 +740,8 @@ func (b Browser) Recover(now time.Time) (Browser, bool) {
 
 // AddBrowser 新增浏览器（端口从 9333 起自动分配）。
 func (s *Store) AddBrowser(platform, name, dataDir string) (Browser, error) {
-	return s.AddManagedBrowser(platform, name, dataDir, "")
-}
-
-func (s *Store) AddManagedBrowser(platform, name, dataDir, engine string) (Browser, error) {
-	if _, ok := provider.ByName(platform); engine != "" && (engine != EngineFingerprint || !ok) {
-		return Browser{}, fmt.Errorf("服务商 %s 不支持浏览器 %s", platform, engine)
+	if _, ok := provider.ByName(platform); !ok {
+		return Browser{}, fmt.Errorf("不支持的浏览器账号平台 %s", platform)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -638,18 +750,6 @@ func (s *Store) AddManagedBrowser(platform, name, dataDir, engine string) (Brows
 		return Browser{}, err
 	}
 	defer tx.Rollback()
-	b, err := addBrowserTx(tx, platform, name, dataDir, false, engine)
-	if err != nil {
-		return Browser{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return Browser{}, err
-	}
-	return b, nil
-}
-
-// addBrowserTx allocates the port and inserts the account under one writer lock.
-func addBrowserTx(tx *sql.Tx, platform, name, dataDir string, loggedIn bool, engine string) (Browser, error) {
 	var maxPort int
 	if err := tx.QueryRow(`SELECT COALESCE(MAX(port), 9332) FROM browsers`).Scan(&maxPort); err != nil {
 		return Browser{}, err
@@ -658,12 +758,8 @@ func addBrowserTx(tx *sql.Tx, platform, name, dataDir string, loggedIn bool, eng
 	if port < 9333 {
 		port = 9333
 	}
-	login := 0
-	if loggedIn {
-		login = 1
-	}
-	res, err := tx.Exec(`INSERT INTO browsers(platform, name, port, user_data_dir, is_running, is_logged_in, browser_engine) VALUES(?,?,?,?,?,?,?)`,
-		platform, name, port, dataDir, login, login, engine)
+	res, err := tx.Exec(`INSERT INTO browsers(platform, name, port, user_data_dir, is_running, is_logged_in) VALUES(?,?,?,?,0,0)`,
+		platform, name, port, dataDir)
 	if err != nil {
 		return Browser{}, err
 	}
@@ -671,9 +767,12 @@ func addBrowserTx(tx *sql.Tx, platform, name, dataDir string, loggedIn bool, eng
 	if err != nil {
 		return Browser{}, err
 	}
+	if err := tx.Commit(); err != nil {
+		return Browser{}, err
+	}
 	return Browser{
-		ID: id, Platform: platform, Name: name, Port: port, UserDataDir: dataDir, Engine: engine,
-		IsRunning: loggedIn, IsLoggedIn: loggedIn, Health: HealthReady, CreditsRemain: -1, UsagePercent: -1,
+		ID: id, Platform: platform, Name: name, Port: port, UserDataDir: dataDir,
+		Health: HealthReady, CreditsRemain: -1, UsagePercent: -1,
 	}, nil
 }
 
@@ -862,11 +961,19 @@ func (s *Store) RecordUse(id int64, now time.Time, used, success, failed int) er
 	key := now.Format("2006-01-02")
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	result, err := s.db.Exec(`UPDATE browsers SET
-		day_count = CASE WHEN day_key = ? THEN COALESCE(day_count,0) ELSE 0 END + ?,
-		day_success = CASE WHEN day_key = ? THEN COALESCE(day_success,0) ELSE 0 END + ?,
-		day_failed = CASE WHEN day_key = ? THEN COALESCE(day_failed,0) ELSE 0 END + ?,
-		day_key = ? WHERE id = ?`, key, used, key, success, key, failed, key, id)
+	var (
+		result sql.Result
+		err    error
+	)
+	if s.stmtRecordUse != nil {
+		result, err = s.stmtRecordUse.Exec(key, used, key, success, key, failed, key, id)
+	} else {
+		result, err = s.db.Exec(`UPDATE browsers SET
+			day_count = CASE WHEN day_key = ? THEN COALESCE(day_count,0) ELSE 0 END + ?,
+			day_success = CASE WHEN day_key = ? THEN COALESCE(day_success,0) ELSE 0 END + ?,
+			day_failed = CASE WHEN day_key = ? THEN COALESCE(day_failed,0) ELSE 0 END + ?,
+			day_key = ? WHERE id = ?`, key, used, key, success, key, failed, key, id)
+	}
 	if err != nil {
 		return err
 	}
@@ -885,7 +992,11 @@ func (s *Store) TouchBrowser(id int64, now time.Time) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.db.Exec(`UPDATE browsers SET last_used=? WHERE id=?`, now.Unix(), id)
+	if s.stmtTouch != nil {
+		_, _ = s.stmtTouch.Exec(now.Unix(), id)
+	} else {
+		_, _ = s.db.Exec(`UPDATE browsers SET last_used=? WHERE id=?`, now.Unix(), id)
+	}
 }
 
 func quotaHold(health, last string) bool {

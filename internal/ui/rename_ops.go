@@ -1,13 +1,17 @@
 package ui
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"hash/maphash"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
+	"sync"
 
 	"golang.org/x/text/collate"
 	"golang.org/x/text/language"
@@ -51,6 +55,10 @@ type renameState struct {
 	editVersion int
 	undo        []fileren.Change
 	note, err   string
+	planCacheKey uint64
+	planCacheValid bool
+	planCacheChanges []fileren.Change
+	planCacheErr error
 }
 
 func (s *renameState) init() {
@@ -100,14 +108,89 @@ func (a *App) renameOptions() fileren.Options {
 	return opts
 }
 
+var renamePlanSeed = maphash.MakeSeed()
+
+func (a *App) renamePlanCacheKey() uint64 {
+	s := &a.fileRename
+	var h maphash.Hash
+	h.SetSeed(renamePlanSeed)
+	var buf [8]byte
+	writeInt := func(v int64) {
+		for i := range 8 {
+			buf[i] = byte(v >> (uint(i) * 8))
+		}
+		h.Write(buf[:])
+	}
+	writeStr := func(v string) {
+		writeInt(int64(len(v)))
+		h.WriteString(v)
+	}
+	writeInt(int64(s.mode))
+	if s.includeExt {
+		h.WriteByte(1)
+	} else {
+		h.WriteByte(0)
+	}
+	writeStr(s.insertKind)
+	writeStr(s.position)
+	writeInt(int64(s.index))
+	writeStr(s.text)
+	writeStr(s.prefix)
+	writeStr(s.suffix)
+	writeStr(s.numFormat)
+	writeInt(int64(s.numStart))
+	writeInt(int64(s.numWidth))
+	writeStr(s.numPrefix)
+	writeStr(s.numSuffix)
+	writeInt(int64(len(s.rules)))
+	for _, r := range s.rules {
+		writeStr(r.Find)
+		writeStr(r.With)
+		writeInt(int64(r.Template))
+		writeInt(int64(r.Count))
+		writeInt(int64(r.Offset))
+		writeStr(r.Text)
+	}
+	writeInt(int64(len(s.items)))
+	for _, it := range s.items {
+		writeStr(it.path)
+		if s.mode == 1 || s.mode == 4 {
+			writeStr(it.draft)
+		}
+	}
+	return h.Sum64()
+}
+
+func (a *App) invalidateRenamePlan() {
+	a.fileRename.planCacheValid = false
+	a.fileRename.planCacheChanges = nil
+	a.fileRename.planCacheErr = nil
+}
+
 func (a *App) renamePlan() ([]fileren.Change, error) {
-	paths := make([]string, len(a.fileRename.items))
-	for i, item := range a.fileRename.items {
+	s := &a.fileRename
+	// Always re-probe disk metadata for Insert modes that depend on file stats/EXIF/dimensions.
+	cacheable := !(s.mode == 2 && s.insertKind != "文本" && s.insertKind != "序号")
+	key := uint64(0)
+	if cacheable {
+		key = a.renamePlanCacheKey()
+		if s.planCacheValid && s.planCacheKey == key {
+			return s.planCacheChanges, s.planCacheErr
+		}
+	}
+	paths := make([]string, len(s.items))
+	for i, item := range s.items {
 		paths[i] = item.path
 	}
 	changes, err := fileren.Preview(paths, a.renameOptions())
 	if err == nil {
 		err = fileren.Check(changes)
+	}
+	if cacheable {
+		s.planCacheKey = key
+		s.planCacheChanges = changes
+		s.planCacheErr = err
+		s.planCacheValid = true
 	}
 	return changes, err
 }
@@ -139,6 +222,7 @@ func (a *App) renameIngest(paths []string) {
 		s.undo = nil
 		s.err = ""
 		s.note = ""
+		a.invalidateRenamePlan()
 		a.renameSort()
 	}
 }
@@ -169,43 +253,77 @@ func renameReadFolders(dirs []string) ([]string, int) {
 
 func (a *App) renameSort() {
 	s := &a.fileRename
-	collator := collate.New(language.Chinese, collate.Numeric, collate.IgnoreCase)
-	type metadata struct {
-		size              int64
-		modified, created int64
+	if len(s.items) < 2 {
+		return
 	}
-	infos := make(map[string]metadata, len(s.items))
-	for _, item := range s.items {
-		info, err := os.Lstat(item.path)
-		if err != nil {
-			continue
-		}
-		m := metadata{size: info.Size(), modified: info.ModTime().UnixNano()}
-		if created, err := fileren.Created(item.path); err == nil {
-			m.created = created.UnixNano()
-		}
-		infos[item.path] = m
-	}
+	needSize := strings.HasPrefix(s.sortBy, "大小")
+	needMod := strings.HasPrefix(s.sortBy, "修改时间")
+	needCreated := strings.HasPrefix(s.sortBy, "创建时间")
 	desc := strings.HasSuffix(s.sortBy, "降序")
-	sort.SliceStable(s.items, func(i, j int) bool {
-		left, right := s.items[i], s.items[j]
+
+	type sortEntry struct {
+		item renameItem
+		stat int64
+		key  []byte
+	}
+	entries := make([]sortEntry, len(s.items))
+	buildRange := func(lo, hi int) {
+		collator := collate.New(language.Chinese, collate.Numeric, collate.IgnoreCase)
+		var keyBuf collate.Buffer
+		for i := lo; i < hi; i++ {
+			item := s.items[i]
+			var stat int64
+			if needSize || needMod {
+				if info, err := os.Lstat(item.path); err == nil {
+					if needSize {
+						stat = info.Size()
+					} else {
+						stat = info.ModTime().UnixNano()
+					}
+				}
+			} else if needCreated {
+				if created, err := fileren.Created(item.path); err == nil {
+					stat = created.UnixNano()
+				}
+			}
+			rawKey := collator.KeyFromString(&keyBuf, filepath.Base(item.path))
+			keyCopy := make([]byte, len(rawKey))
+			copy(keyCopy, rawKey)
+			entries[i] = sortEntry{item: item, stat: stat, key: keyCopy}
+		}
+	}
+	if len(s.items) >= 256 {
+		workers := min(runtime.GOMAXPROCS(0), 8, len(s.items)/64)
+		chunk := (len(s.items) + workers - 1) / workers
+		var wg sync.WaitGroup
+		for w := 0; w < workers; w++ {
+			lo := w * chunk
+			if lo >= len(s.items) {
+				break
+			}
+			hi := min(len(s.items), lo+chunk)
+			wg.Go(func() { buildRange(lo, hi) })
+		}
+		wg.Wait()
+	} else {
+		buildRange(0, len(s.items))
+	}
+	sort.SliceStable(entries, func(i, j int) bool {
 		cmp := 0
-		switch {
-		case strings.HasPrefix(s.sortBy, "大小"):
-			cmp = compareInt64(infos[left.path].size, infos[right.path].size)
-		case strings.HasPrefix(s.sortBy, "修改时间"):
-			cmp = compareInt64(infos[left.path].modified, infos[right.path].modified)
-		case strings.HasPrefix(s.sortBy, "创建时间"):
-			cmp = compareInt64(infos[left.path].created, infos[right.path].created)
+		if needSize || needMod || needCreated {
+			cmp = compareInt64(entries[i].stat, entries[j].stat)
 		}
 		if cmp == 0 {
-			cmp = collator.CompareString(filepath.Base(left.path), filepath.Base(right.path))
+			cmp = bytes.Compare(entries[i].key, entries[j].key)
 		}
 		if desc {
 			return cmp > 0
 		}
 		return cmp < 0
 	})
+	for i := range entries {
+		s.items[i] = entries[i].item
+	}
 }
 
 func compareInt64(a, b int64) int {
@@ -303,9 +421,11 @@ func (a *App) renameSuggest() {
 
 func (a *App) saveRenameModel() {
 	if a.store != nil {
-		a.store.Set("captcha_custom_url", a.customURL)
-		a.store.Set("captcha_custom_key", a.customKey)
-		a.store.Set("captcha_custom_model", a.customModel)
+		_ = a.store.SetMany(map[string]string{
+			"captcha_custom_url":   a.customURL,
+			"captcha_custom_key":   a.customKey,
+			"captcha_custom_model": a.customModel,
+		})
 	}
 	a.fileRename.aiSettings = false
 	a.fileRename.note = "模型设置已保存。"
@@ -353,6 +473,7 @@ func (a *App) renameApply(changes []fileren.Change, undo bool) {
 				s.items[i].path, s.items[i].draft = target, filepath.Base(target)
 			}
 		}
+		a.invalidateRenamePlan()
 		if undo {
 			s.undo = nil
 			s.note = "已撤销上次重命名。"

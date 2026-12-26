@@ -14,7 +14,7 @@ func TestWebLauncherFailureLeavesTasksUndispatched(t *testing.T) {
 	t.Cleanup(e.CloseSessions)
 	opts := Options{Platforms: []string{"豆包"}, Prompts: []string{"测试一", "测试二"}, RetryCount: 3}
 	err := e.Run(t.Context(), opts, nil, func(Progress) {})
-	if err == nil || !strings.Contains(err.Error(), "Fingerprint 尚未准备好") {
+	if err == nil || !strings.Contains(err.Error(), "Chromium 尚未准备好") {
 		t.Fatalf("missing startup diagnosis: %v", err)
 	}
 	queue := e.View().Snapshot()

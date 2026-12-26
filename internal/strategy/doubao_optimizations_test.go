@@ -10,6 +10,31 @@ import (
 	extbundle "github.com/xxww0098/tulai/extension"
 )
 
+func TestResultQuotaFaultRequiresCurrentEmptyDoubaoReply(t *testing.T) {
+	reply := liveShot{Reason: "quota-reply", Replies: 1}
+	for _, tc := range []struct {
+		name     string
+		platform string
+		live     liveShot
+		seen     int
+		want     error
+	}{
+		{"本轮明确拒绝", "豆包", reply, 0, ErrDoubaoQuotaRejected},
+		{"仅账号提示", "豆包", liveShot{}, 0, ErrAccountQuota},
+		{"已出现结果", "豆包", reply, 1, nil},
+		{"正在生成", "豆包", liveShot{Busy: true}, 0, nil},
+		{"还有图格", "豆包", liveShot{Pending: true}, 0, nil},
+		{"当前有图", "豆包", liveShot{Images: []Result{{URL: "a.png"}}}, 0, nil},
+		{"其他平台", "千问", reply, 0, ErrAccountQuota},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := resultQuotaFault(tc.platform, true, tc.live, tc.seen); got != tc.want {
+				t.Fatalf("quota = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestHookSyncsWindowDoubaoTurnAndComposerDetectsTurnFaults(t *testing.T) {
 	if _, err := exec.LookPath("node"); err != nil {
 		t.Skip("node not installed")

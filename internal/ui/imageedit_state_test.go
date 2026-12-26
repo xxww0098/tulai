@@ -305,7 +305,7 @@ func TestImageEditProcessOneWritesSuffixedFile(t *testing.T) {
 	editTestImage(t, src, 24, 16)
 	outDir := filepath.Join(dir, "out")
 
-	res := editProcessOne(src, imageedit.Options{Format: "png"}, outDir, "_edit", map[string]bool{}, &sync.Mutex{}, 0)
+	res := editProcessOne(src, imageedit.Options{Format: "png"}, editDestination{directory: outDir, suffix: "_edit"}, map[string]bool{}, &sync.Mutex{}, 0)
 	if res.err != nil {
 		t.Fatalf("处理失败: %v", res.err)
 	}
@@ -316,7 +316,7 @@ func TestImageEditProcessOneWritesSuffixedFile(t *testing.T) {
 		t.Fatalf("输出文件没写成: %v", err)
 	}
 
-	again := editProcessOne(src, imageedit.Options{Format: "png"}, outDir, "_edit", map[string]bool{}, &sync.Mutex{}, 0)
+	again := editProcessOne(src, imageedit.Options{Format: "png"}, editDestination{directory: outDir, suffix: "_edit"}, map[string]bool{}, &sync.Mutex{}, 0)
 	if again.err != nil {
 		t.Fatalf("第二次处理失败: %v", again.err)
 	}

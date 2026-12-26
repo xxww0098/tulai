@@ -1,4 +1,3 @@
-import type { BadgeVariant } from "@/components/ui";
 import { Core, isMyGoRuntime } from "@/lib/ipc";
 import { TAB_FISSION, TAB_GEN, TAB_WASH, type PromptsStateDTO } from "@/store";
 
@@ -62,27 +61,14 @@ export function normalizeKindLabel(kindLbl?: string, kind?: string): string {
   return raw || "生图";
 }
 
-export function kindBadgeVariant(kindLabel: string): BadgeVariant {
-  switch (kindLabel) {
-    case "洗图":
-      return "accent";
-    case "裂变":
-      return "warn";
-    case "生图":
-      return "success";
-    default:
-      return "neutral";
-  }
-}
-
 export function kindIcon(kindLabel: string): string {
   switch (kindLabel) {
     case "洗图":
-      return "wand-sparkles";
+      return "images";
     case "裂变":
       return "layers";
     case "生图":
-      return "sparkles";
+      return "image";
     default:
       return "book-open";
   }

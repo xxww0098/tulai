@@ -16,7 +16,7 @@ func TestManualAccountWaitsAndResumesWithoutChangingLogin(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	st.Set("browser_backend", "Builtin")
+
 	row, err := st.AddBrowser("豆包", "豆包1", "saved-profile")
 	if err != nil {
 		t.Fatal(err)
@@ -60,7 +60,7 @@ func TestManualAccountDoesNotBlockOtherAccounts(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	st.Set("browser_backend", "Builtin")
+
 	first, _ := st.AddBrowser("豆包", "豆包1", "")
 	second, _ := st.AddBrowser("豆包", "豆包2", "")
 	e := NewEngine(st, nil, nil, "")

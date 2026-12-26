@@ -28,6 +28,9 @@ func TestGeminiTextOnlyCheckEndsWaitAfterQuietReply(t *testing.T) {
 	for name, live := range map[string]liveShot{
 		"still generating": {Reason: "generating", Busy: true, Bar: true},
 		"no action bar":    {Reason: "no-new-image"},
+		"empty footer":     {Reason: "no-new-image", Bar: true, Replies: 1, Fault: "  "},
+		"pending card":     {Reason: "no-new-image", Bar: true, Replies: 1, Pending: true, Fault: "准备好了"},
+		"no new reply":     {Reason: "no-new-image", Bar: true, Fault: "旧图片"},
 		"image arrived":    {Reason: "images-ready", Bar: true, Images: []Result{{URL: "blob:x"}}},
 	} {
 		if got, err := geminiTextOnlyCheck(provider.NameGemini, live, since, start.Add(time.Hour)); err != nil || !got.IsZero() {
@@ -36,5 +39,19 @@ func TestGeminiTextOnlyCheckEndsWaitAfterQuietReply(t *testing.T) {
 	}
 	if got, err := geminiTextOnlyCheck(provider.NameDoubao, done, since, start.Add(time.Hour)); err != nil || !got.IsZero() {
 		t.Fatalf("other providers are not affected: since=%v err=%v", got, err)
+	}
+}
+
+func TestGeminiQuotaDoesNotDiscardGeneratedImages(t *testing.T) {
+	for _, live := range []liveShot{
+		{Images: []Result{{URL: "blob:new"}}},
+		{Pending: true, Replies: 1},
+	} {
+		if err := resultQuotaFault(provider.NameGemini, true, live, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := resultQuotaFault(provider.NameGemini, true, liveShot{}, 0); !errors.Is(err, ErrAccountQuota) {
+		t.Fatalf("missing real quota error: %v", err)
 	}
 }

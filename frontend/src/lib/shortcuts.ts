@@ -131,7 +131,7 @@ export function installGlobalShortcuts(handlers: GlobalShortcutHandlers): () => 
       return;
     }
 
-    if (!e.shiftKey && /^[1-8]$/.test(key)) {
+    if (!e.shiftKey && /^[1-7]$/.test(key)) {
       if (isEditableTarget(e.target)) return;
       e.preventDefault();
       handlers.onSelectNavIndex(Number(key));

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/xxww0098/tulai/internal/fingerprint"
+	"github.com/xxww0098/tulai/fingerprint/kernel"
 	"github.com/xxww0098/tulai/internal/logging"
 	"github.com/xxww0098/tulai/internal/netproxy"
 	"github.com/xxww0098/tulai/internal/store"
@@ -73,12 +73,12 @@ func TestAccountRejectsInvalidGlobalProxy(t *testing.T) {
 	m := NewManager()
 	m.configDir = t.TempDir()
 	dataRoot := t.TempDir()
-	b := store.Browser{ID: 1, Name: "account", UserDataDir: ProfileDir(dataRoot, KindFingerprint, "account")}
-	if _, err := m.Start(b, dataRoot, KindFingerprint, "", true); err == nil || !strings.Contains(err.Error(), "全局代理地址无效") {
+	b := store.Browser{ID: 1, Name: "account", UserDataDir: ProfileDir(dataRoot, "account")}
+	if _, err := m.Start(b, dataRoot, "", true); err == nil || !strings.Contains(err.Error(), "全局代理地址无效") {
 		t.Fatalf("invalid global proxy should prevent startup: %v", err)
 	}
 	b.Proxy = "http://127.0.0.1:7890"
-	if _, err := m.Start(b, dataRoot, KindFingerprint, "", true); err == nil || !strings.Contains(err.Error(), "Fingerprint 尚未准备好") {
+	if _, err := m.Start(b, dataRoot, "", true); err == nil || !strings.Contains(err.Error(), "Chromium 尚未准备好") {
 		t.Fatalf("valid account proxy should override invalid global proxy: %v", err)
 	}
 }
@@ -300,24 +300,16 @@ func TestCollisionRootsAndOptionsSerialization(t *testing.T) {
 	base := t.TempDir()
 	dataRoot := filepath.Join(base, "BrowserData")
 	profileDir := filepath.Join(dataRoot, "Fingerprint", "account-1")
-	configDir := filepath.Join(base, "cfg")
-	st, err := store.Open(filepath.Join(base, "database", "config.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
 
-	roots := collisionRoots(dataRoot, profileDir, configDir, st)
+	roots := collisionRoots(dataRoot, profileDir)
 	want := []string{
 		filepath.Join(dataRoot, "Fingerprint"),
-		filepath.Join(base, "DownloadBrowser"),
-		filepath.Join(configDir, "DownloadBrowser"),
 	}
 	if !reflect.DeepEqual(roots, want) {
 		t.Fatalf("collisionRoots = %v, want %v", roots, want)
 	}
 
-	raw, err := json.Marshal(fingerprint.Options{Profile: profileDir, CollisionRoots: roots})
+	raw, err := json.Marshal(kernel.Options{Profile: profileDir, CollisionRoots: roots})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -325,17 +317,8 @@ func TestCollisionRootsAndOptionsSerialization(t *testing.T) {
 	if err := json.Unmarshal(raw, &payload); err != nil {
 		t.Fatal(err)
 	}
-	gotRoots, ok := payload["collisionRoots"].([]any)
-	if !ok || len(gotRoots) != len(want) {
-		t.Fatalf("collisionRoots JSON = %s", raw)
-	}
-
-	emptyRaw, err := json.Marshal(fingerprint.Options{Profile: profileDir})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(emptyRaw), "collisionRoots") {
-		t.Fatalf("empty CollisionRoots should be omitted: %s", emptyRaw)
+	if _, ok := payload["collisionRoots"]; ok || payload["profile"] != profileDir {
+		t.Fatalf("only the current profile should be passed to the driver: %s", raw)
 	}
 }
 
@@ -377,7 +360,7 @@ func TestManagerStartWarnsOnSharedSamePlatformExit(t *testing.T) {
 	manager.SetStore(st)
 	t.Cleanup(manager.StopAll)
 
-	if _, err := manager.Start(a1, filepath.Join(root, "BrowserData"), KindFingerprint, "", true); err != nil {
+	if _, err := manager.Start(a1, filepath.Join(root, "BrowserData"), "", true); err != nil {
 		t.Fatalf("shared exit warning must not block start: %v", err)
 	}
 	stdLog := logBuf.String()

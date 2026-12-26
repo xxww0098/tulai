@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { Icon } from "@/components/ui";
 import { cn } from "@/lib/cn";
 import { Core, fireIpc } from "@/lib/ipc";
 import { useEscapeHandler } from "@/lib/shortcuts";
@@ -114,7 +113,7 @@ function LogToolButton({
       aria-label={ariaLabel || text}
       data-testid={testId}
       onClick={onClick}
-      className="inline-flex h-6 shrink-0 cursor-pointer items-center justify-center rounded-[8px] border border-console-border bg-console-surface-hover px-2.5 text-[11.5px] text-console-muted transition-colors duration-150 hover:border-console-border-strong hover:bg-console-surface-active hover:text-console-ink"
+      className="inline-flex h-7 shrink-0 cursor-pointer items-center justify-center rounded-[8px] px-2.5 text-xs text-console-muted transition-colors hover:bg-console-surface-active hover:text-console-ink"
     >
       {text}
     </button>
@@ -130,8 +129,7 @@ export function LogDrawer() {
   }));
 
   useEffect(() => {
-    const onResize = () =>
-      setViewport({ w: window.innerWidth || 1280, h: window.innerHeight || 820 });
+    const onResize = () => setViewport({ w: window.innerWidth || 1280, h: window.innerHeight || 820 });
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
   }, []);
@@ -203,35 +201,27 @@ export function LogDrawer() {
     <section
       data-testid="log-drawer"
       aria-label="运行日志区"
-      style={{ left, top, width, height }}
-      className="fixed z-40 flex flex-col overflow-hidden rounded-[16px] border border-console-border bg-console-bg text-console-ink shadow-[0_16px_40px_rgba(0,0,0,0.5)] animate-tulai-drawer"
+      style={{
+        left,
+        top: `max(${top}px, var(--app-controls-bottom))`,
+        width,
+        height: `min(${height}px, calc(100vh - var(--app-controls-bottom) - 12px))`,
+      }}
+      className="fixed z-40 flex flex-col overflow-hidden rounded-[16px] border border-console-border bg-console-bg text-console-ink float-shadow animate-tulai-drawer"
     >
       {/* Top Chrome: Header + Level Chips + Search & Source */}
       <div className="flex shrink-0 flex-col gap-2 border-b border-console-border bg-console-header px-4 py-3">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <Icon name="terminal" size={14} className="text-console-subtle" />
-            <span className="text-[13.5px] font-semibold text-console-ink">运行日志</span>
-            <span className="inline-flex h-5 items-center gap-1.5 rounded-full border border-console-border bg-console-surface px-2.5">
-              <span
-                className={cn(
-                  "size-1.5 rounded-full",
-                  st.paused ? "bg-console-subtle" : "bg-console-ok",
-                )}
-              />
-              <span className="text-[11px] text-console-muted">
-                {st.paused ? "已暂停" : "实时接收"}
-              </span>
-            </span>
+            <span className="text-sm font-semibold text-console-ink">运行日志</span>
+            {st.paused && <span className="text-xs text-console-muted">已暂停跟随</span>}
           </div>
 
           <div className="flex items-center gap-1.5">
             <LogToolButton
               text={st.paused ? "继续跟随" : "暂停跟随"}
               onClick={() =>
-                fireIpc(() =>
-                  Core.setLogFilter(st.pick, queryDraft.value, st.source || "", !st.paused),
-                )
+                fireIpc(() => Core.setLogFilter(st.pick, queryDraft.value, st.source || "", !st.paused))
               }
             />
             <LogToolButton text="导出" onClick={() => fireIpc(() => Core.exportLogs())} />
@@ -248,7 +238,6 @@ export function LogDrawer() {
 
         {/* Level Chips */}
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="text-[11.5px] text-console-subtle">级别</span>
           {LEVEL_CHIPS.map((chip) => {
             const on = st.pick === chip.pick;
             const count = chip.count(st);
@@ -256,15 +245,11 @@ export function LogDrawer() {
               <button
                 key={chip.pick}
                 type="button"
+                aria-pressed={on}
                 aria-label={`${chip.label} ${count}`}
                 onClick={() =>
                   fireIpc(() =>
-                    Core.setLogFilter(
-                      chip.pick,
-                      queryDraft.value,
-                      st.source || "",
-                      Boolean(st.paused),
-                    ),
+                    Core.setLogFilter(chip.pick, queryDraft.value, st.source || "", Boolean(st.paused)),
                   )
                 }
                 style={{
@@ -272,10 +257,7 @@ export function LogDrawer() {
                   borderColor: on ? chip.activeBorder : "var(--console-border)",
                   color: on ? chip.activeText : "var(--console-muted)",
                 }}
-                className={cn(
-                  "tnum inline-flex h-[22px] cursor-pointer items-center justify-center rounded-full border px-2.5 text-[11.5px] transition-colors duration-150",
-                  on ? "font-semibold" : "hover:border-console-border-strong hover:bg-console-surface-hover",
-                )}
+                className="tnum inline-flex h-7 cursor-pointer items-center justify-center rounded-[8px] border px-2.5 text-xs font-medium transition-colors"
               >
                 {`${chip.label} ${count}`}
               </button>
@@ -312,10 +294,7 @@ export function LogDrawer() {
             </span>
           </div>
         ) : (
-          <div
-            className="relative w-full"
-            style={{ height: `${virtualizer.getTotalSize()}px` }}
-          >
+          <div className="relative w-full" style={{ height: `${virtualizer.getTotalSize()}px` }}>
             {virtualizer.getVirtualItems().map((vRow) => {
               const entry = entries[vRow.index];
               const tone = levelTone(entry.level);
@@ -335,9 +314,10 @@ export function LogDrawer() {
                   <div
                     role="button"
                     tabIndex={0}
+                    aria-expanded={entry.detail ? entry.expanded : undefined}
                     onClick={() => fireIpc(() => Core.toggleLogItem(entry.seq))}
                     onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") {
+                      if (!e.nativeEvent.isComposing && (e.key === "Enter" || e.key === " ")) {
                         e.preventDefault();
                         fireIpc(() => Core.toggleLogItem(entry.seq));
                       }
@@ -347,8 +327,8 @@ export function LogDrawer() {
                       entry.expanded && "bg-console-surface",
                     )}
                   >
-                    <div className="flex h-[22px] items-center gap-2">
-                      <span className="tnum w-[84px] shrink-0 text-[11px] text-console-subtle">
+                    <div className="flex h-6 items-center gap-2">
+                      <span className="tnum w-[92px] shrink-0 text-xs text-console-subtle">
                         {entry.time || ""}
                       </span>
                       <span
@@ -357,24 +337,24 @@ export function LogDrawer() {
                           borderColor: tone.border,
                           color: tone.fg,
                         }}
-                        className="inline-flex h-4 w-9 shrink-0 items-center justify-center rounded-full border text-[10px] font-bold"
+                        className="inline-flex h-4 w-9 shrink-0 items-center justify-center rounded border text-[11px] font-medium"
                       >
                         {entry.level || "INF"}
                       </span>
-                      <span className="w-[104px] shrink-0 truncate text-[11px] text-console-source">
+                      <span className="w-[104px] shrink-0 truncate text-xs text-console-source">
                         {entry.source ? `[${entry.source}]` : ""}
                       </span>
-                      <span className="select-text min-w-0 flex-1 truncate text-[11.5px] text-console-ink">
+                      <span className="select-text min-w-0 flex-1 truncate text-xs text-console-ink">
                         {entry.text || ""}
                       </span>
                       {entry.elapsed ? (
-                        <span className="tnum w-[60px] shrink-0 text-right text-[11px] text-console-accent-text">
+                        <span className="tnum w-[60px] shrink-0 text-right text-xs text-console-accent-text">
                           {entry.elapsed}
                         </span>
                       ) : null}
                     </div>
                     {entry.expanded && entry.detail ? (
-                      <pre className="select-text whitespace-pre-wrap break-all px-2 pb-1.5 pt-0.5 text-[11px] leading-relaxed text-console-subtle">
+                      <pre className="select-text whitespace-pre-wrap break-all px-2 pb-1.5 pt-0.5 text-xs leading-relaxed text-console-subtle">
                         {entry.detail}
                       </pre>
                     ) : null}
@@ -387,17 +367,10 @@ export function LogDrawer() {
       </div>
 
       {/* Footer */}
-      <div className="tnum flex shrink-0 items-center justify-between gap-2.5 border-t border-console-border bg-console-header px-4 py-2 text-[11.5px]">
+      <div className="tnum flex shrink-0 items-center justify-between gap-2.5 border-t border-console-border bg-console-header px-4 py-2 text-xs">
         <div className="flex items-center gap-2.5">
-          <span
-            className={cn(
-              "size-[7px] rounded-full",
-              st.paused ? "bg-console-subtle" : "bg-console-ok",
-            )}
-          />
-          <span className="text-console-muted">{st.paused ? "已暂停跟随" : "实时跟随"}</span>
           <span className="text-console-muted">{`共 ${st.total} 条`}</span>
-          <span className="text-console-subtle">{`显示 ${st.shown} 条`}</span>
+          {st.shown !== st.total && <span className="text-console-subtle">{`显示 ${st.shown} 条`}</span>}
         </div>
         {st.lastAt ? <span className="text-console-subtle">{`最近收到 ${st.lastAt}`}</span> : null}
       </div>

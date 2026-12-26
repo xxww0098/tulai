@@ -3,20 +3,10 @@ import { clearHoverPreview } from "@/components/HoverPreview";
 import {
   ImageEditBatchGrid,
   ImageEditFilmstrip,
-  type BatchPickStatus,
-  type BatchQueueFilter,
+  BATCH_QUEUE_FILTERS,
 } from "@/components/imageedit/ImageEditBatchQueue";
-import {
-  ImageEditRecipeDialog,
-  ImageEditResultDialog,
-} from "@/components/imageedit/ImageEditDialogs";
-import {
-  ImageEditInspector,
-  type AdjustSliderField,
-  type ClearCustomCropsScope,
-  type CropSyncScope,
-  type EditSectionId,
-} from "@/components/imageedit/ImageEditInspector";
+import { ImageEditRecipeDialog, ImageEditResultDialog } from "@/components/imageedit/ImageEditDialogs";
+import { ImageEditInspector } from "@/components/imageedit/ImageEditInspector";
 import { ImageEditCanvasToolbar } from "@/components/imageedit/ImageEditCanvasToolbar";
 import {
   ImageEditStage,
@@ -24,30 +14,44 @@ import {
   clampZoom,
   type LiveAdjustValues,
 } from "@/components/imageedit/ImageEditStage";
-import { PageSkeleton, PageToolbar } from "@/components/primitives";
+import { ArtworkHandles } from "@/components/imageedit/BatchArtwork";
+import { BatchHeader, SaveDialog } from "@/components/imageedit/BatchHeader";
+import { editRefresh, useToolDraft } from "@/components/imageedit/BatchControls";
 import {
-  Badge,
-  Button,
-  DropZoneOverlay,
-  Icon,
-  IconButton,
-  Progress,
-  Tooltip,
-  TooltipGroup,
-} from "@/components/ui";
-import { cn } from "@/lib/cn";
-import { ImageEdit, fireIpc, isMyGoRuntime, useFileDrop } from "@/lib/ipc";
+  CommerceWorkspace,
+  GenerationRecords,
+  RetouchDialog,
+  useCommerceDraft,
+} from "@/components/imageedit/BatchCommerce";
+import { PageSkeleton } from "@/components/primitives";
+import { DropZoneOverlay } from "@/components/ui";
+import { pushToast } from "@/components/ui/Toaster";
+import { ImageEdit, fireIpc, invokeIpc, useFileDrop } from "@/lib/ipc";
 import { isEditableTarget, useEscapeHandler } from "@/lib/shortcuts";
 import {
-  refreshImageEdit,
-  useImageEdit,
-  usePageLoading,
-  type ImageEditStateDTO,
-} from "@/store";
+  activeTools,
+  EMPTY_TOOLS,
+  GROUPS,
+  type SliderField as AdjustSliderField,
+  type Tool,
+} from "@/lib/batch";
+import { useViewChoice } from "@/lib/viewOptions";
+import { openPdf, pasteImages } from "@/lib/batchImport";
+import { useImageEdit, usePageLoading, type ImageEditStateDTO } from "@/store";
+import type { EditAssetDTO } from "@/mygo";
 
 type EditViewMode = "darkroom" | "grid";
+const CATEGORIES = ["全部", ...GROUPS.map(([name]) => name)] as const;
 
 const EMPTY_IMAGE_EDIT: ImageEditStateDTO = {
+  layerAspects: [],
+  tools: EMPTY_TOOLS,
+  save: { mode: "custom", subfolder: false },
+  commerce: { running: false, done: 0, total: 0, message: "", records: [] },
+  canUndo: false,
+  canRedo: false,
+  lastDir: "",
+  previewError: "",
   files: [],
   selected: -1,
   pickedCount: 0,
@@ -115,12 +119,7 @@ const EMPTY_IMAGE_EDIT: ImageEditStateDTO = {
   recipes: [],
 };
 
-const ADJUST_FIELDS: readonly AdjustSliderField[] = [
-  "brightness",
-  "contrast",
-  "saturation",
-  "blur",
-];
+const ADJUST_FIELDS: readonly AdjustSliderField[] = ["brightness", "contrast", "saturation", "blur"];
 
 function isSliderOrSpinTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -132,9 +131,9 @@ export function ImageEditPage() {
   const isLoading = usePageLoading("imageEdit");
   const st = rawState ?? EMPTY_IMAGE_EDIT;
 
-  const [viewMode, setViewMode] = useState<EditViewMode>("darkroom");
+  const [viewMode, setViewMode] = useViewChoice<EditViewMode>("batchView", ["darkroom", "grid"]);
   const [searchQuery, setSearchQuery] = useState("");
-  const [statusFilter, setStatusFilter] = useState<BatchQueueFilter>("all");
+  const [statusFilter, setStatusFilter] = useViewChoice("batchStatus", BATCH_QUEUE_FILTERS);
   const [filmstripCompact, setFilmstripCompact] = useState(false);
 
   // Local 60fps zoom & split state synced with Go snapshot
@@ -156,20 +155,43 @@ export function ImageEditPage() {
   const pendingAdjustFieldsRef = useRef<Set<string>>(new Set());
 
   const files = st.files ?? [];
-  const chips = st.chips ?? [];
+  const { tools, change, flush } = useToolDraft(st.tools);
+  const active = activeTools(st, tools);
+  const [category, setCategory] = useViewChoice("batchCategory", CATEGORIES);
+  const [panel, setPanel] = useState<Tool | null>(null);
+  const [previewGeometry, setPreviewGeometry] = useState(false);
+  const [manual, setManual] = useState(false);
+  const [layerIndex, selectLayer] = useState(-1);
+  const [fitScale, setFitScale] = useState(1);
+  const [holdOriginal, setHoldOriginal] = useState(false);
+  const [commerce, setCommerce] = useState(false);
+  const [settings, setSettings] = useState(false);
+  const [records, setRecords] = useState(false);
+  const [retouch, setRetouch] = useState<Tool | null>(null);
+  const session = useCommerceDraft();
+  const pdfInput = useRef<HTMLInputElement>(null);
+  const pdfAbort = useRef<AbortController | null>(null);
+  const [pdfProgress, setPdfProgress] = useState("");
+  const modal = !!(st.recipeOpen || st.resultOpen || settings || records || retouch);
+  const [resetEpoch, setResetEpoch] = useState(0);
+  const lastNotice = useRef("");
+  useEffect(() => {
+    if (st.notice && st.notice !== lastNotice.current && !st.resultOpen) pushToast(st.notice);
+    lastNotice.current = st.notice;
+  }, [st.notice, st.resultOpen]);
+  useEffect(() => () => pdfAbort.current?.abort(), []);
   const recipes = st.recipes ?? [];
-  const selectedFile =
-    st.selected >= 0 && st.selected < files.length ? files[st.selected] : undefined;
+  const selectedFile = st.selected >= 0 && st.selected < files.length ? files[st.selected] : undefined;
   const selectedKey = selectedFile?.path || `${st.selected}:${st.origUrl}`;
 
   // Return to darkroom and clear filters when the queue becomes empty
   useEffect(() => {
-    if (files.length === 0) {
+    if (rawState && files.length === 0) {
       setViewMode((prev) => (prev === "grid" ? "darkroom" : prev));
       setSearchQuery("");
       setStatusFilter("all");
     }
-  }, [files.length]);
+  }, [rawState, files.length]);
 
   // Cleanup pending throttle timers on unmount
   useEffect(() => {
@@ -199,66 +221,29 @@ export function ImageEditPage() {
   useEffect(() => {
     if (isLiveAdjusting) return;
     setLiveAdjust((prev) => ({
-      brightness: pendingAdjustFieldsRef.current.has("brightness")
-        ? prev.brightness
-        : st.brightness,
-      contrast: pendingAdjustFieldsRef.current.has("contrast")
-        ? prev.contrast
-        : st.contrast,
-      saturation: pendingAdjustFieldsRef.current.has("saturation")
-        ? prev.saturation
-        : st.saturation,
+      brightness: pendingAdjustFieldsRef.current.has("brightness") ? prev.brightness : st.brightness,
+      contrast: pendingAdjustFieldsRef.current.has("contrast") ? prev.contrast : st.contrast,
+      saturation: pendingAdjustFieldsRef.current.has("saturation") ? prev.saturation : st.saturation,
       blur: pendingAdjustFieldsRef.current.has("blur") ? prev.blur : st.blur,
       grayscale: Boolean(st.grayscale),
     }));
-  }, [
-    isLiveAdjusting,
-    st.brightness,
-    st.contrast,
-    st.saturation,
-    st.blur,
-    st.grayscale,
-  ]);
+  }, [isLiveAdjusting, st.brightness, st.contrast, st.saturation, st.blur, st.grayscale]);
 
   // Clear pending slider field markers once Go echoes the committed values
   useEffect(() => {
-    if (
-      pendingAdjustFieldsRef.current.has("brightness") &&
-      st.brightness === liveAdjust.brightness
-    ) {
+    if (pendingAdjustFieldsRef.current.has("brightness") && st.brightness === liveAdjust.brightness) {
       pendingAdjustFieldsRef.current.delete("brightness");
     }
-    if (
-      pendingAdjustFieldsRef.current.has("contrast") &&
-      st.contrast === liveAdjust.contrast
-    ) {
+    if (pendingAdjustFieldsRef.current.has("contrast") && st.contrast === liveAdjust.contrast) {
       pendingAdjustFieldsRef.current.delete("contrast");
     }
-    if (
-      pendingAdjustFieldsRef.current.has("saturation") &&
-      st.saturation === liveAdjust.saturation
-    ) {
+    if (pendingAdjustFieldsRef.current.has("saturation") && st.saturation === liveAdjust.saturation) {
       pendingAdjustFieldsRef.current.delete("saturation");
     }
-    if (
-      pendingAdjustFieldsRef.current.has("blur") &&
-      Math.abs(st.blur - liveAdjust.blur) < 0.01
-    ) {
+    if (pendingAdjustFieldsRef.current.has("blur") && Math.abs(st.blur - liveAdjust.blur) < 0.01) {
       pendingAdjustFieldsRef.current.delete("blur");
     }
   }, [st.brightness, st.contrast, st.saturation, st.blur, liveAdjust]);
-
-  const runAction = useCallback(async (fn: () => Promise<unknown>) => {
-    try {
-      await fn();
-    } catch (err) {
-      if (isMyGoRuntime()) {
-        console.warn("[tulai/imageedit] action failed:", err);
-      }
-    } finally {
-      void refreshImageEdit();
-    }
-  }, []);
 
   const clearAdjustTracking = useCallback(() => {
     for (const key of ADJUST_FIELDS) {
@@ -272,52 +257,89 @@ export function ImageEditPage() {
     setIsLiveAdjusting(false);
   }, []);
 
-  // Full-page native file/folder drop
+  const setField = useCallback((key: string, value: string) => {
+    void invokeIpc(() => ImageEdit.editSetField(key, value), editRefresh);
+  }, []);
+  function accept(assets: EditAssetDTO[]) {
+    if (commerce) session.add(assets, new Set(assets.map((a) => a.folder)).size > 1);
+    else if (assets.length)
+      void invokeIpc(() => ImageEdit.editAddPaths(assets.map((a) => a.path)), editRefresh);
+  }
   const { isDragging } = useFileDrop({
+    enabled: !modal && !st.running,
     onDrop: (paths) => {
-      if (paths.length > 0) {
-        void runAction(() => ImageEdit.editAddPaths(paths));
-      }
+      if (!paths.length) return;
+      if (commerce)
+        void invokeIpc(async () => accept(await ImageEdit.editResolveAssets(paths)), {
+          toastOnError: true,
+        });
+      else void invokeIpc(() => ImageEdit.editAddPaths(paths), editRefresh);
     },
   });
-
-  // Dialog close handlers + priority Escape stack
-  const closeRecipeDialog = useCallback(() => {
-    void runAction(() => ImageEdit.editSetField("recipeOpen", "false"));
-  }, [runAction]);
-
-  const closeResultDialog = useCallback(() => {
-    void runAction(() => ImageEdit.editSetField("resultOpen", "false"));
-  }, [runAction]);
-
-  const exitGridView = useCallback(() => {
+  useEffect(() => {
+    if (modal || st.running) return;
+    function paste(e: ClipboardEvent) {
+      if (isEditableTarget(e.target) || e.defaultPrevented) return;
+      const images = Array.from(e.clipboardData?.files ?? []).filter((f) => f.type.startsWith("image/"));
+      if (!images.length) return;
+      e.preventDefault();
+      void invokeIpc(async () => accept(await pasteImages(images)), { toastOnError: true });
+    }
+    document.addEventListener("paste", paste);
+    return () => document.removeEventListener("paste", paste);
+  });
+  async function importPdf(file: File) {
+    if (pdfAbort.current) return;
+    const controller = new AbortController();
+    pdfAbort.current = controller;
+    setPdfProgress("正在打开 PDF");
+    await invokeIpc(
+      () =>
+        openPdf(file, controller.signal, (i, total) =>
+          setPdfProgress("正在转换 PDF " + i + "/" + total),
+        ),
+      editRefresh,
+    );
+    setPdfProgress("");
+    pdfAbort.current = null;
+  }
+  const closeRecipeDialog = () => setField("recipeOpen", "false");
+  const closeResultDialog = () => setField("resultOpen", "false");
+  function openRecipe() {
+    const pending = flush();
+    if (pending) void pending.then(() => setField("recipeOpen", "true"));
+    else setField("recipeOpen", "true");
+  }
+  function changeView(view: EditViewMode) {
     clearHoverPreview();
-    setViewMode("darkroom");
-  }, []);
-
-  useEscapeHandler("imageedit-recipe-dialog", Boolean(st.recipeOpen), closeRecipeDialog, 40);
-  useEscapeHandler("imageedit-result-dialog", Boolean(st.resultOpen), closeResultDialog, 40);
+    setViewMode(view);
+  }
+  useEscapeHandler("imageedit-recipe-dialog", !!st.recipeOpen, closeRecipeDialog, 40);
+  useEscapeHandler("imageedit-result-dialog", !!st.resultOpen, closeResultDialog, 40);
   useEscapeHandler(
     "imageedit-grid-mode",
-    viewMode === "grid" && files.length > 0 && !st.recipeOpen && !st.resultOpen,
-    exitGridView,
+    !modal && !commerce && viewMode === "grid",
+    () => changeView("darkroom"),
     10,
   );
-
-  // Zoom controls
+  useEscapeHandler(
+    "batch-tool",
+    !modal && !commerce && !!panel && viewMode === "darkroom",
+    () => setPanel(null),
+    10,
+  );
   const handleZoomStep = useCallback(
     (factor: number) => {
-      setLocalZoom((prev) => clampZoom(prev * factor));
-      void runAction(() => ImageEdit.editZoomStep(factor));
+      const next = clampZoom(localZoom * factor);
+      setLocalZoom(next);
+      void invokeIpc(() => ImageEdit.editZoomStep(next / (st.zoom || 1)), editRefresh);
     },
-    [runAction],
+    [localZoom, st.zoom],
   );
-
   const handleResetView = useCallback(() => {
     setLocalZoom(1);
-    void runAction(() => ImageEdit.editResetView());
-  }, [runAction]);
-
+    void invokeIpc(() => ImageEdit.editResetView(), editRefresh);
+  }, []);
   // Bidirectional split curtain handlers (normalized 5..95%)
   const effectiveSplit = clampSplit(localSplit ?? st.split ?? 50);
 
@@ -339,34 +361,29 @@ export function ImageEditPage() {
         clearTimeout(splitTimerRef.current);
         splitTimerRef.current = null;
       }
-      void runAction(() => ImageEdit.editSetField("split", String(next)));
+      setField("split", String(next));
     },
-    [runAction],
+    [setField],
   );
 
   // Color slider handlers: 60fps local preview + throttled Go commit
-  const handleAdjustSliderLive = useCallback(
-    (field: AdjustSliderField, rawValue: number) => {
-      const val =
-        field === "blur" ? Math.round(rawValue * 10) / 10 : Math.round(rawValue);
-      setIsLiveAdjusting(true);
-      pendingAdjustFieldsRef.current.add(field);
-      setLiveAdjust((prev) => ({ ...prev, [field]: val }));
+  const handleAdjustSliderLive = useCallback((field: AdjustSliderField, rawValue: number) => {
+    const val = field === "blur" ? Math.round(rawValue * 10) / 10 : Math.round(rawValue);
+    setIsLiveAdjusting(true);
+    pendingAdjustFieldsRef.current.add(field);
+    setLiveAdjust((prev) => ({ ...prev, [field]: val }));
 
-      const existing = sliderTimersRef.current[field];
-      if (existing) clearTimeout(existing);
-      sliderTimersRef.current[field] = setTimeout(() => {
-        delete sliderTimersRef.current[field];
-        fireIpc(() => ImageEdit.editSetField(field, String(val)));
-      }, 120);
-    },
-    [],
-  );
+    const existing = sliderTimersRef.current[field];
+    if (existing) clearTimeout(existing);
+    sliderTimersRef.current[field] = setTimeout(() => {
+      delete sliderTimersRef.current[field];
+      fireIpc(() => ImageEdit.editSetField(field, String(val)));
+    }, 120);
+  }, []);
 
   const handleAdjustSliderCommit = useCallback(
     (field: AdjustSliderField, rawValue: number) => {
-      const val =
-        field === "blur" ? Math.round(rawValue * 10) / 10 : Math.round(rawValue);
+      const val = field === "blur" ? Math.round(rawValue * 10) / 10 : Math.round(rawValue);
       const existing = sliderTimersRef.current[field];
       if (existing) {
         clearTimeout(existing);
@@ -375,220 +392,153 @@ export function ImageEditPage() {
       pendingAdjustFieldsRef.current.add(field);
       setLiveAdjust((prev) => ({ ...prev, [field]: val }));
       setIsLiveAdjusting(false);
-      void runAction(() => ImageEdit.editSetField(field, String(val)));
+      setField(field, String(val));
     },
-    [runAction],
+    [setField],
   );
 
-  const handleResetSingleAdjust = useCallback(
-    (field: AdjustSliderField) => {
-      handleAdjustSliderCommit(field, 0);
-    },
-    [handleAdjustSliderCommit],
-  );
-
-  const handleResetAdjust = useCallback(() => {
+  function beforeRenderChange() {
     clearAdjustTracking();
-    setLiveAdjust({
-      brightness: 0,
-      contrast: 0,
-      saturation: 0,
-      blur: 0,
-      grayscale: false,
-    });
-    void runAction(async () => {
-      await ImageEdit.editResetFeature("adjust");
-      if (st.grayscale) {
-        await ImageEdit.editSetField("grayscale", "false");
-      }
-    });
-  }, [clearAdjustTracking, runAction, st.grayscale]);
-
-  const handleClearAll = useCallback(() => {
-    clearAdjustTracking();
-    setLiveAdjust({
-      brightness: 0,
-      contrast: 0,
-      saturation: 0,
-      blur: 0,
-      grayscale: false,
-    });
-    void runAction(() => ImageEdit.editClearAll());
-  }, [clearAdjustTracking, runAction]);
-
-  const handleCommitCropBox = useCallback(
-    (x: number, y: number, w: number, h: number) => {
-      void runAction(() => ImageEdit.editSetCropBox(x, y, w, h));
-    },
-    [runAction],
-  );
-
-  const handleClearCropBox = useCallback(() => {
-    void runAction(() => ImageEdit.editClearCropBox());
-  }, [runAction]);
-
-  // Queue & batch pick IPC callbacks
-  const handleSelectIndex = useCallback(
-    (idx: number) => {
-      void runAction(() => ImageEdit.editSelectIndex(idx));
-    },
-    [runAction],
-  );
-
-  const handleInspectFile = useCallback(
-    (idx: number) => {
-      void runAction(() => ImageEdit.editSelectIndex(idx));
-      setViewMode("darkroom");
-    },
-    [runAction],
-  );
-
-  const handleTogglePick = useCallback(
-    (idx: number, shift: boolean, cmd: boolean) => {
-      void runAction(() => ImageEdit.editTogglePick(idx, shift, cmd));
-    },
-    [runAction],
-  );
-
-  const handleRemoveIndex = useCallback(
-    (idx: number) => {
-      void runAction(() => ImageEdit.editRemoveIndex(idx));
-    },
-    [runAction],
-  );
-
-  const handleSelectAllPicks = useCallback(() => {
-    void runAction(() => ImageEdit.editSelectAllPicks());
-  }, [runAction]);
-
-  const handleInvertPicks = useCallback(() => {
-    void runAction(() => ImageEdit.editInvertPicks());
-  }, [runAction]);
-
-  const handlePickByStatus = useCallback(
-    (status: BatchPickStatus) => {
-      void runAction(() => ImageEdit.editPickByStatus(status));
-    },
-    [runAction],
-  );
-
-  const handleClearPicks = useCallback(() => {
-    void runAction(() => ImageEdit.editClearPicks());
-  }, [runAction]);
-
-  const handleRemovePicked = useCallback(() => {
-    void runAction(() => ImageEdit.editRemovePicked());
-  }, [runAction]);
-
-  const handleApplyRecipe = useCallback(
-    (idx: number) => {
-      clearAdjustTracking();
-      void runAction(() => ImageEdit.editApplyRecipe(idx));
-    },
-    [clearAdjustTracking, runAction],
-  );
-
-  const handlePickFailedFromResult = useCallback(() => {
-    void runAction(() => ImageEdit.editPickByStatus("failed"));
-    closeResultDialog();
-  }, [closeResultDialog, runAction]);
-
-  // Keyboard shortcuts (+/-/0 zoom/fit, C compare, [/] rotate, G grid toggle, P pick, arrows)
+    setPreviewGeometry(false);
+    return flush();
+  }
+  function history(redo: boolean) {
+    const pending = beforeRenderChange();
+    void invokeIpc(
+      () => (pending ? pending.then(() => ImageEdit.editHistory(redo)) : ImageEdit.editHistory(redo)),
+      editRefresh,
+    ).then(() => setResetEpoch((n) => n + 1));
+  }
+  function resetTool(id: Tool) {
+    const pending = beforeRenderChange();
+    const key = id === "format" ? "conversion" : id;
+    void invokeIpc(
+      () =>
+        pending ? pending.then(() => ImageEdit.editResetFeature(key)) : ImageEdit.editResetFeature(key),
+      editRefresh,
+    ).then(() => setResetEpoch((n) => n + 1));
+  }
+  function resetAll() {
+    const pending = beforeRenderChange();
+    setPanel(null);
+    void invokeIpc(
+      () => (pending ? pending.then(() => ImageEdit.editClearAll()) : ImageEdit.editClearAll()),
+      editRefresh,
+    ).then(() => setResetEpoch((n) => n + 1));
+  }
+  function applyRecipe(index: number) {
+    const pending = beforeRenderChange();
+    void invokeIpc(
+      () =>
+        pending
+          ? pending.then(() => ImageEdit.editApplyRecipe(index))
+          : ImageEdit.editApplyRecipe(index),
+      editRefresh,
+    ).then(() => setResetEpoch((n) => n + 1));
+  }
+  function save() {
+    const pending = flush();
+    void invokeIpc(
+      () => (pending ? pending.then(() => ImageEdit.editRunBatch()) : ImageEdit.editRunBatch()),
+      editRefresh,
+    );
+  }
+  function pickFiles() {
+    void invokeIpc(() => ImageEdit.editPickFiles(), editRefresh);
+  }
+  function pickFolder() {
+    void invokeIpc(() => ImageEdit.editPickFolder(), editRefresh);
+  }
+  function addFromSources() {
+    void invokeIpc(() => ImageEdit.editAddFromSources(), editRefresh);
+  }
+  const select = useCallback((index: number) => {
+    void invokeIpc(() => ImageEdit.editSelectIndex(index), editRefresh);
+  }, []);
+  const pick = useCallback((index: number, shift: boolean, cmd: boolean) => {
+    void invokeIpc(() => ImageEdit.editTogglePick(index, shift, cmd), editRefresh);
+  }, []);
   useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.isComposing || e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented) {
+    if (commerce || modal) return;
+    const keydown = (e: KeyboardEvent) => {
+      if (
+        e.isComposing ||
+        e.altKey ||
+        e.defaultPrevented ||
+        isEditableTarget(e.target) ||
+        isSliderOrSpinTarget(e.target)
+      )
         return;
-      }
-      if (st.recipeOpen || st.resultOpen) return;
-      if (isEditableTarget(e.target) || isSliderOrSpinTarget(e.target)) return;
-
-      const lower = e.key.toLowerCase();
-
-      if (lower === "g" && files.length > 0) {
-        e.preventDefault();
-        clearHoverPreview();
-        setViewMode((prev) => (prev === "grid" ? "darkroom" : "grid"));
-        return;
-      }
-
-      if (lower === "p" && st.hasSelection && st.selected >= 0 && st.selected < files.length) {
-        e.preventDefault();
-        handleTogglePick(st.selected, false, true);
-        return;
-      }
-
-      if (viewMode === "darkroom") {
-        if (e.key === "+" || e.key === "=") {
+      const key = e.key.toLowerCase();
+      if (e.metaKey || e.ctrlKey) {
+        if (key === "z" || key === "y") {
           e.preventDefault();
+          history(key === "y" || e.shiftKey);
+        }
+        if (key === "s" && files.length && !st.running) {
+          e.preventDefault();
+          save();
+        }
+        if (key === "o") {
+          e.preventDefault();
+          pickFiles();
+        }
+        return;
+      }
+      if (key === "g" && files.length) {
+        e.preventDefault();
+        changeView(viewMode === "grid" ? "darkroom" : "grid");
+        return;
+      }
+      if (!st.hasSelection) return;
+      if (key === "p") {
+        e.preventDefault();
+        pick(st.selected, false, true);
+        return;
+      }
+      if (
+        key === "arrowup" ||
+        key === "arrowdown" ||
+        (viewMode === "darkroom" && (key === "arrowleft" || key === "arrowright"))
+      ) {
+        const index = st.selected + (key === "arrowup" || key === "arrowleft" ? -1 : 1);
+        if (index >= 0 && index < files.length) {
+          e.preventDefault();
+          select(index);
+        }
+        return;
+      }
+      if (viewMode !== "darkroom") return;
+      switch (key) {
+        case "+":
+        case "=":
           handleZoomStep(1.25);
-          return;
-        }
-        if (e.key === "-") {
-          e.preventDefault();
+          break;
+        case "-":
           handleZoomStep(0.8);
-          return;
-        }
-        if (e.key === "0") {
-          e.preventDefault();
+          break;
+        case "0":
           handleResetView();
+          break;
+        case "c":
+          setField("compare", String(!st.compare));
+          break;
+        case "[":
+          setPreviewGeometry(true);
+          setField("rotateLeft", "1");
+          break;
+        case "]":
+          setPreviewGeometry(true);
+          setField("rotateRight", "1");
+          break;
+        default:
           return;
-        }
-        if (lower === "c" && st.hasSelection) {
-          e.preventDefault();
-          void runAction(() =>
-            ImageEdit.editSetField("compare", st.compare ? "false" : "true"),
-          );
-          return;
-        }
-        if (e.key === "[" && st.hasSelection) {
-          e.preventDefault();
-          void runAction(() => ImageEdit.editSetField("rotateLeft", "1"));
-          return;
-        }
-        if (e.key === "]" && st.hasSelection) {
-          e.preventDefault();
-          void runAction(() => ImageEdit.editSetField("rotateRight", "1"));
-          return;
-        }
-        if (e.key === "ArrowLeft" && files.length > 1 && st.selected > 0) {
-          e.preventDefault();
-          handleSelectIndex(st.selected - 1);
-          return;
-        }
-        if (e.key === "ArrowRight" && files.length > 1 && st.selected < files.length - 1) {
-          e.preventDefault();
-          handleSelectIndex(st.selected + 1);
-          return;
-        }
       }
-
-      if (e.key === "ArrowUp" && files.length > 1 && st.selected > 0) {
-        e.preventDefault();
-        handleSelectIndex(st.selected - 1);
-        return;
-      }
-      if (e.key === "ArrowDown" && files.length > 1 && st.selected < files.length - 1) {
-        e.preventDefault();
-        handleSelectIndex(st.selected + 1);
-      }
+      e.preventDefault();
     };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [
-    viewMode,
-    st.recipeOpen,
-    st.resultOpen,
-    st.hasSelection,
-    st.compare,
-    st.selected,
-    files.length,
-    handleZoomStep,
-    handleResetView,
-    handleTogglePick,
-    handleSelectIndex,
-    runAction,
-  ]);
-
+    window.addEventListener("keydown", keydown);
+    return () => window.removeEventListener("keydown", keydown);
+  });
   const serverAdjust = useMemo<LiveAdjustValues>(
     () => ({
       brightness: st.brightness,
@@ -602,435 +552,313 @@ export function ImageEditPage() {
 
   const hasGeometryTransform = Boolean(
     st.cropEnabled &&
-      (st.rotate !== 0 ||
-        st.flipH ||
-        st.flipV ||
-        Boolean(st.cropRatio) ||
-        Boolean(st.cropBox) ||
-        Number(st.dimW) > 0 ||
-        Number(st.dimH) > 0),
+    (st.rotate !== 0 ||
+      st.flipH ||
+      st.flipV ||
+      Boolean(st.cropRatio) ||
+      Boolean(st.cropBox) ||
+      Number(st.dimW) > 0 ||
+      Number(st.dimH) > 0),
   );
 
   if (rawState === null && isLoading) {
-    return <PageSkeleton rows={6} />;
+    return <PageSkeleton page="imageEdit" />;
   }
 
-  const compactFilm = filmstripCompact;
-  const exportTargetCount = st.pickedCount > 0 ? st.pickedCount : files.length;
+  const grid = viewMode === "grid" && !!files.length;
+  const queue = {
+    files,
+    selectedIndex: st.selected,
+    pickedCount: st.pickedCount,
+    failCount: st.failCount,
+    customCropCount: st.customCropCount,
+    running: st.running,
+    onSelectIndex: select,
+    onTogglePick: pick,
+    onRemoveIndex: (i: number) => void invokeIpc(() => ImageEdit.editRemoveIndex(i), editRefresh),
+    onSelectAllPicks: () => void invokeIpc(() => ImageEdit.editSelectAllPicks(), editRefresh),
+    onInvertPicks: () => void invokeIpc(() => ImageEdit.editInvertPicks(), editRefresh),
+    onPickByStatus: (status: string) =>
+      void invokeIpc(() => ImageEdit.editPickByStatus(status), editRefresh),
+    onClearPicks: () => void invokeIpc(() => ImageEdit.editClearPicks(), editRefresh),
+    onRemovePicked: () => void invokeIpc(() => ImageEdit.editRemovePicked(), editRefresh),
+    onPickFiles: pickFiles,
+    searchQuery,
+    onSearchQueryChange: setSearchQuery,
+    statusFilter,
+    onStatusFilterChange: setStatusFilter,
+  };
   const failedFiles = files.filter((f) => f.status === "failed");
-  const isGridMode = viewMode === "grid" && files.length > 0;
-
+  const artKind = panel === "watermark" || panel === "sticker" || panel === "text" ? panel : null;
   return (
-    <div
-      data-testid="imageedit-page"
-      className="relative flex h-full min-h-0 flex-1 flex-col bg-paper"
-    >
-      <DropZoneOverlay
-        active={isDragging}
-        label="松开以导入待精修图片"
-        sublabel="支持拖入 JPG / PNG / WebP / BMP / AVIF 图片或文件夹"
+    <div className="batch-workspace" data-testid="imageedit-page">
+      <DropZoneOverlay active={isDragging} label="松开以导入图片" sublabel="支持图片和文件夹" />
+      <input
+        type="file"
+        ref={pdfInput}
+        hidden
+        accept=".pdf,application/pdf"
+        onChange={(e) => {
+          const file = e.currentTarget.files?.[0];
+          e.currentTarget.value = "";
+          if (file) void importPdf(file);
+        }}
       />
-
-      {/* 顶部悬浮操作栏：选图 / 视图切换 / 配方 / 批量导出 */}
-      <PageToolbar
-        left={
-          <div className="flex flex-wrap items-center gap-1.5">
-            <Button
-              text="添加图片"
-              size="small"
-              icon="plus"
-              variant="outline"
-              onClick={() => void runAction(() => ImageEdit.editPickFiles())}
-            />
-            <Button
-              text="添加目录"
-              size="small"
-              icon="folder"
-              variant="outline"
-              onClick={() => void runAction(() => ImageEdit.editPickFolder())}
-            />
-            <Button
-              text="从生图导入"
-              size="small"
-              icon="folder-input"
-              variant="outline"
-              onClick={() => void runAction(() => ImageEdit.editAddFromSources())}
-            />
-            <Button
-              text="精修配方"
-              size="small"
-              icon="save"
-              variant="outline"
-              onClick={() =>
-                void runAction(() => ImageEdit.editSetField("recipeOpen", "true"))
-              }
-            />
-
-            <TooltipGroup
-              role="group"
-              aria-label="视图模式"
-              className="flex items-center rounded-[9px] border border-hairline bg-sunken p-0.5"
-            >
-              <Tooltip content="精修画布" shortcut="G" side="bottom">
-                <button
-                  type="button"
-                  data-testid="edit-mode-darkroom"
-                  aria-pressed={!isGridMode}
-                  disabled={files.length === 0}
-                  onClick={exitGridView}
-                  className={cn(
-                    "inline-flex h-6 cursor-pointer items-center gap-1 rounded-[7px] px-2 text-xs font-medium transition-colors select-none",
-                    "disabled:pointer-events-none disabled:opacity-45",
-                    !isGridMode
-                      ? "bg-card text-ink shadow-xs"
-                      : "text-muted hover:text-ink",
-                  )}
-                >
-                  <Icon name="sliders-horizontal" size={12} />
-                  <span>精修画布</span>
-                </button>
-              </Tooltip>
-              <Tooltip content="网格批览" shortcut="G" side="bottom">
-                <button
-                  type="button"
-                  data-testid="edit-mode-grid"
-                  aria-pressed={isGridMode}
-                  disabled={files.length === 0}
-                  onClick={() => {
-                    clearHoverPreview();
-                    setViewMode("grid");
-                  }}
-                  className={cn(
-                    "inline-flex h-6 cursor-pointer items-center gap-1 rounded-[7px] px-2 text-xs font-medium transition-colors select-none",
-                    "disabled:pointer-events-none disabled:opacity-45",
-                    isGridMode
-                      ? "bg-card text-ink shadow-xs"
-                      : "text-muted hover:text-ink",
-                  )}
-                >
-                  <Icon name="layout-grid" size={12} />
-                  <span>网格批览</span>
-                </button>
-              </Tooltip>
-            </TooltipGroup>
-
-            {files.length > 0 ? (
-              <Button
-                text="清空"
-                size="small"
-                variant="ghost"
-                disabled={Boolean(st.running)}
-                onClick={() => void runAction(() => ImageEdit.editClearFiles())}
-              />
-            ) : null}
-          </div>
-        }
-        right={
-          <div className="flex flex-wrap items-center gap-2">
-            {st.pickedCount > 0 ? (
-              <Badge text={`仅导出已选 ${st.pickedCount} 张`} variant="accent" dot />
-            ) : null}
-            {st.failCount > 0 ? (
-              <Button
-                text={`重试失败 (${st.failCount})`}
-                size="small"
-                variant="outline"
-                disabled={Boolean(st.running)}
-                onClick={() => void runAction(() => ImageEdit.editRetryFailed())}
-                className="tnum"
-              />
-            ) : null}
-            {st.running ? (
-              <Button
-                text="停止导出"
-                size="small"
-                icon="square"
-                variant="secondary"
-                onClick={() => void runAction(() => ImageEdit.editCancelBatch())}
-              />
-            ) : (
-              <Button
-                text={`批量导出 (${exportTargetCount})`}
-                size="small"
-                icon="play"
-                variant="primary"
-                disabled={files.length === 0}
-                onClick={() => void runAction(() => ImageEdit.editRunBatch())}
-                className="tnum"
-              />
-            )}
-          </div>
-        }
-        bottom={
-          st.running || st.notice || chips.length > 0 ? (
-            <div
-              data-testid="edit-status-bar"
-              className="bento-shadow flex flex-wrap items-center justify-between gap-2 rounded-[14px] border border-hairline bg-card px-3.5 py-2"
-            >
-              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
-                {chips.map((chip) => (
-                  <Badge
-                    key={chip.id || chip.label}
-                    text={chip.label || ""}
-                    variant="accent"
-                  />
-                ))}
-                {chips.length > 0 ? (
-                  <Button
-                    text="重置参数"
-                    size="xs"
-                    variant="ghost"
-                    onClick={handleClearAll}
-                  />
-                ) : null}
-                {st.notice ? (
-                  <span className="truncate text-xs text-muted">{st.notice}</span>
-                ) : null}
-              </div>
-
-              {st.running ? (
-                <div className="flex w-[240px] shrink-0 flex-col gap-1">
-                  <div className="tnum truncate text-[11px] text-muted">
-                    {`处理中 ${st.progressDone}/${st.progressTotal} ${st.progressCurrent || ""}`}
-                  </div>
-                  <Progress
-                    value={st.progressTotal > 0 ? st.progressDone / st.progressTotal : 0}
-                  />
-                </div>
-              ) : null}
-            </div>
-          ) : null
-        }
+      <BatchHeader
+        st={st}
+        active={active}
+        commerce={commerce}
+        onMode={(on) => {
+          setCommerce(on);
+          setHoldOriginal(false);
+          clearHoverPreview();
+        }}
+        onOpenRecipe={openRecipe}
+        onSave={save}
+        onSettings={() => setSettings(true)}
+        onHistory={history}
+        onReset={resetTool}
+        onClear={resetAll}
+        onOpenTool={(id) => {
+          setCategory("全部");
+          setPanel(id);
+          setPreviewGeometry(false);
+        }}
+        onRecords={() => setRecords(true)}
       />
-
-      {/* 批量精修工作区：上方左侧命令面板 + 右侧精修画布或网格批览 / 底部全宽图片左右轮播 */}
-      <div className="flex min-h-0 flex-1 flex-col gap-3 px-3 pb-3">
-        <div className="flex min-h-0 min-w-0 flex-1 flex-row gap-3">
-          <ImageEditInspector
-          st={st}
-          liveAdjust={liveAdjust}
-          onSetField={(field, value) =>
-            void runAction(() => ImageEdit.editSetField(field, value))
-          }
-          onSetFeature={(id: EditSectionId, checked: boolean) =>
-            void runAction(() => ImageEdit.editSetFeature(id, checked))
-          }
-          onToggleExpanded={(id: EditSectionId) =>
-            void runAction(() => ImageEdit.editToggleExpanded(id))
-          }
-          onResetFeature={(id: EditSectionId) => {
-            if (id === "adjust") {
-              handleResetAdjust();
-              return;
-            }
-            void runAction(() => ImageEdit.editResetFeature(id));
-          }}
-          onClearAll={handleClearAll}
-          onClearPicks={handleClearPicks}
-          onApplyDims={(mode, w, h, ratio) =>
-            void runAction(() => ImageEdit.editApplyDims(mode, w, h, ratio))
-          }
-          onPickRatio={(ratio) => void runAction(() => ImageEdit.editPickRatio(ratio))}
-          onSaveMyRatio={() => void runAction(() => ImageEdit.editSaveMyRatio())}
-          onSaveMySize={() => void runAction(() => ImageEdit.editSaveMySize())}
-          onClearCropBox={handleClearCropBox}
-          onSyncCropTo={(scope: CropSyncScope) =>
-            void runAction(() => ImageEdit.editSyncCropTo(scope))
-          }
-          onClearCustomCrops={(scope: ClearCustomCropsScope) =>
-            void runAction(() => ImageEdit.editClearCustomCrops(scope))
-          }
-          onAdjustLive={handleAdjustSliderLive}
-          onAdjustCommit={handleAdjustSliderCommit}
-          onResetSingleAdjust={handleResetSingleAdjust}
-          onGrayscaleChange={(checked) => {
-            setLiveAdjust((prev) => ({ ...prev, grayscale: checked }));
-            void runAction(() =>
-              ImageEdit.editSetField("grayscale", checked ? "true" : "false"),
-            );
-          }}
-          onResetAdjust={handleResetAdjust}
-          onPickOutDir={() => void runAction(() => ImageEdit.editPickOutDir())}
-          onOpenOutDir={() => fireIpc(() => ImageEdit.editOpenOutDir())}
-          onApplyRecipe={handleApplyRecipe}
-          onOpenRecipeDialog={() =>
-            void runAction(() => ImageEdit.editSetField("recipeOpen", "true"))
-          }
-        />
-
-        <div
-          data-testid="edit-workspace-main"
-          className="flex min-h-0 min-w-0 flex-1 flex-col"
-        >
-          {isGridMode ? (
-          <div key="grid" className="animate-tulai-panel-in flex min-h-0 min-w-0 flex-1 flex-col">
-            <ImageEditBatchGrid
-              files={files}
-              selectedIndex={st.selected}
-              pickedCount={st.pickedCount}
-              failCount={st.failCount}
-              customCropCount={st.customCropCount}
-              running={Boolean(st.running)}
-              onSelectIndex={handleSelectIndex}
-              onInspectFile={handleInspectFile}
-              onTogglePick={handleTogglePick}
-              onRemoveIndex={handleRemoveIndex}
-              onSelectAllPicks={handleSelectAllPicks}
-              onInvertPicks={handleInvertPicks}
-              onPickByStatus={handlePickByStatus}
-              onClearPicks={handleClearPicks}
-              onRemovePicked={handleRemovePicked}
-              onExitGrid={exitGridView}
-              onPickFiles={() => void runAction(() => ImageEdit.editPickFiles())}
-              searchQuery={searchQuery}
-              onSearchQueryChange={setSearchQuery}
-              statusFilter={statusFilter}
-              onStatusFilterChange={setStatusFilter}
-            />
-          </div>
+      <div className="batch-body">
+        {commerce ? (
+          <CommerceWorkspace session={session} view={st.commerce} onRecords={() => setRecords(true)} />
         ) : (
-          <section
-            key="darkroom"
-            data-testid="edit-canvas"
-            className="animate-tulai-panel-in bento-shadow flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-[16px] border border-darkroom-border bg-darkroom-bg"
-          >
-            <ImageEditCanvasToolbar
-              hasSelection={Boolean(st.hasSelection)}
-              localZoom={localZoom}
-              srcW={st.srcW}
-              srcH={st.srcH}
-              outW={st.outW}
-              outH={st.outH}
-              compare={Boolean(st.compare)}
-              effectiveSplit={effectiveSplit}
-              hasFiles={files.length > 0}
-              onZoomStep={handleZoomStep}
-              onResetView={handleResetView}
-              onToggleCompare={(checked) =>
-                void runAction(() =>
-                  ImageEdit.editSetField("compare", checked ? "true" : "false"),
-                )
-              }
-              onSplitLive={handleSplitLive}
-              onSplitCommit={handleSplitCommit}
-              onEnterGridMode={() => {
-                clearHoverPreview();
-                setViewMode("grid");
+          <>
+            <ImageEditInspector
+              resetEpoch={resetEpoch}
+              previewGeometry={previewGeometry}
+              setPreviewGeometry={setPreviewGeometry}
+              st={st}
+              tools={tools}
+              change={change}
+              setField={setField}
+              panel={panel}
+              category={category}
+              active={active}
+              onPanel={(next) => {
+                setPanel(next);
+                setPreviewGeometry(false);
               }}
-            />
-
-            <ImageEditStage
-              hasSelection={Boolean(st.hasSelection)}
-              selectedKey={selectedKey}
-              srcW={st.srcW}
-              srcH={st.srcH}
-              outW={st.outW}
-              outH={st.outH}
-              origUrl={st.origUrl}
-              origVersion={st.origVersion}
-              previewUrl={st.previewUrl}
-              outVersion={st.outVersion}
-              previewPending={Boolean(st.previewPending)}
-              zoom={localZoom}
-              compare={Boolean(st.compare)}
-              split={effectiveSplit}
-              showCropUi={Boolean(st.showCropUi)}
-              cropAspect={st.cropAspect}
-              cropRatio={st.cropRatio}
-              cropBox={st.cropBox}
-              hasGeometryTransform={hasGeometryTransform}
-              adjustEnabled={Boolean(st.adjustEnabled)}
-              serverAdjust={serverAdjust}
+              onCategory={(c) => {
+                setCategory(c);
+                setPanel(null);
+                setPreviewGeometry(false);
+              }}
+              onReset={resetTool}
+              onApplyRecipe={applyRecipe}
+              onPdf={() => pdfInput.current?.click()}
+              onRetouch={setRetouch}
+              manual={manual}
+              setManual={setManual}
+              layerIndex={layerIndex}
+              selectLayer={selectLayer}
               liveAdjust={liveAdjust}
-              isLiveAdjusting={isLiveAdjusting}
-              onZoomChange={setLocalZoom}
-              onResetView={handleResetView}
-              onSplitChange={handleSplitLive}
-              onSplitCommit={handleSplitCommit}
-              onCommitCropBox={handleCommitCropBox}
-              onClearCropBox={handleClearCropBox}
-              onPickFiles={() => void runAction(() => ImageEdit.editPickFiles())}
-              fileName={selectedFile?.name || st.selectedName || undefined}
-              fileIndex={st.selected >= 0 ? st.selected : undefined}
-              totalFiles={files.length}
-              isPicked={Boolean(selectedFile?.picked)}
-              hasCustomCrop={Boolean(selectedFile?.hasCustomCrop)}
-              uniformCrop={Boolean(st.uniformCrop)}
-              onTogglePickCurrent={
-                st.hasSelection && st.selected >= 0 && st.selected < files.length
-                  ? () => handleTogglePick(st.selected, false, true)
-                  : undefined
-              }
-              onPrevFile={
-                files.length > 1
-                  ? () => {
-                      if (st.selected > 0) handleSelectIndex(st.selected - 1);
-                    }
-                  : undefined
-              }
-              onNextFile={
-                files.length > 1
-                  ? () => {
-                      if (st.selected < files.length - 1) handleSelectIndex(st.selected + 1);
-                    }
-                  : undefined
-              }
+              onAdjustLive={handleAdjustSliderLive}
+              onAdjustCommit={handleAdjustSliderCommit}
             />
-          </section>
+            <div data-testid="edit-workspace-main" className="batch-main">
+              {grid ? (
+                <ImageEditBatchGrid
+                  {...queue}
+                  onInspectFile={(i) => {
+                    select(i);
+                    changeView("darkroom");
+                  }}
+                  onExitGrid={() => changeView("darkroom")}
+                />
+              ) : (
+                <section data-testid="edit-canvas" className="batch-canvas">
+                  <ImageEditStage
+                    hasSelection={Boolean(st.hasSelection)}
+                    selectedKey={selectedKey}
+                    srcW={st.srcW}
+                    srcH={st.srcH}
+                    outW={st.outW}
+                    outH={st.outH}
+                    origUrl={st.origUrl}
+                    origVersion={st.origVersion}
+                    previewUrl={st.previewUrl}
+                    outVersion={st.outVersion}
+                    previewPending={Boolean(st.previewPending)}
+                    zoom={localZoom}
+                    compare={Boolean(st.compare)}
+                    split={effectiveSplit}
+                    showCropUi={panel === "crop" && st.mode === "crop" && !previewGeometry}
+                    cropAspect={st.cropAspect}
+                    cropRatio={st.cropRatio}
+                    cropBox={st.cropBox}
+                    hasGeometryTransform={
+                      hasGeometryTransform ||
+                      !!(tools.autoErase.length || tools.erase.length) ||
+                      !!tools.filter ||
+                      !!tools.background ||
+                      tools.layers.length > 0 ||
+                      !!tools.enhance ||
+                      Object.keys(tools.tuning).length > 0
+                    }
+                    adjustEnabled={Boolean(st.adjustEnabled)}
+                    serverAdjust={serverAdjust}
+                    liveAdjust={liveAdjust}
+                    isLiveAdjusting={isLiveAdjusting}
+                    onZoomChange={setLocalZoom}
+                    onResetView={handleResetView}
+                    onSplitChange={handleSplitLive}
+                    onSplitCommit={handleSplitCommit}
+                    onCommitCropBox={(x, y, w, h) =>
+                      void invokeIpc(() => ImageEdit.editSetCropBox(x, y, w, h), editRefresh)
+                    }
+                    onClearCropBox={() =>
+                      void invokeIpc(() => ImageEdit.editClearCropBox(), editRefresh)
+                    }
+                    onPickFiles={pickFiles}
+                    onPickFolder={pickFolder}
+                    onAddFromSources={addFromSources}
+                    onFitChange={setFitScale}
+                    holdOriginal={holdOriginal}
+                    fileName={selectedFile?.name || st.selectedName || undefined}
+                    fileIndex={st.selected >= 0 ? st.selected : undefined}
+                    totalFiles={files.length}
+                    isPicked={Boolean(selectedFile?.picked)}
+                    hasCustomCrop={Boolean(selectedFile?.hasCustomCrop)}
+                    uniformCrop={Boolean(st.uniformCrop)}
+                    onTogglePickCurrent={
+                      st.hasSelection && st.selected >= 0 && st.selected < files.length
+                        ? () => pick(st.selected, false, true)
+                        : undefined
+                    }
+                    onPrevFile={
+                      files.length > 1
+                        ? () => {
+                            if (st.selected > 0) select(st.selected - 1);
+                          }
+                        : undefined
+                    }
+                    onNextFile={
+                      files.length > 1
+                        ? () => {
+                            if (st.selected < files.length - 1) select(st.selected + 1);
+                          }
+                        : undefined
+                    }
+                  >
+                    <ArtworkHandles
+                      kind={artKind}
+                      aspects={st.layerAspects}
+                      canvasAspect={st.outW && st.outH ? st.outW / st.outH : st.srcW / st.srcH || 1}
+                      manual={panel === "erase" && manual}
+                      tools={tools}
+                      change={change}
+                      layerIndex={layerIndex}
+                      selectLayer={selectLayer}
+                    />
+                  </ImageEditStage>
+                  {st.hasSelection && (
+                    <ImageEditCanvasToolbar
+                      localZoom={localZoom}
+                      fitScale={fitScale}
+                      srcW={st.srcW}
+                      srcH={st.srcH}
+                      outW={st.outW}
+                      outH={st.outH}
+                      compare={st.compare}
+                      effectiveSplit={effectiveSplit}
+                      onZoomStep={handleZoomStep}
+                      onResetView={handleResetView}
+                      onToggleCompare={(on) => setField("compare", String(on))}
+                      onSplitLive={handleSplitLive}
+                      onSplitCommit={handleSplitCommit}
+                      onEnterGridMode={() => changeView("grid")}
+                      onHold={setHoldOriginal}
+                    />
+                  )}
+                  {st.previewError && (
+                    <div role="alert" className="batch-preview-error">
+                      {st.previewError}
+                    </div>
+                  )}
+                </section>
+              )}
+              {files.length > 0 && (
+                <ImageEditFilmstrip
+                  {...queue}
+                  compact={filmstripCompact}
+                  onToggleCompact={() => setFilmstripCompact((v) => !v)}
+                  viewMode={viewMode}
+                  onViewModeChange={changeView}
+                  onPickFolder={pickFolder}
+                  onAddFromSources={addFromSources}
+                  onClearFiles={() => {
+                    clearHoverPreview();
+                    void invokeIpc(() => ImageEdit.editClearFiles(), editRefresh);
+                  }}
+                />
+              )}
+            </div>
+          </>
         )}
-
-        </div>
-        </div>
-
-        <ImageEditFilmstrip
-          compact={compactFilm}
-          onToggleCompact={() => setFilmstripCompact((v) => !v)}
-          viewMode={isGridMode ? "grid" : "darkroom"}
-          onViewModeChange={(mode) => {
-            clearHoverPreview();
-            setViewMode(files.length === 0 ? "darkroom" : mode);
-          }}
-          files={files}
-          selectedIndex={st.selected}
-          pickedCount={st.pickedCount}
-          failCount={st.failCount}
-          customCropCount={st.customCropCount}
-          running={Boolean(st.running)}
-          onSelectIndex={handleSelectIndex}
-          onTogglePick={handleTogglePick}
-          onRemoveIndex={handleRemoveIndex}
-          onSelectAllPicks={handleSelectAllPicks}
-          onInvertPicks={handleInvertPicks}
-          onPickByStatus={handlePickByStatus}
-          onClearPicks={handleClearPicks}
-          onRemovePicked={handleRemovePicked}
-          searchQuery={searchQuery}
-          onSearchQueryChange={setSearchQuery}
-          statusFilter={statusFilter}
-          onStatusFilterChange={setStatusFilter}
-        />
       </div>
-
+      {pdfProgress && (
+        <div className="batch-import-progress tnum">
+          {pdfProgress}
+          <button className="batch-link" onClick={() => pdfAbort.current?.abort()}>
+            停止
+          </button>
+        </div>
+      )}
+      {settings && <SaveDialog st={st} onClose={() => setSettings(false)} onSave={save} />}
+      {records && (
+        <GenerationRecords
+          view={st.commerce}
+          onClose={() => setRecords(false)}
+          onOpen={(path) => {
+            void invokeIpc(() => ImageEdit.editOpenPath(path), editRefresh);
+            setRecords(false);
+            setCommerce(false);
+            changeView("darkroom");
+          }}
+        />
+      )}
+      {retouch && (
+        <RetouchDialog
+          id={retouch}
+          st={st}
+          onClose={() => setRetouch(null)}
+          onRecords={() => {
+            setRetouch(null);
+            setRecords(true);
+          }}
+        />
+      )}
       <ImageEditRecipeDialog
-        open={Boolean(st.recipeOpen)}
+        open={!!st.recipeOpen}
         recipes={recipes}
         recipeErr={st.recipeErr}
         onClose={closeRecipeDialog}
-        onSaveRecipe={(name) => void runAction(() => ImageEdit.editSaveRecipe(name))}
-        onApplyRecipe={handleApplyRecipe}
-        onDeleteRecipe={(idx) => void runAction(() => ImageEdit.editDeleteRecipe(idx))}
+        onSaveRecipe={(name) => void invokeIpc(() => ImageEdit.editSaveRecipe(name), editRefresh)}
+        onApplyRecipe={applyRecipe}
+        onDeleteRecipe={(i) => void invokeIpc(() => ImageEdit.editDeleteRecipe(i), editRefresh)}
       />
-
       <ImageEditResultDialog
-        open={Boolean(st.resultOpen)}
+        open={!!st.resultOpen}
         okCount={st.okCount}
         failCount={st.failCount}
-        outDir={st.outDir}
+        remaining={Math.max(0, st.progressTotal - st.progressDone)}
+        outDir={st.lastDir || st.outDir}
         failedFiles={failedFiles}
-        running={Boolean(st.running)}
+        running={st.running}
         onClose={closeResultDialog}
-        onRetryFailed={() => void runAction(() => ImageEdit.editRetryFailed())}
-        onPickFailed={handlePickFailedFromResult}
+        onRetryFailed={() => void invokeIpc(() => ImageEdit.editRetryFailed(), editRefresh)}
+        onPickFailed={() => {
+          queue.onPickByStatus("failed");
+          closeResultDialog();
+        }}
         onOpenOutDir={() => fireIpc(() => ImageEdit.editOpenOutDir())}
       />
     </div>

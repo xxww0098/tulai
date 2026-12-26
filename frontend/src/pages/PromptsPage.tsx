@@ -14,6 +14,7 @@ import {
 import { PromptEditorPane } from "@/components/prompts/PromptEditorPane";
 import {
   DEFAULT_PROMPTS_STATE,
+  FILTER_KINDS,
   KIND_OPTIONS,
   copyToClipboard,
   getTargetWorkbench,
@@ -23,6 +24,7 @@ import {
 } from "@/components/prompts/promptBlocks";
 import { Prompts, invokeIpc } from "@/lib/ipc";
 import { useEscapeHandler } from "@/lib/shortcuts";
+import { useViewChoice } from "@/lib/viewOptions";
 import { useSyncedDraft } from "@/lib/useSyncedDraft";
 import {
   goTab,
@@ -40,12 +42,12 @@ export function PromptsPage() {
   const loading = usePageLoading("prompts");
   const st = promptsSlice ?? DEFAULT_PROMPTS_STATE;
 
-  const [filterKind, setFilterKind] = useState<string>("全部");
+  const [filterKind, setFilterKind] = useViewChoice<string>("promptKind", FILTER_KINDS);
   const [draftKind, setDraftKind] = useState<string>(
     normalizeKindLabel(st.selectedKind || "生图"),
   );
   const [resetNonce, setResetNonce] = useState(0);
-  const [viewMode, setViewMode] = useState<EditorViewMode>("edit");
+  const [viewMode, setViewMode] = useViewChoice<EditorViewMode>("promptView", ["edit", "reader"]);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [previewExpanded, setPreviewExpanded] = useState(false);
 
@@ -118,13 +120,8 @@ export function PromptsPage() {
   );
 
   const openNewDialog = useCallback(
-    (presetKind?: string) => {
-      const resolvedKind =
-        presetKind && presetKind !== "全部"
-          ? presetKind
-          : filterKind !== "全部"
-            ? filterKind
-            : "生图";
+    () => {
+      const resolvedKind = filterKind === "全部" ? "生图" : filterKind;
       setNewName("");
       setNewKind(resolvedKind);
       setNewText("");
@@ -286,12 +283,11 @@ export function PromptsPage() {
       buildOverflowMenuItems({
         text: textDraft.value,
         selectedIsBln: Boolean(st.selectedIsBln),
-        onCopyBody: () => void handleCopyText(textDraft.value, "已复制提示词正文"),
         onDuplicate: handleDuplicateCurrent,
         onRestoreBuiltin: handleRestoreBuiltin,
         onRequestDelete: () => setConfirmDelete(true),
       }),
-    [handleCopyText, handleDuplicateCurrent, handleRestoreBuiltin, st.selectedIsBln, textDraft.value],
+    [handleDuplicateCurrent, handleRestoreBuiltin, st.selectedIsBln, textDraft.value],
   );
 
   const buildRowContextMenu = useCallback(
@@ -325,7 +321,7 @@ export function PromptsPage() {
         suffixDraft={suffixDraft}
         suffixInputRef={suffixInputRef}
         onToggleSuffix={handleToggleSuffix}
-        onOpenNewDialog={() => openNewDialog()}
+        onOpenNewDialog={openNewDialog}
       />
 
       {/* 双栏 Bento 提示词工作区：左侧统一目录卡 + 右侧全高提示词工作室 */}
@@ -346,7 +342,6 @@ export function PromptsPage() {
             }}
             onFilterKindChange={setFilterKind}
             onResetFilters={resetFilters}
-            onOpenNewDialog={openNewDialog}
             onSelectTemplate={handleSelectTemplate}
             buildRowContextMenu={buildRowContextMenu}
           />
@@ -362,7 +357,6 @@ export function PromptsPage() {
             lineCount={lineCount}
             supportsGlobalSuffix={supportsGlobalSuffix}
             suffixActive={suffixActive}
-            trimmedSuffix={trimmedSuffix}
             combinedPreview={combinedPreview}
             previewExpanded={previewExpanded}
             confirmDelete={confirmDelete}
@@ -377,13 +371,11 @@ export function PromptsPage() {
             onApplyCurrent={() => void handleApplyCurrent()}
             onSaveEdits={handleSaveEdits}
             onCopyText={(text, message) => void handleCopyText(text, message)}
-            onRestoreBuiltin={handleRestoreBuiltin}
             onDiscardEdits={handleDiscardEdits}
             onDeleteConfirm={handleDeleteUserPrompt}
             onConfirmDeleteChange={setConfirmDelete}
             onPreviewExpandedChange={setPreviewExpanded}
             onFocusSuffixInput={() => suffixInputRef.current?.focus()}
-            onOpenNewDialog={() => openNewDialog()}
           />
         </div>
       )}

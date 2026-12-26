@@ -46,9 +46,10 @@ export function Dialog({
   return (
     <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
       <DialogPrimitive.Portal>
-        <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-slate-950/45 backdrop-blur-[1px] dark:bg-black/65 animate-tulai-fade" />
+        <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-slate-950/35 dark:bg-black/60 animate-tulai-fade" />
         <DialogPrimitive.Content
           data-testid={testId}
+          {...(description == null ? { "aria-describedby": undefined } : {})}
           onEscapeKeyDown={(e) => {
             if (!closeOnEscape) e.preventDefault();
           }}
@@ -65,7 +66,7 @@ export function Dialog({
                 : "calc(100vw - 24px)",
           }}
           className={cn(
-            "fixed left-1/2 top-1/2 z-50 flex max-h-[calc(100vh-24px)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden",
+            "app-dialog fixed left-1/2 top-1/2 z-50 flex -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden",
             "rounded-[16px] border border-hairline bg-card text-ink float-shadow animate-tulai-dialog",
             "focus:outline-none",
             !width && "w-[min(560px,calc(100vw-24px))]",
@@ -76,21 +77,17 @@ export function Dialog({
             <div className="flex shrink-0 items-start justify-between gap-3 border-b border-divider px-4 py-3">
               <div className="min-w-0 flex-1">
                 {title !== undefined ? (
-                  <DialogPrimitive.Title className="truncate text-[14px] font-semibold text-ink">
+                  <DialogPrimitive.Title className="tnum text-[14px] [overflow-wrap:anywhere] font-semibold text-ink">
                     {title}
                   </DialogPrimitive.Title>
                 ) : (
                   <DialogPrimitive.Title className="sr-only">对话框</DialogPrimitive.Title>
                 )}
-                {description !== undefined ? (
-                  <DialogPrimitive.Description className="mt-0.5 text-[11.5px] text-muted">
+                {description != null ? (
+                  <DialogPrimitive.Description className="tnum mt-1 text-xs text-muted [overflow-wrap:anywhere]">
                     {description}
                   </DialogPrimitive.Description>
-                ) : (
-                  <DialogPrimitive.Description className="sr-only">
-                    对话框内容
-                  </DialogPrimitive.Description>
-                )}
+                ) : null}
               </div>
               <div className="flex shrink-0 items-center gap-1.5">
                 {headerRight}

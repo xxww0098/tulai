@@ -307,9 +307,10 @@ const jimengStatusProbeJS = `(async () => {
 		}
 	}
 
-	const gen = document.querySelector('[data-testid="dreamina.generator"]');
+	const norm = (v) => String(v || '').replace(/\s+/g, ' ').trim();
+` + JimengToolbarControlJS + `
+	const gen = findGen();
 	if (gen) {
-		const norm = (v) => String(v || '').replace(/\s+/g, ' ').trim();
 		const targetMode = '` + JimengTargetMode + `';
 		const targetModel = '` + JimengTargetModel + `';
 		const targetRes = '` + JimengTargetResolution + `';
@@ -322,7 +323,6 @@ const jimengStatusProbeJS = `(async () => {
 			const pattern = escapeRe(want).replace(/\s+/g, '\\s+');
 			return new RegExp('(?:^|[^a-z0-9.])' + pattern + '(?:$|[^a-z0-9.])', 'i').test(clean);
 		};
-` + JimengToolbarControlJS + `
 		const readCombobox = (ariaLabel) => {
 			const box = findCombobox(gen, ariaLabel, visible);
 			return box ? norm(box.innerText || box.textContent) : '';
@@ -612,7 +612,6 @@ const jimengProbeTargetCostJS = `(async () => {
 		const st = getComputedStyle(el);
 		return st.pointerEvents !== 'none' && !el.disabled && el.getAttribute('aria-disabled') !== 'true';
 	};
-	const findGen = () => document.querySelector('[data-testid="dreamina.generator"]');
 	const isToolbarPopup = (el) => {
 		if (!shown(el)) return false;
 		const cls = classStr(el);

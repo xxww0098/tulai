@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/xxww0098/tulai/internal/browser"
 	"github.com/xxww0098/tulai/internal/prompts"
 	"github.com/xxww0098/tulai/internal/provider"
 	"github.com/xxww0098/tulai/internal/store"
@@ -85,24 +84,24 @@ func (a *App) buildAccountLaneDTOs(accounts []store.Browser, now time.Time, medi
 		}
 		quotaView := buildAccountQuotaView(row, ln.Cap, now)
 		dto := AccountLaneDTO{
-			ID:                 ln.ID,
-			Platform:           ln.Platform,
-			Title:              laneAccountTitle(ln),
-			State:              string(ln.State),
-			Action:             ln.Action,
-			UsedToday:          ln.UsedToday,
-			SuccessToday:       ln.SuccessToday,
-			FailedToday:        ln.FailedToday,
-			Cap:                ln.Cap,
-			CoolUntil:          ln.CoolUntil,
-			UsagePct:           quotaView.UsagePct,
-			UsageLabel:         quotaView.UsageLabel,
-			Disabled:           ln.Disabled || row.Disabled,
-			IsRunning:          row.IsRunning,
-			IsLoggedIn:         row.IsLoggedIn,
-			Pending:            pending,
-			PendingOp:          pendingOp,
-			Engine:             row.Engine,
+			ID:           ln.ID,
+			Platform:     ln.Platform,
+			Title:        laneAccountTitle(ln),
+			State:        string(ln.State),
+			Action:       ln.Action,
+			UsedToday:    ln.UsedToday,
+			SuccessToday: ln.SuccessToday,
+			FailedToday:  ln.FailedToday,
+			Cap:          ln.Cap,
+			CoolUntil:    ln.CoolUntil,
+			UsagePct:     quotaView.UsagePct,
+			UsageLabel:   quotaView.UsageLabel,
+			Disabled:     ln.Disabled || row.Disabled,
+			IsRunning:    row.IsRunning,
+			IsLoggedIn:   row.IsLoggedIn,
+			Pending:      pending,
+			PendingOp:    pendingOp,
+
 			LastError:          row.LastError,
 			CreditsSynced:      quotaView.CreditsSynced,
 			CreditsRemain:      quotaView.CreditsRemain,
@@ -212,14 +211,8 @@ func (a *App) buildWorkbenchState() WorkbenchStateDTO {
 	accounts := a.configuredBrowsers()
 	activeRows, issueRows, doneTiles, doneTasks := a.classifyResultRowsWithBrowsers(items, 4, accounts)
 	acctTitleByID := make(map[int64]string, len(accounts))
-	acctEngineByID := make(map[int64]string, len(accounts))
 	for _, b := range accounts {
 		acctTitleByID[b.ID] = accountLabel(b)
-		if eng := strings.TrimSpace(b.Engine); eng != "" {
-			acctEngineByID[b.ID] = eng
-		} else {
-			acctEngineByID[b.ID] = browser.KindFingerprint
-		}
 	}
 
 	now := time.Now()
@@ -231,7 +224,7 @@ func (a *App) buildWorkbenchState() WorkbenchStateDTO {
 		if u, ok := urlCache[p]; ok {
 			return u
 		}
-		u := a.mediaURL(p)
+		u := a.ensureMedia().FileURLCached(p)
 		urlCache[p] = u
 		return u
 	}
@@ -247,10 +240,6 @@ func (a *App) buildWorkbenchState() WorkbenchStateDTO {
 		acctName := strings.TrimSpace(t.task.AccountName)
 		if acctName == "" && t.task.BrowserID > 0 {
 			acctName = acctTitleByID[t.task.BrowserID]
-		}
-		engine := acctEngineByID[t.task.BrowserID]
-		if engine == "" {
-			engine = browser.KindFingerprint
 		}
 		rewashCount := 0
 		if a.statePage == pageWash && src != "" && a.rewashCounts != nil {
@@ -272,7 +261,7 @@ func (a *App) buildWorkbenchState() WorkbenchStateDTO {
 			Platform:    t.task.Platform,
 			AccountID:   t.task.BrowserID,
 			AccountName: acctName,
-			Engine:      engine,
+
 			Elapsed:     taskElapsedText(t.task, now),
 			Prompt:      t.task.Prompt,
 			Rewritten:   t.task.Rewritten,
@@ -350,6 +339,15 @@ func (a *App) buildWorkbenchState() WorkbenchStateDTO {
 	}
 	if curChoice == "" || (curChoice != choosePromptLabel && promptOptionID(curChoice, selectable) == "") {
 		curChoice = choosePromptLabel
+	}
+	promptIsDefault := false
+	switch a.statePage {
+	case pageWash:
+		p := strings.TrimSpace(a.prompts)
+		promptIsDefault = curChoice == choosePromptLabel && (p == "" || prompts.SameText(p, a.defaultWashPrompt()))
+	case pageFission:
+		p := strings.TrimSpace(a.prompts)
+		promptIsDefault = !a.skipImages && curChoice == choosePromptLabel && (p == "" || prompts.SameText(p, DefaultFissionPrompt))
 	}
 
 	selectedPlatform := a.selectedPlatform()
@@ -448,6 +446,7 @@ func (a *App) buildWorkbenchState() WorkbenchStateDTO {
 		PromptChoice:          curChoice,
 		PromptOptions:         optLabels,
 		PromptTemplates:       promptTemplates,
+		PromptIsDefault:       promptIsDefault,
 		PromptSuffix:          a.promptSuffix,
 		UseSuffix:             a.useSuffix,
 		WashStyle:             a.washStyle,

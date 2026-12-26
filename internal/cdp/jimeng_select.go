@@ -2,6 +2,14 @@ package cdp
 
 // JimengToolbarControlJS 定位旧版下拉框及新版由按钮展开的同名工具栏控件。
 const JimengToolbarControlJS = `
+	function findGen(trace) {
+		// 首屏会同时保留静态预览和可交互工具栏；旧版没有 data-interactive。
+		const selector = '[data-testid="dreamina.generator"]';
+		const gen = document.querySelector(selector + '[data-interactive="true"]') ||
+			document.querySelector(selector + ':not([data-interactive])');
+		trace?.match('生图工具栏', selector, null, gen);
+		return gen;
+	}
 	function findCombobox(gen, ariaLabel, isShown = shown, trace) {
 		if (!gen) return null;
 		const selector = '[role="combobox"],button[aria-label]';
@@ -39,9 +47,7 @@ const JimengSelectJS = `
 			const text = label ? (label.innerText || label.textContent) : (opt.innerText || opt.textContent || opt.getAttribute('aria-label'));
 			return norm(String(text || '').trim().split('\n')[0]);
 		}
-		function listFor(box) {
-			const owned = controlledPanel(box);
-			const popup = shown(owned) ? owned : Array.from(document.querySelectorAll(menus)).filter(shown).pop();
+		function listFor(popup) {
 			return popup && (popup.querySelector('[role="listbox"]') || popup.querySelector('[class^="scroll-"]') || popup);
 		}
 
@@ -49,17 +55,25 @@ const JimengSelectJS = `
 		const names = new Set();
 		const wantedLabel = norm(want).toLowerCase();
 		let opened = false, found = false, clicked = false;
-		let openAfter = 0, pickAfter = 0, lastList = null;
+		let openAfter = 0, groupAfter = 0, pickAfter = 0, lastList = null;
 		try {
 			while (Date.now() < deadline) {
 				const box = readBox();
 				if (matches(box) && (clicked || !containsMenu(box))) break;
-				const list = box && (openAfter > 0 || box.getAttribute('aria-expanded') === 'true') && listFor(box);
-				if (list) {
+				const owned = box && controlledPanel(box);
+				const popup = box && (openAfter > 0 || box.getAttribute('aria-expanded') === 'true') &&
+					(shown(owned) ? owned : Array.from(document.querySelectorAll(menus)).filter(shown).pop());
+				if (popup) {
 					opened = true;
-					const selector = box.tagName === 'BUTTON' && controlledPanel(box) ? 'button[aria-label],[role="option"]' : '[role="option"]';
+					// 推荐列表之外的 Seedream 型号在独立浮层中，只读当前分组 aria-controls 指向的面板。
+					const group = ariaLabel === '模型' && /^seedream\s/.test(wantedLabel) &&
+						popup.querySelector('[data-selector-option="group"][data-selector-group="seed_image_group"]');
+					const submenu = group && group.getAttribute('aria-expanded') === 'true' && controlledPanel(group);
+					const list = listFor(shown(submenu) ? submenu : popup);
+					const selector = box.tagName === 'BUTTON' && owned ? 'button[aria-label],[role="option"]' : '[role="option"]';
 					const candidates = Array.from(list.querySelectorAll(selector));
-					const options = candidates.filter(shown);
+					const options = candidates.filter(item => item.getAttribute('data-selector-pin') == null &&
+						item.getAttribute('data-selector-option') !== 'group' && shown(item));
 					const opt = options.find(item => {
 						const label = optionLabel(item);
 						if (label && names.size < 8) names.add(label.slice(0, 36));
@@ -73,6 +87,12 @@ const JimengSelectJS = `
 							if (await press(opt) !== false) clicked = true;
 							pickAfter = Date.now() + 1800;
 							openAfter = pickAfter;
+						}
+					} else if (group && !shown(submenu)) {
+						if (visible(group) && group.getAttribute('aria-expanded') !== 'true' && Date.now() >= groupAfter) {
+							await press(group);
+							groupAfter = Date.now() + 1500;
+							names.clear();
 						}
 					} else if (options.length && list.clientHeight > 0 && list.scrollHeight > list.clientHeight) {
 						// 虚拟列表只挂载附近的行。从顶部逐屏查找，已展开的菜单保留到选项加载完成。

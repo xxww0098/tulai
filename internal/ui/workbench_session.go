@@ -286,9 +286,7 @@ func (a *App) applySessionFor(platform string, page int, sess store.Session, ite
 			a.washPromptChoice = choosePromptLabel
 		case pageFission:
 			a.fissionPromptChoice = choosePromptLabel
-			if !a.skipImages && strings.TrimSpace(a.prompts) == "" {
-				a.prompts = DefaultFissionPrompt
-			}
+			a.syncFissionPrompt()
 		}
 		if len(sess.Sources) > 0 {
 			a.sources = make([]sourceImage, 0, len(sess.Sources))
@@ -323,6 +321,22 @@ func (a *App) workspaceQueue(platform string, page int) []tasks.Task {
 
 func (a *App) tasksForSession(slot workspaceSlot, items []tasks.Task) []store.SessionTask {
 	now := time.Now().Unix()
+	var acctNames map[int64]string
+	loadedAccounts := false
+	lookupAccount := func(id int64) string {
+		if id <= 0 {
+			return ""
+		}
+		if !loadedAccounts {
+			loadedAccounts = true
+			rows := a.configuredBrowsers()
+			acctNames = make(map[int64]string, len(rows))
+			for _, b := range rows {
+				acctNames[b.ID] = accountLabel(b)
+			}
+		}
+		return acctNames[id]
+	}
 	out := make([]store.SessionTask, 0, len(items))
 	for i, t := range items {
 		outputs := joinPaths(t.Results)
@@ -331,7 +345,10 @@ func (a *App) tasksForSession(slot workspaceSlot, items []tasks.Task) []store.Se
 		if t.Status == tasks.StatusNeedsReview && t.InterruptedFrom != nil {
 			stored = *t.InterruptedFrom
 		}
-		acct := a.sessionAccountName(t)
+		acct := strings.TrimSpace(t.AccountName)
+		if acct == "" {
+			acct = lookupAccount(t.BrowserID)
+		}
 		record := store.SessionTask{
 			Ord:          i + 1,
 			Platform:     t.Platform,

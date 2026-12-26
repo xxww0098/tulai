@@ -30,6 +30,12 @@ func TestNormalizeFormatsAndExtension(t *testing.T) {
 	if Enabled(Options{}) {
 		t.Fatal("empty options should not be enabled")
 	}
+	for _, f := range []string{"bmp", "pdf", "docx", "xlsx"} {
+		n, err := Normalize(Options{Format: f})
+		if err != nil || OutputExtension(n, "png") != f {
+			t.Fatalf("normalize %q: %+v, %v", f, n, err)
+		}
+	}
 	if got := OutputExtension(disabled, ".jpeg"); got != "jpg" {
 		t.Fatalf("extension = %q, want jpg", got)
 	}
@@ -40,7 +46,7 @@ func TestNormalizeFormatsAndExtension(t *testing.T) {
 
 func TestNormalizeRejectsInvalidValues(t *testing.T) {
 	cases := []Options{
-		{Format: "bmp"},
+		{Format: "unknown"},
 		{CropWidth: -1},
 		{CropPosition: "middle"},
 		{Rotate: 45},

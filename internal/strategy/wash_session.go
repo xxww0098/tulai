@@ -56,7 +56,11 @@ func MarkDoubaoTurn(s *cdp.Session, prompt string) error {
 	if err != nil {
 		return err
 	}
-	if !s.EvaluateBool(`!!(window.__tulaiMarkDoubaoTurn && window.__tulaiMarkDoubaoTurn(` + string(text) + `))`) {
+	// 发送前装好解析器，才能在本轮请求发出时保留附件名与 URI 的对应关系。
+	if !s.EvaluateBool(`(() => {
+		if (!window.TULAIDoubaoSourceMap) {` + extbundle.DoubaoSourceMapJS() + `}
+		return !!window.__tulaiMarkDoubaoTurn?.(` + string(text) + `);
+	})()`) {
 		return fmt.Errorf("豆包对话边界标记失败")
 	}
 	return nil

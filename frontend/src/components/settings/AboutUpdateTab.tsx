@@ -51,9 +51,7 @@ export function AboutUpdateTab({
     [],
   );
 
-  const selectedMirrorValue = customMirrorActive
-    ? CUSTOM_MIRROR_SENTINEL
-    : (matchedPresetMirror ?? "");
+  const selectedMirrorValue = customMirrorActive ? CUSTOM_MIRROR_SENTINEL : (matchedPresetMirror ?? "");
 
   const handleMirrorSelect = useCallback(
     (value: string) => {
@@ -82,17 +80,15 @@ export function AboutUpdateTab({
   const updateErrorText = (upd.err || st.updateErr || "").trim();
 
   return (
-    <div key="settings-tab-3" className="animate-tulai-panel-in flex flex-col gap-3">
+    <div key="settings-tab-3" className="flex flex-col gap-3">
       <BentoCard
         compact
-        icon="refresh-cw"
-        title="关于与版本更新"
-        subtitle={`当前版本 v${st.version || upd.current || "dev"} · GitHub Releases 自动校验安装`}
+        title={`图来 v${st.version || upd.current || "dev"}`}
         right={
           <div className="flex items-center gap-2">
             <Button
               data-testid="settings-check-update-btn"
-              text={upd.checking ? "检查中..." : "检查更新"}
+              text={upd.checking ? "检查中…" : "检查更新"}
               size="small"
               icon="refresh-cw"
               variant="outline"
@@ -103,13 +99,7 @@ export function AboutUpdateTab({
             {upd.version ? (
               <Button
                 data-testid="settings-install-update-btn"
-                text={
-                  upd.downloading
-                    ? "更新中..."
-                    : upd.deferred
-                      ? "等待安装..."
-                      : `更新到 v${upd.version}`
-                }
+                text={upd.downloading ? "更新中…" : upd.deferred ? "等待安装…" : `更新到 v${upd.version}`}
                 size="small"
                 icon="download"
                 variant="primary"
@@ -122,31 +112,27 @@ export function AboutUpdateTab({
         }
       >
         <div className="flex flex-col gap-2">
-          <InsetPillRow>
-            <FormRow label="更新策略">
-              <div className="flex flex-wrap items-center gap-4">
-                <Checkbox
-                  label="启动时自动检查更新"
-                  checked={Boolean(st.autoCheck)}
-                  onCheckedChange={(checked) =>
-                    commitSetting("autoCheck", checked ? "true" : "false")
-                  }
+          <FormRow label="更新策略">
+            <div className="flex flex-wrap items-center gap-4">
+              <Checkbox
+                label="启动时自动检查更新"
+                checked={Boolean(st.autoCheck)}
+                onCheckedChange={(checked) => commitSetting("autoCheck", checked ? "true" : "false")}
+              />
+              <div className="w-[248px] shrink-0">
+                <Select
+                  data-testid="settings-mirror-select"
+                  aria-label="更新下载线路"
+                  options={updateMirrorOptions}
+                  value={selectedMirrorValue}
+                  onValueChange={handleMirrorSelect}
                 />
-                <div className="w-[248px] shrink-0">
-                  <Select
-                    data-testid="settings-mirror-select"
-                    aria-label="更新下载线路"
-                    options={updateMirrorOptions}
-                    value={selectedMirrorValue}
-                    onValueChange={handleMirrorSelect}
-                  />
-                </div>
               </div>
-            </FormRow>
-          </InsetPillRow>
+            </div>
+          </FormRow>
 
           {customMirrorActive ? (
-            <InsetPillRow data-testid="settings-custom-mirror-row" className="animate-tulai-banner-in">
+            <div data-testid="settings-custom-mirror-row">
               <FormRow label="自定义镜像">
                 <SyncedSettingInput
                   field="updateMirror"
@@ -154,19 +140,19 @@ export function AboutUpdateTab({
                   syncKey="updateMirror"
                   onCommit={handleCustomMirrorCommit}
                   registerFlush={registerFlush}
-                  placeholder="https://your-mirror.example/（支持逗号分隔多个前缀，优先测速）"
+                  placeholder="镜像地址，多个地址用逗号分隔"
                   aria-label="自定义更新镜像地址"
                   className="font-mono-console"
                 />
               </FormRow>
-            </InsetPillRow>
+            </div>
           ) : null}
 
           {updateProg.active ? (
             <div
               data-testid="settings-update-progress-card"
               className={cn(
-                "animate-tulai-banner-in flex flex-col gap-2 rounded-[12px] border px-3 py-2.5",
+                "flex flex-col gap-2 rounded-[12px] border px-3 py-2.5",
                 updateProg.tone === "success"
                   ? "border-[var(--status-ok-border)] bg-[var(--status-ok-bg)]"
                   : updateProg.tone === "warn"
@@ -183,9 +169,6 @@ export function AboutUpdateTab({
                       aria-hidden="true"
                       className="relative flex size-2 shrink-0 items-center justify-center"
                     >
-                      {!updateProg.stalled ? (
-                        <span className="animate-tulai-live-ring absolute inset-0 rounded-full bg-accent" />
-                      ) : null}
                       <span
                         className={cn(
                           "relative size-2 rounded-full",
@@ -199,15 +182,11 @@ export function AboutUpdateTab({
                       size={14}
                       className={cn(
                         "animate-spin",
-                        updateProg.tone === "success"
-                          ? "text-status-ok"
-                          : "text-accent",
+                        updateProg.tone === "success" ? "text-status-ok" : "text-accent",
                       )}
                     />
                   )}
-                  <span className="truncate text-xs font-semibold text-ink">
-                    {updateProg.stageLabel}
-                  </span>
+                  <span className="truncate text-xs font-semibold text-ink">{updateProg.stageLabel}</span>
                   {updateProg.source ? (
                     <span
                       data-testid="settings-update-source"
@@ -248,7 +227,6 @@ export function AboutUpdateTab({
                 size="md"
                 value={updateProg.fraction}
                 indeterminate={updateProg.indeterminate}
-                active={updateProg.shimmerActive}
                 tone={updateProg.tone}
                 aria-label="更新下载进度"
               />
@@ -263,19 +241,13 @@ export function AboutUpdateTab({
                 updateProg.etaText ||
                 updateProg.stalled ? (
                   <div className="tnum flex shrink-0 items-center gap-2">
-                    {updateProg.transferText ? (
-                      <span>{updateProg.transferText}</span>
-                    ) : null}
+                    {updateProg.transferText ? <span>{updateProg.transferText}</span> : null}
                     {updateProg.speedText ? (
-                      <span className="font-medium text-ink">
-                        {updateProg.speedText}
-                      </span>
+                      <span className="font-medium text-ink">{updateProg.speedText}</span>
                     ) : updateProg.stalled ? (
                       <span className="text-status-warn">等待响应 / 切换线路中…</span>
                     ) : null}
-                    {updateProg.etaText ? (
-                      <span className="text-subtle">{updateProg.etaText}</span>
-                    ) : null}
+                    {updateProg.etaText ? <span className="text-subtle">{updateProg.etaText}</span> : null}
                   </div>
                 ) : null}
               </div>
@@ -284,19 +256,11 @@ export function AboutUpdateTab({
 
           {upd.installed ? (
             <div className="flex">
-              <StatusBadge
-                text={`已准备更新 v${upd.installed.replace(/^v/i, "")}`}
-                tone="ok"
-                dot
-              />
+              <StatusBadge text={`已准备更新 v${upd.installed.replace(/^v/i, "")}`} tone="ok" dot />
             </div>
           ) : !updateProg.active && updateNoticeVer ? (
             <div className="flex">
-              <StatusBadge
-                text={`发现新版本 v${updateNoticeVer.replace(/^v/i, "")}`}
-                tone="info"
-                dot
-              />
+              <StatusBadge text={`发现新版本 v${updateNoticeVer.replace(/^v/i, "")}`} tone="info" dot />
             </div>
           ) : null}
 
@@ -313,7 +277,7 @@ export function AboutUpdateTab({
       </BentoCard>
 
       {upd.notes ? (
-        <BentoCard compact icon="book-open" title="更新日志">
+        <BentoCard compact title="更新日志">
           <InsetPillRow>
             <pre className="select-text whitespace-pre-wrap font-sans text-xs leading-relaxed text-ink">
               {upd.notes}

@@ -125,13 +125,18 @@ beforeAll(() => {
   }
 });
 
+function openAccountMenu(id: number) {
+  const trigger = screen.getByTestId(`browser-more-${id}`);
+  fireEvent.keyDown(trigger, { key: "Enter" });
+  expect(trigger).toHaveAttribute("aria-expanded", "true");
+}
+
 function makeBrowserRow(overrides: Partial<BrowserRowDTO> = {}): BrowserRowDTO {
   return {
     id: 1,
     platform: "豆包",
     name: "豆包主号",
     email: "",
-    engine: "Fingerprint",
     isRunning: false,
     isLoggedIn: true,
     active: false,
@@ -171,15 +176,13 @@ function makeBrowserRow(overrides: Partial<BrowserRowDTO> = {}): BrowserRowDTO {
 
 function makeBrowserState(overrides: Partial<BrowserStateDTO> = {}): BrowserStateDTO {
   return {
-    backend: "Fingerprint",
-    backendLabel: "Fingerprint",
-    engines: ["Fingerprint"],
+    kernelVersion: "159.0.8154.113-v118",
     ready: true,
     busy: false,
     badgeLabel: "已安装",
     badgeTone: "success",
-    status: "Fingerprint 就绪",
-    detail: "/managed/fingerprint",
+    status: "Chromium 159.0.8154.113-v118 已就绪",
+    detail: "/managed/chromium",
     percent: 0,
     done: 0,
     total: 0,
@@ -188,7 +191,7 @@ function makeBrowserState(overrides: Partial<BrowserStateDTO> = {}): BrowserStat
     running: false,
     rows: [
       makeBrowserRow({ id: 1, platform: "豆包", name: "豆包主号" }),
-      makeBrowserRow({ id: 2, platform: "千问", name: "千问副号", engine: "Fingerprint" }),
+      makeBrowserRow({ id: 2, platform: "千问", name: "千问副号" }),
     ],
     selectedId: 1,
     checkedCount: 0,
@@ -197,9 +200,6 @@ function makeBrowserState(overrides: Partial<BrowserStateDTO> = {}): BrowserStat
     batchText: "",
     missingHint: "",
     sharedExitHints: [],
-    dlBrowserBusy: false,
-    dlBrowserOpen: false,
-    dlBrowserUrl: "",
     providers: buildDefaultProviderSettings(),
     ...overrides,
   };
@@ -250,11 +250,6 @@ function makeSettingsState(overrides: Partial<SettingsStateDTO> = {}): SettingsS
     numPrefix: "img_",
     numStart: 1,
     numWidth: 3,
-    dlDir: "/tmp/dl",
-    resolvedDlDir: "/tmp/dl",
-    downloadConc: 4,
-    downloadRetries: 1,
-    downloadRateKb: 0,
     autoDeleteHistory: false,
     providers: buildDefaultProviderSettings({
       doubao: { concurrencyAuto: true, concurrencyMax: 3, dailyCap: 50 },
@@ -511,14 +506,23 @@ describe("BrowserPage (账号池)", () => {
 
   it("edits the selected account fingerprint and keeps the dialog open on validation failure", async () => {
     const saved = { lang: "en-US", timezone: "UTC", windowWidth: 0, windowHeight: 0, colorScheme: "" };
-    vi.spyOn(ipc.Browser, "getAccountFingerprint").mockResolvedValue(saved);
+    vi.spyOn(ipc.Browser, "getAccountFingerprint").mockResolvedValue({
+      preferences: saved,
+      device: { hardwareConcurrency: 10, deviceMemory: 8, screenWidth: 1512, screenHeight: 982, devicePixelRatio: 2 },
+    });
     const save = vi.spyOn(ipc.Browser, "saveAccountFingerprint")
       .mockRejectedValueOnce(new Error("时区无效")).mockResolvedValueOnce(undefined);
     useAppStore.setState({ browser: makeBrowserState({ rows: [makeBrowserRow({ id: 7, name: "测试号" })] }) });
     renderPage(<BrowserPage />);
-    fireEvent.click(screen.getByRole("button", { name: "编辑 测试号 指纹设置" }));
+    openAccountMenu(7);
+    fireEvent.click(screen.getByRole("menuitem", { name: "指纹设置" }));
     const timezone = await screen.findByLabelText("时区");
     expect(timezone).toHaveValue("UTC");
+    const device = screen.getByLabelText("设备预设");
+    expect(device).toHaveTextContent("10 核");
+    expect(device).toHaveTextContent("8 GB");
+    expect(device).toHaveTextContent("1512 × 982");
+    expect(device).toHaveTextContent(/缩放\s*200%/);
     fireEvent.change(timezone, { target: { value: "invalid" } });
     fireEvent.click(screen.getByRole("button", { name: "保存" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("时区无效");
@@ -526,6 +530,30 @@ describe("BrowserPage (账号池)", () => {
     fireEvent.click(screen.getByRole("button", { name: "保存" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(save).toHaveBeenLastCalledWith(7, { ...saved, timezone: "Asia/Shanghai" });
+  });
+
+  it("shows unassigned hardware and validates the window before saving preferences", async () => {
+    const saved = { lang: "", timezone: "", windowWidth: 0, windowHeight: 0, colorScheme: "" };
+    vi.spyOn(ipc.Browser, "getAccountFingerprint").mockResolvedValue({ preferences: saved });
+    const save = vi.spyOn(ipc.Browser, "saveAccountFingerprint").mockResolvedValue(undefined);
+    useAppStore.setState({ browser: makeBrowserState({ rows: [makeBrowserRow({ id: 8, name: "未启动" })] }) });
+    renderPage(<BrowserPage />);
+    openAccountMenu(8);
+    fireEvent.click(screen.getByRole("menuitem", { name: "指纹设置" }));
+    expect(await screen.findByText(/首次启动 Chromium/)).toBeInTheDocument();
+    expect(screen.queryByLabelText("设备预设")).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("窗口宽度（像素）"), { target: { value: "1200" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("窗口宽高须同时留空");
+    expect(save).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText("窗口高度（像素）"), { target: { value: "800" } });
+    const lang = screen.getByLabelText("语言");
+    fireEvent.compositionStart(lang);
+    fireEvent.change(lang, { target: { value: "zh-CN" } });
+    fireEvent.compositionEnd(lang);
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(save).toHaveBeenCalledWith(8, { ...saved, lang: "zh-CN", windowWidth: 1200, windowHeight: 800 });
   });
 
   it("shows error feedback when saveAccountProxy fails and closes on success", async () => {
@@ -698,9 +726,9 @@ describe("BrowserPage (账号池)", () => {
     expect(screen.getByTestId("browser-qwen-credits-2")).toHaveTextContent("余 31 / 40 积分");
     expect(screen.getByTestId("browser-row-2")).toHaveTextContent("约 31 张");
     expect(screen.getByTestId("browser-qwen-meta-2")).toHaveTextContent(
-      "今日 23:59 刷新 · 1分/张 · 单号≤6(建议2) · 今日 4 次 · 12:15 同步",
+      "今日 23:59 刷新 1分/张 单号≤6(建议2) 今日 4 次 12:15 同步",
     );
-    expect(screen.getByTestId("browser-qwen-credits-3")).toHaveTextContent("0 / 40 积分 · 已耗尽");
+    expect(screen.getByTestId("browser-qwen-credits-3")).toHaveTextContent("0 / 40 积分 已耗尽");
     expect(screen.getByTestId("browser-qwen-meta-3")).toHaveTextContent("12-03 03:51 到期");
 
     fireEvent.click(screen.getByTestId("browser-sync-qwen-row-2"));
@@ -788,11 +816,11 @@ describe("BrowserPage (账号池)", () => {
     expect(screen.getByTestId("browser-platform-concurrency-21")).toHaveTextContent("调度上限 4");
     expect(screen.getByTestId("browser-doubao-status-21")).toHaveTextContent("窗口已用 24%");
     expect(screen.getByTestId("browser-doubao-meta-21")).toHaveTextContent(
-      "今日 5 次 · 重置卡 0 张 · 13:15 同步",
+      "今日 5 次 重置卡 0 张 13:15 同步",
     );
     expect(screen.getByTestId("browser-doubao-status-22")).toHaveTextContent("余 8420 / 9000 额度");
     expect(screen.getByTestId("browser-doubao-meta-22")).toHaveTextContent(
-      "12-27 23:59 到期 · 窗口 6% · 重置卡 1 张 · 今日 10 次 · 13:10 同步",
+      "12-27 23:59 到期 窗口 6% 重置卡 1 张 今日 10 次 13:10 同步",
     );
 
     fireEvent.click(screen.getByTestId("browser-sync-doubao-row-21"));
@@ -878,10 +906,10 @@ describe("BrowserPage (账号池)", () => {
     expect(screen.getByTestId("browser-platform-concurrency-10")).toHaveTextContent("调度上限 4");
     expect(screen.getByTestId("browser-gemini-quota-10")).toHaveTextContent("余 85%");
     expect(screen.getByTestId("browser-gemini-meta-10")).toHaveTextContent(
-      "5小时窗口 · 今日 17:30 刷新 · 今日 3 次 · 12:15 同步",
+      "5小时窗口 今日 17:30 刷新 今日 3 次 12:15 同步",
     );
-    expect(screen.getByTestId("browser-gemini-quota-11")).toHaveTextContent("剩余 0% · 已耗尽");
-    expect(screen.getByTestId("browser-gemini-meta-11")).toHaveTextContent("每周上限 · 12-03 03:51 刷新");
+    expect(screen.getByTestId("browser-gemini-quota-11")).toHaveTextContent("剩余 0% 已耗尽");
+    expect(screen.getByTestId("browser-gemini-meta-11")).toHaveTextContent("每周上限 12-03 03:51 刷新");
 
     fireEvent.click(screen.getByTestId("browser-sync-gemini-row-10"));
     expect(syncGeminiSpy).toHaveBeenCalledWith([10]);
@@ -950,7 +978,8 @@ describe("BrowserPage (账号池)", () => {
       });
     });
     rerender(<BrowserPage />);
-    expect(screen.getByTestId("browser-batch-sync-names-btn")).toHaveTextContent("同步 (1)");
+    expect(screen.getByRole("button", { name: "清空已选的 1 个账号" })).toHaveTextContent("已选 1");
+    expect(screen.getByTestId("browser-batch-sync-names-btn")).toHaveTextContent("同步");
     fireEvent.click(screen.getByTestId("browser-batch-sync-names-btn"));
     expect(syncSpy).toHaveBeenCalledWith([2]);
 
@@ -993,6 +1022,7 @@ describe("BrowserPage (账号池)", () => {
     renderPage(<BrowserPage />);
 
     // Clicking delete must open warning confirmation dialog without deleting immediately
+    openAccountMenu(1);
     fireEvent.click(screen.getByTestId("browser-delete-btn-1"));
     expect(actionSpy).not.toHaveBeenCalled();
 
@@ -1007,6 +1037,7 @@ describe("BrowserPage (账号池)", () => {
     expect(screen.queryByTestId("browser-delete-dialog")).not.toBeInTheDocument();
     expect(actionSpy).not.toHaveBeenCalled();
 
+    openAccountMenu(1);
     fireEvent.click(screen.getByTestId("browser-delete-btn-1"));
     expect(screen.getByTestId("browser-delete-dialog")).toBeInTheDocument();
     act(() => {
@@ -1016,6 +1047,7 @@ describe("BrowserPage (账号池)", () => {
     expect(actionSpy).not.toHaveBeenCalled();
 
     // Confirming triggers delete IPC and closes dialog
+    openAccountMenu(1);
     fireEvent.click(screen.getByTestId("browser-delete-btn-1"));
     fireEvent.click(screen.getByTestId("browser-delete-confirm-btn"));
     expect(actionSpy).toHaveBeenCalledWith(1, "delete");
@@ -1110,8 +1142,10 @@ describe("BrowserPage (账号池)", () => {
     fireEvent.click(closeBtn);
     expect(actionSpy).toHaveBeenCalledWith(3, "stop");
 
-    expect(screen.getByTestId("browser-clear-history-btn-1")).toHaveTextContent("");
-    expect(screen.getByTestId("browser-delete-btn-1")).toHaveTextContent("");
+    expect(screen.queryByTestId("browser-delete-btn-1")).not.toBeInTheDocument();
+    openAccountMenu(1);
+    expect(screen.getByTestId("browser-clear-history-btn-1")).toHaveTextContent("清理对话");
+    expect(screen.getByTestId("browser-delete-btn-1")).toHaveTextContent("删除账号");
   });
 
   it("supports column sorting across 启用/账号/平台/状态/今日用量/独立代理", () => {
@@ -1222,6 +1256,22 @@ describe("BrowserPage (账号池)", () => {
     fireEvent.click(screen.getByTestId("browser-col-reset-proxy"));
     expect(sortPlatformBtn.closest("th")).toHaveAttribute("aria-sort", "ascending");
     expect(getRowOrder()).toEqual(["browser-row-3", "browser-row-1", "browser-row-2"]);
+  });
+
+  it("selects an account from the row without double-toggling its checkbox or row actions", () => {
+    const select = vi.spyOn(ipc.Browser, "toggleBrowserCheck").mockResolvedValue(undefined);
+    useAppStore.setState({
+      browser: makeBrowserState({ rows: [makeBrowserRow({ id: 42, name: "主账号", checked: false })] }),
+    });
+    renderPage(<BrowserPage />);
+    const row = screen.getByTestId("browser-row-42");
+    fireEvent.click(row);
+    expect(select).toHaveBeenCalledWith(42, true);
+    expect(select).toHaveBeenCalledTimes(1);
+    fireEvent.click(within(row).getByRole("checkbox", { name: "选择 主账号" }));
+    expect(select).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByTestId("browser-proxy-btn-42"));
+    expect(select).toHaveBeenCalledTimes(2);
   });
 
   it("supports column filtering across columns, syncs platform filter, scopes select-all, and resets empty view", () => {
@@ -1371,7 +1421,7 @@ describe("BrowserPage (账号池)", () => {
     expect(screen.getByTestId("browser-row-3")).toBeInTheDocument();
   });
 
-  it("exposes top window drag region on PaneHeader only when PageToolbar is hidden", () => {
+  it("keeps account controls clear of native buttons with or without the runtime notice", () => {
     useAppStore.setState({
       browser: makeBrowserState({
         ready: true,
@@ -1392,12 +1442,29 @@ describe("BrowserPage (账号池)", () => {
       }),
     });
     rerender(<BrowserPage />);
-    expect(screen.getByText("账号池").closest(".app-drag-region")).toBeNull();
-    expect(container.querySelector(".app-drag-region")).not.toBeNull();
+    expect(screen.getByText("账号池").closest(".app-floating-toolbar")).toBe(paneHeader);
+    expect(container.querySelectorAll(".app-floating-toolbar")).toHaveLength(1);
+    expect(screen.getByTestId("browser-go-settings-btn").closest(".app-no-drag")).not.toBeNull();
   });
 });
 
 describe("PromptsPage", () => {
+  it("restores the kind and reader but keeps the prompt and search text out of the URL", () => {
+    useAppStore.setState({ prompts: makePromptsState({ filter: "private-search" }) });
+    const first = renderPage(<PromptsPage />);
+    fireEvent.click(screen.getByTestId("prompts-kind-filter-洗图"));
+    fireEvent.click(screen.getByTestId("prompts-view-reader"));
+    expect(decodeURIComponent(window.location.hash)).toContain("promptKind=洗图");
+    expect(window.location.hash).toContain("promptView=reader");
+    expect(window.location.hash).not.toContain("private-search");
+    expect(decodeURIComponent(window.location.hash)).not.toContain("纯白背景");
+    first.unmount();
+
+    renderPage(<PromptsPage />);
+    expect(screen.getByTestId("prompts-kind-filter-洗图")).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByTestId("prompts-reader-view")).toBeInTheDocument();
+  });
+
   it("filters templates by all five categories (including 裂变/通用) and renders newline suffix preview", () => {
     useAppStore.setState({
       prompts: makePromptsState({
@@ -1428,6 +1495,8 @@ describe("PromptsPage", () => {
     renderPage(<PromptsPage />);
 
     expect(screen.getByTestId("prompts-filter-count")).toHaveTextContent("4 个");
+    expect(screen.queryByTestId("prompts-combined-preview")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "预览发送内容" }));
     const combinedPreview = screen.getByTestId("prompts-combined-preview");
     expect(combinedPreview).toHaveTextContent("纯白背景，柔和棚拍光影 4K 超清无水印");
     expect(combinedPreview.textContent).toBe("纯白背景，柔和棚拍光影\n4K 超清无水印");
@@ -1587,6 +1656,7 @@ describe("PromptsPage", () => {
     });
     rerender(<PromptsPage />);
 
+    fireEvent.keyDown(screen.getByTestId("prompts-more-btn"), { key: "Enter" });
     fireEvent.click(screen.getByTestId("prompts-delete-btn"));
     expect(deleteSpy).not.toHaveBeenCalled();
     fireEvent.click(screen.getByTestId("prompts-delete-confirm-btn"));
@@ -1640,6 +1710,7 @@ describe("PromptsPage", () => {
     const { rerender } = renderPage(<BrowserPage />);
 
     // 单账号清理历史（选保留 5 条，默认开启极速模式）
+    openAccountMenu(1);
     fireEvent.click(screen.getByTestId("browser-clear-history-btn-1"));
     expect(screen.getByTestId("browser-clear-history-dialog")).toBeInTheDocument();
     fireEvent.click(screen.getByTestId("clear-history-keep-5"));
@@ -1657,7 +1728,7 @@ describe("PromptsPage", () => {
       expect(clearSpy).toHaveBeenCalledWith([1, 2], 0, false);
     });
 
-    // 未勾选时顶栏展示「一键清历史」，一键清理当前列表全部账号
+    // 未勾选时顶栏展示「清理对话」，一键清理当前列表全部账号
     useAppStore.setState({
       browser: makeBrowserState({
         checkedCount: 0,
@@ -1708,6 +1779,7 @@ describe("PromptsPage", () => {
     const { rerender } = renderPage(<BrowserPage />);
 
     // 单行豆包按钮打开确认弹窗，Escape 可取消
+    openAccountMenu(3);
     fireEvent.click(screen.getByTestId("browser-probe-doubao-row-3"));
     expect(screen.getByTestId("browser-probe-image-dialog")).toBeInTheDocument();
     act(() => {
@@ -1716,6 +1788,7 @@ describe("PromptsPage", () => {
     expect(screen.queryByTestId("browser-probe-image-dialog")).not.toBeInTheDocument();
 
     // 重新点击单行并确认检测
+    openAccountMenu(3);
     fireEvent.click(screen.getByTestId("browser-probe-doubao-row-3"));
     fireEvent.click(screen.getByTestId("browser-probe-image-confirm-btn"));
     await waitFor(() => {
@@ -1830,7 +1903,7 @@ describe("SettingsPage", () => {
 
     const card = screen.getByTestId("settings-dotmatrix-card");
     expect(card).toBeInTheDocument();
-    expect(screen.getByTestId("settings-dotmatrix-active-badge")).toHaveTextContent("默认：静态噪粒");
+    expect(within(card).getByRole("radio", { checked: true })).toHaveAccessibleName("静态噪粒");
 
     const radios = screen.getAllByRole("radio");
     expect(radios).toHaveLength(9);
@@ -1847,7 +1920,7 @@ describe("SettingsPage", () => {
       "aria-checked",
       "true",
     );
-    expect(screen.getByTestId("settings-dotmatrix-active-badge")).toHaveTextContent("默认：六角雪花");
+    expect(within(card).getByRole("radio", { checked: true })).toHaveAccessibleName("六角雪花");
 
     await waitFor(() => {
       expect(screen.getByTestId("settings-autosave-status")).toHaveTextContent("已自动保存");
@@ -2063,7 +2136,7 @@ describe("SettingsPage", () => {
     expect(setProviderSpy).toHaveBeenCalledWith("gemini", "dailyCap", "60");
   });
 
-  it("renders Fingerprint runtime install controls on Browser & Network tab", () => {
+  it("renders Chromium runtime install controls on Browser & Network tab", () => {
     const installSpy = vi.spyOn(ipc.Browser, "installBrowserRuntime").mockResolvedValue(undefined);
 
     useAppStore.setState({
@@ -2080,10 +2153,11 @@ describe("SettingsPage", () => {
 
     expect(screen.getByTestId("settings-browser-runtime-card")).toBeInTheDocument();
     expect(screen.queryByTestId("settings-browser-bridge-card")).not.toBeInTheDocument();
-    expect(screen.getAllByText("Fingerprint").length).toBeGreaterThan(0);
+    expect(screen.getByText("Chromium 159")).toBeInTheDocument();
+    expect(screen.queryByText("Fingerprint")).not.toBeInTheDocument();
 
     const installBtn = screen.getByTestId("browser-install-btn");
-    expect(installBtn).toHaveTextContent("下载安装 Fingerprint");
+    expect(installBtn).toHaveTextContent("下载安装 Chromium 159");
     fireEvent.click(installBtn);
     expect(installSpy).toHaveBeenCalledTimes(1);
   });
@@ -2294,7 +2368,7 @@ describe("SettingsPage", () => {
 });
 
 describe("WizardView", () => {
-  it("shows blocked Fingerprint notice and formats fractional/indeterminate download progress", () => {
+  it("shows blocked Chromium notice and formats fractional/indeterminate download progress", () => {
     vi.spyOn(ipc, "isMyGoRuntime").mockReturnValue(true);
     vi.spyOn(ipc.Core, "wizardAction").mockResolvedValue(undefined);
     vi.spyOn(ipc.Core, "wizardState").mockResolvedValue(useAppStore.getState().wizard);
@@ -2305,24 +2379,24 @@ describe("WizardView", () => {
         ...useAppStore.getState().wizard,
         on: true,
         step: "browser",
-        planBackend: "Fingerprint",
-        planKind: "Fingerprint",
-        planTitle: "当前架构不支持 Fingerprint",
-        planBlocked: "Fingerprint (fingerprint-chromium) 目前支持 Windows x64、macOS Apple Silicon 和 Linux x64。",
+        planTitle: "当前架构不支持 Chromium",
+        planBlocked: "Chromium 目前支持 Windows x64、macOS Apple Silicon 和 Linux x64。",
         planCanNext: false,
         planNeedsDl: false,
         runtimeBusy: true,
         runtimePercent: 0.42,
-        runtimeStatus: "正在下载 Fingerprint 浏览器内核…",
+        runtimeStatus: "正在下载 Chromium 内核…",
       },
     });
 
     const { rerender } = renderPage(<WizardView />);
-    expect(screen.getByText("Fingerprint")).toBeInTheDocument();
+    expect(screen.getByText("当前架构不支持 Chromium")).toBeInTheDocument();
     expect(
-      screen.getByText("Fingerprint (fingerprint-chromium) 目前支持 Windows x64、macOS Apple Silicon 和 Linux x64。"),
+      screen.getByText("Chromium 目前支持 Windows x64、macOS Apple Silicon 和 Linux x64。"),
     ).toBeInTheDocument();
-    expect(screen.getByText("正在下载 Fingerprint 浏览器内核… · 42%")).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("正在下载 Chromium 内核…");
+    expect(screen.getByRole("status")).toHaveTextContent("42%");
+    expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "42");
     expect(screen.getByRole("button", { name: "下一步" })).toBeDisabled();
 
     // Negative runtimePercent is indeterminate and must not display "-1%".
@@ -2335,7 +2409,7 @@ describe("WizardView", () => {
       });
     });
     rerender(<WizardView />);
-    expect(screen.getByText("正在下载 Fingerprint 浏览器内核…")).toBeInTheDocument();
+    expect(screen.getByText("正在下载 Chromium 内核…")).toBeInTheDocument();
     expect(screen.queryByText(/-1%/)).not.toBeInTheDocument();
   });
 });
@@ -2403,11 +2477,11 @@ describe("Jimeng provider UI in BrowserPage & SettingsPage", () => {
     });
 
     renderPage(<BrowserPage />);
-    expect(screen.getByTestId("browser-jimeng-meta-78")).toHaveTextContent("1分/张 · 单批≤5张");
+    expect(screen.getByTestId("browser-jimeng-meta-78")).toHaveTextContent("1分/张 单批≤5张");
     expect(jimengEffectiveBatchLimit(lowRow)).toBe(5);
     expect(buildJimengStatusTooltip(lowRow)).toContain("当前单批最多导入 5 张");
-    expect(screen.getByTestId("browser-jimeng-credits-79")).toHaveTextContent("余 1 / 60 积分 · 不足1张");
-    expect(screen.getByTestId("browser-jimeng-meta-79")).toHaveTextContent("2分/张 · 不足1张");
+    expect(screen.getByTestId("browser-jimeng-credits-79")).toHaveTextContent("余 1 / 60 积分 不足1张");
+    expect(screen.getByTestId("browser-jimeng-meta-79")).toHaveTextContent("2分/张 不足1张");
     expect(jimengEffectiveBatchLimit(insufficientRow)).toBe(0);
     expect(buildJimengStatusTooltip(insufficientRow)).toContain("当前剩余积分不足 1 张");
   });

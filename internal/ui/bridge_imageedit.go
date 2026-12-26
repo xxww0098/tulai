@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/xxww0098/tulai/internal/imageedit"
 	"github.com/xxww0098/tulai/internal/logging"
 )
 
@@ -65,6 +66,15 @@ type EditCropBoxDTO struct {
 
 // ImageEditStateDTO represents the complete image editor snapshot.
 type ImageEditStateDTO struct {
+	LayerAspects []float64            `json:"layerAspects"`
+	Tools        imageedit.BatchTools `json:"tools"`
+	Save         EditSaveDTO          `json:"save"`
+	LastDir      string               `json:"lastDir"`
+	CanUndo      bool                 `json:"canUndo"`
+	CanRedo      bool                 `json:"canRedo"`
+	PreviewError string               `json:"previewError"`
+	Commerce     EditCommerceDTO      `json:"commerce"`
+
 	Files           []EditFileDTO        `json:"files"`
 	Selected        int                  `json:"selected"`
 	PickedCount     int                  `json:"pickedCount"`
@@ -135,6 +145,9 @@ type ImageEditStateDTO struct {
 
 func emptyImageEditState() ImageEditStateDTO {
 	return ImageEditStateDTO{
+		Tools:        editToolsSnapshot(nil),
+		LayerAspects: []float64{},
+		Commerce:     emptyCommerce(),
 		Selected:     -1,
 		Zoom:         1,
 		Split:        50,
@@ -169,11 +182,11 @@ func (s *ImageEditService) GetImageEditState(ctx context.Context) ImageEditState
 				Index:         i,
 				Path:          f.Path,
 				Name:          f.Name,
-				FileURL:       a.mediaURL(f.Path),
+				FileURL:       a.ensureMedia().FileURLCached(f.Path),
 				Status:        f.Status,
 				Err:           f.Err,
 				Output:        f.Output,
-				OutURL:        a.mediaURL(f.Output),
+				OutURL:        a.ensureMedia().FileURLCached(f.Output),
 				Picked:        st.picks[f.Path],
 				HasCustomCrop: hasCustom,
 			})
@@ -223,6 +236,12 @@ func (s *ImageEditService) GetImageEditState(ctx context.Context) ImageEditState
 			previewURL = media.EditPreviewURL(st.outVersion)
 		}
 		return ImageEditStateDTO{
+			Tools:        editToolsSnapshot(st.opts.Tools),
+			LayerAspects: append([]float64{}, st.layerAspects...),
+			CanUndo:      len(st.undo) > 0, CanRedo: len(st.redo) > 0,
+			Save: st.save, LastDir: st.outputDirectory(),
+			PreviewError:    st.previewError,
+			Commerce:        a.editCommerceView(),
 			Files:           files,
 			Selected:        st.selected,
 			PickedCount:     len(a.editPickedIndices()),
@@ -502,6 +521,7 @@ func (s *ImageEditService) EditPickOutDir(ctx context.Context) error {
 		return nil
 	}
 	return s.app.call(ctx, func() {
+		s.app.edit.lastDir = ""
 		s.app.edit.outDir = paths[0]
 		s.app.saveImageEditSettings()
 		s.app.emit("imageedit")
@@ -514,7 +534,7 @@ func (s *ImageEditService) EditOpenOutDir(ctx context.Context) error {
 		return nil
 	}
 	dir, err := callValue(s.app, ctx, func() string {
-		return strings.TrimSpace(s.app.edit.outDir)
+		return s.app.edit.outputDirectory()
 	})
 	if err != nil || dir == "" {
 		return err
@@ -531,6 +551,7 @@ func (s *ImageEditService) EditSetField(ctx context.Context, field, value string
 		a := s.app
 		a.editEnsureMaps()
 		st := &a.edit
+		before := st.snapshot()
 		on := value == "true" || value == "1"
 		switch field {
 		case "format":
@@ -596,6 +617,9 @@ func (s *ImageEditService) EditSetField(ctx context.Context, field, value string
 			a.editMarkUsed("adjust")
 			if v, err := strconv.ParseFloat(strings.TrimSpace(value), 64); err == nil {
 				st.opts.Blur = math.Max(0, math.Min(20, v))
+				if st.opts.Blur > 0 && st.opts.Blur < .3 {
+					st.opts.Blur = .3
+				}
 			}
 		case "sharpen":
 			a.editMarkUsed("adjust")
@@ -609,6 +633,7 @@ func (s *ImageEditService) EditSetField(ctx context.Context, field, value string
 				st.split = math.Max(5, math.Min(95, v))
 			}
 		case "outDir":
+			st.lastDir = ""
 			st.outDir = strings.TrimSpace(value)
 		case "suffix":
 			st.suffix = value
@@ -618,6 +643,12 @@ func (s *ImageEditService) EditSetField(ctx context.Context, field, value string
 			st.recipeOpen = on
 			st.recipeErr = ""
 		}
+		group := ""
+		switch field {
+		case "brightness", "contrast", "saturation", "blur", "dimW", "dimH", "quality":
+			group = field
+		}
+		st.remember(before, group)
 		a.saveImageEditSettings()
 		a.editEnsurePreview()
 		a.emit("imageedit")
@@ -634,7 +665,9 @@ func (s *ImageEditService) EditSetCropBox(ctx context.Context, x, y, w, h float6
 			return
 		}
 		box := editCropBox{X: x, Y: y, W: w, H: h}
+		before := s.app.edit.snapshot()
 		s.app.editSetCropBox(&box)
+		s.app.edit.remember(before, "")
 		s.app.saveImageEditSettings()
 		s.app.editEnsurePreview()
 		s.app.emit("imageedit")
@@ -647,7 +680,9 @@ func (s *ImageEditService) EditClearCropBox(ctx context.Context) {
 		return
 	}
 	_ = s.app.call(ctx, func() {
+		before := s.app.edit.snapshot()
 		s.app.editSetCropBox(nil)
+		s.app.edit.remember(before, "")
 		s.app.saveImageEditSettings()
 		s.app.editEnsurePreview()
 		s.app.emit("imageedit")
@@ -660,7 +695,9 @@ func (s *ImageEditService) EditSyncCropTo(ctx context.Context, scope string) {
 		return
 	}
 	_ = s.app.call(ctx, func() {
+		before := s.app.edit.snapshot()
 		if s.app.editSyncCropTo(scope) {
+			s.app.edit.remember(before, "")
 			s.app.saveImageEditSettings()
 			s.app.editEnsurePreview()
 		}
@@ -674,7 +711,9 @@ func (s *ImageEditService) EditClearCustomCrops(ctx context.Context, scope strin
 		return
 	}
 	_ = s.app.call(ctx, func() {
+		before := s.app.edit.snapshot()
 		s.app.editClearCustomCrops(scope)
+		s.app.edit.remember(before, "")
 		s.app.saveImageEditSettings()
 		s.app.editEnsurePreview()
 		s.app.emit("imageedit")
@@ -687,7 +726,9 @@ func (s *ImageEditService) EditSetFeature(ctx context.Context, id string, on boo
 		return
 	}
 	_ = s.app.call(ctx, func() {
+		before := s.app.edit.snapshot()
 		s.app.editSetFeature(id, on)
+		s.app.edit.remember(before, "")
 		s.app.saveImageEditSettings()
 		s.app.editEnsurePreview()
 		s.app.emit("imageedit")
@@ -712,7 +753,9 @@ func (s *ImageEditService) EditApplyDims(ctx context.Context, mode string, w, h 
 		return
 	}
 	_ = s.app.call(ctx, func() {
+		before := s.app.edit.snapshot()
 		s.app.editApplyDims(mode, w, h, ratio)
+		s.app.edit.remember(before, "")
 		s.app.saveImageEditSettings()
 		s.app.editEnsurePreview()
 		s.app.emit("imageedit")
@@ -725,7 +768,9 @@ func (s *ImageEditService) EditPickRatio(ctx context.Context, ratio string) {
 		return
 	}
 	_ = s.app.call(ctx, func() {
+		before := s.app.edit.snapshot()
 		s.app.editPickRatio(ratio)
+		s.app.edit.remember(before, "")
 		s.app.saveImageEditSettings()
 		s.app.editEnsurePreview()
 		s.app.emit("imageedit")
@@ -771,7 +816,9 @@ func (s *ImageEditService) EditApplyRecipe(ctx context.Context, idx int) {
 		return
 	}
 	_ = s.app.call(ctx, func() {
+		before := s.app.edit.snapshot()
 		s.app.editApplyRecipe(idx)
+		s.app.edit.remember(before, "")
 		s.app.saveImageEditSettings()
 		s.app.editEnsurePreview()
 		s.app.emit("imageedit")
@@ -795,7 +842,9 @@ func (s *ImageEditService) EditClearAll(ctx context.Context) {
 		return
 	}
 	_ = s.app.call(ctx, func() {
+		before := s.app.edit.snapshot()
 		s.app.editClearAll()
+		s.app.edit.remember(before, "")
 		s.app.saveImageEditSettings()
 		s.app.editEnsurePreview()
 		s.app.emit("imageedit")
@@ -808,14 +857,16 @@ func (s *ImageEditService) EditResetFeature(ctx context.Context, id string) {
 		return
 	}
 	_ = s.app.call(ctx, func() {
+		before := s.app.edit.snapshot()
 		s.app.editResetFeature(id)
+		s.app.edit.remember(before, "")
 		s.app.saveImageEditSettings()
 		s.app.editEnsurePreview()
 		s.app.emit("imageedit")
 	})
 }
 
-// EditZoomStep multiplies the stage zoom by factor (clamped to 0.1..4.0).
+// EditZoomStep multiplies the stage zoom by factor (clamped to 0.1..8.0).
 func (s *ImageEditService) EditZoomStep(ctx context.Context, factor float64) {
 	if s.app == nil {
 		return
@@ -840,24 +891,12 @@ func (s *ImageEditService) EditResetView(ctx context.Context) {
 
 // EditRunBatch starts batch exporting all (or multi-selected) images.
 func (s *ImageEditService) EditRunBatch(ctx context.Context) {
-	if s.app == nil {
-		return
-	}
-	_ = s.app.call(ctx, func() {
-		s.app.editRunAll()
-		s.app.emit("imageedit")
-	})
+	s.runExport(ctx, false)
 }
 
 // EditRetryFailed re-runs only images that failed in the previous batch export.
 func (s *ImageEditService) EditRetryFailed(ctx context.Context) {
-	if s.app == nil {
-		return
-	}
-	_ = s.app.call(ctx, func() {
-		s.app.editRetryFailed()
-		s.app.emit("imageedit")
-	})
+	s.runExport(ctx, true)
 }
 
 // EditCancelBatch stops an in-progress batch export before the next queued image starts.

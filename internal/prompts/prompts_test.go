@@ -127,8 +127,14 @@ func TestFissionTextPrompts(t *testing.T) {
 	if got := FissionTextPrompts("", 4, false); got != nil {
 		t.Fatalf("blank text fission should return nil, got %v", got)
 	}
-	if got := FissionTextPrompts(DefaultFissionPrompt, 4, false); got != nil {
-		t.Fatalf("mother-image default prompt should return nil for text-only fission, got %v", got)
+	for _, prompt := range []string{DefaultFissionPrompt, "  " + PreviousFissionPrompt + "\n"} {
+		if got := FissionTextPrompts(prompt, 4, false); got != nil {
+			t.Fatalf("mother-image default prompt should return nil for text-only fission, got %v", got)
+		}
+	}
+	edited := PreviousFissionPrompt + " 保留橘猫主题。"
+	if got := FissionTextPrompts(edited, 2, true); len(got) != 2 || !strings.HasPrefix(got[0], edited) {
+		t.Fatalf("edited theme was overwritten: %v", got)
 	}
 
 	// Single theme auto-expands to 4 distinct text-only directions without attachment wording
@@ -218,6 +224,12 @@ func TestFissionKeepStylePoolKeepsMotherStyle(t *testing.T) {
 	text := FissionTextPrompts("海边橘猫", 3, true)
 	if len(text) != 3 || !strings.Contains(text[0], "整组沿用同一种画风") || strings.Contains(text[0], "母图") {
 		t.Fatalf("text-only keep-style prompts invalid: %q", text)
+	}
+	// 直接要求大片空白会让豆包把近景截成带白边的海报。
+	for _, closeup := range []string{keep[0], text[0]} {
+		if strings.Contains(closeup, "大面积浅色空白") || !strings.Contains(closeup, "延伸到四角") {
+			t.Fatalf("近景的留白应由连续背景形成: %q", closeup)
+		}
 	}
 }
 

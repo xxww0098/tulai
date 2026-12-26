@@ -1,37 +1,9 @@
 import { memo } from "react";
+import { AccountUsage } from "@/components/AccountUsage";
 import { AccountViewButton } from "@/components/primitives";
-import { Badge, Button, IconButton, Progress, Switch, Tooltip } from "@/components/ui";
-import {
-  buildDoubaoStatusTooltip,
-  buildGeminiStatusTooltip,
-  buildJimengStatusTooltip,
-  buildQwenStatusTooltip,
-  doubaoProgressTone,
-  doubaoStatusTone,
-  formatDoubaoCompactPill,
-  formatDoubaoMetaLine,
-  formatDoubaoPrimary,
-  formatGeminiCompactPillQuota,
-  formatGeminiMetaLine,
-  formatGeminiQuotaPrimary,
-  formatJimengCompactPillCredits,
-  formatJimengCreditsPrimary,
-  formatJimengMetaLine,
-  formatQwenCompactPillCredits,
-  formatQwenCreditsPrimary,
-  formatQwenMetaLine,
-  geminiProgressTone,
-  geminiQuotaTone,
-  isDoubaoAccount,
-  isGeminiAccount,
-  isJimengAccount,
-  isPaidMemberTier,
-  isQwenAccount,
-  jimengCreditTone,
-  jimengProgressTone,
-  qwenCreditTone,
-  qwenProgressTone,
-} from "@/lib/accountQuota";
+import { Button, DropdownMenu, IconButton, Switch, Tooltip } from "@/components/ui";
+import { quotaFormatFor } from "@/lib/accountQuota";
+import { PLATFORM_SYNC_SPECS } from "@/lib/accountSync";
 import { cn } from "@/lib/cn";
 import { Browser, fireIpc, formatCallError, isMyGoRuntime } from "@/lib/ipc";
 import { refreshWorkbench, showToast, type AccountLaneDTO } from "@/store";
@@ -41,12 +13,9 @@ export const LANE_ROW_QWEN_HEIGHT = 56;
 export const LANE_ROW_ERR_HEIGHT = 68;
 export const LANE_COLUMNS_HEADER_HEIGHT = 28;
 export const LANE_GRID_COLS =
-  "@[560px]:grid @[560px]:grid-cols-[minmax(0,1fr)_minmax(0,0.75fr)_minmax(0,1.45fr)_minmax(164px,1fr)] @[560px]:items-center @[560px]:gap-3";
+  "@[384px]:grid @[384px]:grid-cols-[minmax(104px,1fr)_minmax(54px,0.48fr)_minmax(0,1.4fr)_136px] @[384px]:items-center @[384px]:gap-1 @[500px]:gap-2";
 
-export async function triggerAccountStatusSync(
-  label: string,
-  call: () => Promise<void>,
-): Promise<void> {
+export async function triggerAccountStatusSync(label: string, call: () => Promise<void>): Promise<void> {
   try {
     await call();
     if (isMyGoRuntime()) {
@@ -58,21 +27,27 @@ export async function triggerAccountStatusSync(
   }
 }
 
-function isLaneWorking(state?: string): boolean {
-  return state === "出图中";
-}
-
-function laneTone(state?: string): "success" | "accent" {
-  return isLaneWorking(state) ? "accent" : "success";
-}
-
-function formatJobOrder(taskIndex: number): string {
-  const num = taskIndex > 0 ? taskIndex : 1;
-  return `#${String(num).padStart(2, "0")}`;
-}
-
-function laneStateText(ln: AccountLaneDTO): "工作" | "空闲" {
-  return isLaneWorking(ln.state) ? "工作" : "空闲";
+function LaneState({ lane }: { lane: AccountLaneDTO }) {
+  const busy = lane.state === "出图中";
+  const state = lane.disabled && !busy && lane.state !== "验证码" ? "已停用" : lane.state || "未知";
+  const warning = ["验证码", "需要登录", "冷却中"].includes(state);
+  const blocked = ["今日已满", "额度不足", "离线"].includes(state);
+  return (
+    <div className="tnum flex min-w-0 flex-col text-[11px] font-medium">
+      <span
+        className={cn(
+          busy ? "text-accent" : warning ? "text-status-warn" : blocked ? "text-status-danger" : "text-muted",
+        )}
+      >
+        {state}
+      </span>
+      {busy && lane.disabled && <span className="text-status-warn">完成后停用</span>}
+      {state === "冷却中" && lane.cooldownAt && <span className="text-muted">{lane.cooldownAt}</span>}
+      {state === "等待间隔" && lane.readyInSec > 0 && (
+        <span className="text-muted">{lane.readyInSec} 秒</span>
+      )}
+    </div>
+  );
 }
 
 function areAccountLanesEqual(a: AccountLaneDTO, b: AccountLaneDTO): boolean {
@@ -99,7 +74,6 @@ function areAccountLanesEqual(a: AccountLaneDTO, b: AccountLaneDTO): boolean {
     a.isLoggedIn !== b.isLoggedIn ||
     a.pending !== b.pending ||
     a.pendingOp !== b.pendingOp ||
-    a.engine !== b.engine ||
     a.lastError !== b.lastError ||
     a.creditsSynced !== b.creditsSynced ||
     a.creditsRemain !== b.creditsRemain ||
@@ -141,10 +115,12 @@ export const AccountLaneRow = memo(
   function AccountLaneRow({
     lane,
     running,
+    onDelete,
     isLast = false,
   }: {
     lane: AccountLaneDTO;
     running: boolean;
+    onDelete: (lane: AccountLaneDTO) => void;
     isLast?: boolean;
   }) {
     const showClearCool =
@@ -153,328 +129,87 @@ export const AccountLaneRow = memo(
       lane.state === "额度不足" ||
       Boolean(lane.lastError);
     const needsLogin = lane.state === "需要登录" || !lane.isLoggedIn;
-    const isQwen = isQwenAccount(lane);
-    const isDoubao = isDoubaoAccount(lane);
-    const isGemini = isGeminiAccount(lane);
-    const isJimeng = isJimengAccount(lane);
-    const isQuotaTracked = isQwen || isGemini || isJimeng;
-    const creditTone = isQwen
-      ? qwenCreditTone(lane)
-      : isJimeng
-        ? jimengCreditTone(lane)
-        : isGemini
-          ? geminiQuotaTone(lane)
-          : isDoubao
-            ? doubaoStatusTone(lane)
-            : "muted";
-    const usageProgress =
-      lane.usagePct > 0
-        ? Math.min(1, lane.usagePct / 100)
-        : isQuotaTracked && lane.creditsSynced && lane.creditsRemain === 0
-          ? 1
-          : isDoubao && lane.creditsSynced && (lane.platformLimited || lane.creditsRemain === 0)
-            ? 1
-            : lane.cap > 0
-              ? Math.min(1, lane.usedToday / lane.cap)
-              : 0;
-    const quotaTooltip = isQwen
-      ? buildQwenStatusTooltip(lane, {
-          todayCount: lane.usedToday,
-          successToday: lane.successToday,
-          failedToday: lane.failedToday,
-          cooldownAt: lane.cooldownAt,
-        })
-      : isJimeng
-        ? buildJimengStatusTooltip(lane, {
-            todayCount: lane.usedToday,
-            successToday: lane.successToday,
-            failedToday: lane.failedToday,
-            cooldownAt: lane.cooldownAt,
-          })
-        : isGemini
-          ? buildGeminiStatusTooltip(lane, {
-              todayCount: lane.usedToday,
-              successToday: lane.successToday,
-              failedToday: lane.failedToday,
-              cooldownAt: lane.cooldownAt,
-            })
-          : isDoubao
-            ? buildDoubaoStatusTooltip(lane, {
-                todayCount: lane.usedToday,
-                successToday: lane.successToday,
-                failedToday: lane.failedToday,
-                cooldownAt: lane.cooldownAt,
-              })
-            : "";
+    const kind = quotaFormatFor(lane)?.kind;
     const isSyncingStatus = Boolean(lane.pending && lane.pendingOp === "syncing_status");
-    const quotaMeta = isSyncingStatus
-      ? "正在同步最新状态…"
-      : isQwen
-        ? formatQwenMetaLine(lane, lane.usedToday)
-        : isJimeng
-          ? formatJimengMetaLine(lane, lane.usedToday)
-          : isGemini
-            ? formatGeminiMetaLine(lane, lane.usedToday)
-            : isDoubao
-              ? formatDoubaoMetaLine(lane, lane.usedToday)
-              : "";
+    const name = lane.title || `账号 #${lane.id}`;
 
     return (
       <div
         data-testid={`lane-row-${lane.id}`}
         className={cn(
-          "flex flex-col gap-1 px-3.5 py-2 transition-colors duration-150",
+          "flex flex-col gap-1 px-3 py-2 transition-colors",
           !isLast && "border-b border-divider",
-          lane.disabled ? "bg-sunken/40 text-muted opacity-75" : "bg-card hover:bg-sunken/70",
+          lane.disabled ? "bg-sunken/40 text-muted" : "bg-card hover:bg-sunken/70",
         )}
       >
         {/* Primary Horizontal Row */}
-        <div className={cn("flex flex-wrap items-center justify-between gap-2", LANE_GRID_COLS)}>
+        <div className={cn("grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2", LANE_GRID_COLS)}>
           {/* Account Toggle & Name */}
-          <div className="flex min-w-0 items-center gap-2">
+          <div className="flex min-w-0 items-center gap-1.5">
             <Switch
               data-testid={`lane-toggle-${lane.id}`}
               size="small"
               checked={!lane.disabled}
               aria-label={`启用或停用 ${lane.title || `账号 #${lane.id}`}`}
-              onCheckedChange={() =>
-                fireIpc(() => Browser.browserRowAction(lane.id, "toggleDisabled"))
-              }
+              onCheckedChange={() => fireIpc(() => Browser.browserRowAction(lane.id, "toggleDisabled"))}
             />
-            <span
-              className={cn(
-                "min-w-0 max-w-[180px] truncate text-xs font-medium @[560px]:max-w-none",
-                lane.disabled ? "text-subtle line-through" : "text-ink",
-              )}
-            >
-              {lane.title || `账号 #${lane.id}`}
-            </span>
-            {(isQuotaTracked || isDoubao) && lane.creditsSynced && lane.memberLabel ? (
+            <div className="min-w-0">
               <span
+                title={name}
                 className={cn(
-                  "shrink-0 rounded-full border px-1.5 py-px text-[10px] font-medium leading-tight",
-                  isPaidMemberTier(lane.memberTier)
-                    ? "border-accent-border bg-accent-soft text-accent"
-                    : "border-hairline bg-sunken text-muted",
+                  "block truncate text-xs font-medium",
+                  lane.disabled ? "text-muted line-through" : "text-ink",
                 )}
               >
-                {lane.memberLabel}
+                {name}
               </span>
-            ) : null}
+              {lane.creditsSynced && lane.memberLabel && (
+                <span className="block truncate text-[11px] text-muted" title={lane.memberLabel}>
+                  {lane.memberLabel}
+                </span>
+              )}
+            </div>
           </div>
-
-          {/* Account Status */}
-          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-            <Badge
-              text={laneStateText(lane)}
-              variant={laneTone(lane.state)}
-              dot={isLaneWorking(lane.state)}
-              pulseDot={isLaneWorking(lane.state)}
-            />
-            {lane.disabled && lane.state === "出图中" ? (
-              <span className="text-[11px] text-status-warn">本单完成后停用</span>
-            ) : null}
-          </div>
-
-          {/* Today Usage, Qwen/Jimeng/Gemini Credits/Refresh/Concurrency & Active Job */}
-          {isQuotaTracked ? (
-            <Tooltip content={quotaTooltip} side="top">
-              <div className="flex min-w-0 flex-col gap-0.5">
-                <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
-                  <span
-                    data-testid={
-                      isQwen
-                        ? `lane-qwen-credits-${lane.id}`
-                        : isJimeng
-                          ? `lane-jimeng-credits-${lane.id}`
-                          : `lane-gemini-quota-${lane.id}`
-                    }
-                    className={cn(
-                      "tnum max-w-full truncate text-[11px]",
-                      creditTone === "danger"
-                        ? "font-semibold text-status-danger"
-                        : creditTone === "warn"
-                          ? "font-semibold text-status-warn"
-                          : creditTone === "ok"
-                            ? "font-medium text-ink"
-                            : "text-muted",
-                    )}
-                  >
-                    {isQwen
-                      ? formatQwenCreditsPrimary(lane)
-                      : isJimeng
-                        ? formatJimengCreditsPrimary(lane)
-                        : formatGeminiQuotaPrimary(lane)}
-                  </span>
-                  {lane.creditsSynced && (lane.usagePct > 0 || lane.creditsTotal > 0) ? (
-                    <div className="w-[56px] shrink-0">
-                      <Progress
-                        value={usageProgress}
-                        tone={
-                          isQwen
-                            ? qwenProgressTone(lane)
-                            : isJimeng
-                              ? jimengProgressTone(lane)
-                              : geminiProgressTone(lane)
-                        }
-                      />
-                    </div>
-                  ) : null}
-                  {lane.hasJob ? (
-                    <span className="tnum shrink-0 truncate text-[11px] font-medium text-accent">
-                      {`${formatJobOrder(lane.job.taskIndex)}${lane.job.elapsed ? ` · ${lane.job.elapsed}` : ""}`}
-                    </span>
-                  ) : null}
-                </div>
-                <span
-                  data-testid={
-                    isQwen
-                      ? `lane-qwen-meta-${lane.id}`
-                      : isJimeng
-                        ? `lane-jimeng-meta-${lane.id}`
-                        : `lane-gemini-meta-${lane.id}`
-                  }
-                  className="tnum truncate text-[10.5px] text-subtle"
-                >
-                  {quotaMeta}
-                </span>
-              </div>
-            </Tooltip>
-          ) : isDoubao && lane.creditsSynced ? (
-            <Tooltip content={quotaTooltip} side="top">
-              <div className="flex min-w-0 flex-col gap-0.5">
-                <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
-                  <span
-                    data-testid={`lane-doubao-status-${lane.id}`}
-                    className={cn(
-                      "tnum max-w-full truncate text-[11px]",
-                      creditTone === "danger"
-                        ? "font-semibold text-status-danger"
-                        : creditTone === "warn"
-                          ? "font-semibold text-status-warn"
-                          : creditTone === "ok"
-                            ? "font-medium text-ink"
-                            : "text-muted",
-                    )}
-                  >
-                    {formatDoubaoPrimary(lane)}
-                  </span>
-                  {lane.platformLimited || lane.usagePct > 0 || lane.creditsTotal > 0 ? (
-                    <div className="w-[56px] shrink-0">
-                      <Progress value={usageProgress} tone={doubaoProgressTone(lane)} />
-                    </div>
-                  ) : null}
-                  {lane.hasJob ? (
-                    <span className="tnum shrink-0 truncate text-[11px] font-medium text-accent">
-                      {`${formatJobOrder(lane.job.taskIndex)}${lane.job.elapsed ? ` · ${lane.job.elapsed}` : ""}`}
-                    </span>
-                  ) : null}
-                </div>
-                <span
-                  data-testid={`lane-doubao-meta-${lane.id}`}
-                  className="tnum truncate text-[10.5px] text-subtle"
-                >
-                  {quotaMeta}
-                </span>
-              </div>
-            </Tooltip>
-          ) : (
-            <Tooltip content={quotaTooltip} disabled={!quotaTooltip} side="top">
-              <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-                <span className="tnum max-w-full truncate text-[11px] text-muted">
-                  {lane.usageLabel
-                    ? lane.usageLabel
-                    : lane.cap > 0
-                      ? `今日 ${lane.usedToday}/${lane.cap} · 成功 ${lane.successToday}`
-                      : `今日 ${lane.usedToday} 次 · 成功 ${lane.successToday}`}
-                </span>
-                {lane.usagePct > 0 || lane.cap > 0 ? (
-                  <div className="w-[64px] shrink-0">
-                    <Progress value={usageProgress} />
-                  </div>
-                ) : null}
-                {lane.hasJob ? (
-                  <span className="tnum shrink-0 truncate text-[11px] font-medium text-accent">
-                    {`${formatJobOrder(lane.job.taskIndex)}${lane.job.elapsed ? ` · ${lane.job.elapsed}` : ""}`}
-                  </span>
-                ) : null}
-              </div>
-            </Tooltip>
-          )}
-
-          {/* Quick Actions */}
+          <LaneState lane={lane} />
+          <AccountUsage item={lane} />
           <div
             data-testid={`lane-actions-${lane.id}`}
-            className="flex shrink-0 flex-wrap items-center justify-end gap-1"
+            className="flex items-center justify-end gap-0.5 [&>button]:px-1"
           >
-            {isQwen ? (
-              <Tooltip content="同步该千问账号的用户名、实时积分、刷新时间与会员状态" side="top">
+            {kind && (
+              <Tooltip content="同步用户名与额度" side="top">
                 <IconButton
-                  data-testid={`lane-sync-qwen-${lane.id}`}
+                  data-testid={`lane-sync-${kind}-${lane.id}`}
                   icon="refresh-cw"
-                  size={24}
+                  size="xs"
                   variant="ghost"
                   disabled={Boolean(lane.pending) || running}
-                  aria-label={`同步 ${lane.title || `账号 #${lane.id}`} 千问状态`}
-                  className={cn(isSyncingStatus && "animate-spin text-accent")}
-                  onClick={() => void triggerAccountStatusSync("千问", () => Browser.syncQwenStatus([lane.id]))}
+                  aria-label={`同步 ${name} ${lane.platform}状态`}
+                  busy={isSyncingStatus}
+                  onClick={() =>
+                    void triggerAccountStatusSync(lane.platform, () =>
+                      PLATFORM_SYNC_SPECS[kind].start([lane.id]),
+                    )
+                  }
                 />
               </Tooltip>
-            ) : isDoubao ? (
-              <Tooltip content="同步该豆包账号的用户名、订阅方案、剩余额度与限额状态" side="top">
-                <IconButton
-                  data-testid={`lane-sync-doubao-${lane.id}`}
-                  icon="refresh-cw"
-                  size={24}
-                  variant="ghost"
-                  disabled={Boolean(lane.pending) || running}
-                  aria-label={`同步 ${lane.title || `账号 #${lane.id}`} 豆包状态`}
-                  className={cn(isSyncingStatus && "animate-spin text-accent")}
-                  onClick={() => void triggerAccountStatusSync("豆包", () => Browser.syncAccountStatus([lane.id]))}
-                />
-              </Tooltip>
-            ) : isGemini ? (
-              <Tooltip content="同步该 Gemini 账号的实时剩余额度、刷新时间、套餐与用户名" side="top">
-                <IconButton
-                  data-testid={`lane-sync-gemini-${lane.id}`}
-                  icon="refresh-cw"
-                  size={24}
-                  variant="ghost"
-                  disabled={Boolean(lane.pending) || running}
-                  aria-label={`同步 ${lane.title || `账号 #${lane.id}`} Gemini 状态`}
-                  className={cn(isSyncingStatus && "animate-spin text-accent")}
-                  onClick={() => void triggerAccountStatusSync("Gemini", () => Browser.syncGeminiStatus([lane.id]))}
-                />
-              </Tooltip>
-            ) : isJimeng ? (
-              <Tooltip content="同步该即梦账号的用户名、实时积分与会员状态" side="top">
-                <IconButton
-                  data-testid={`lane-sync-jimeng-${lane.id}`}
-                  icon="refresh-cw"
-                  size={24}
-                  variant="ghost"
-                  disabled={Boolean(lane.pending) || running}
-                  aria-label={`同步 ${lane.title || `账号 #${lane.id}`} 即梦状态`}
-                  className={cn(isSyncingStatus && "animate-spin text-accent")}
-                  onClick={() => void triggerAccountStatusSync("即梦", () => Browser.syncJimengStatus([lane.id]))}
-                />
-              </Tooltip>
-            ) : null}
-            <AccountViewButton accountId={lane.id} name={lane.title} iconOnly />
+            )}
+            <AccountViewButton accountId={lane.id} name={lane.title} iconOnly size="xs" />
             {lane.state === "验证码" ? (
               <Button
                 text="去验证"
-                size="small"
-                variant="primary"
+                size="xs"
+                variant="secondary"
+                className="text-status-warn"
                 onClick={() => fireIpc(() => Browser.openBrowserDrawer(lane.id))}
               />
             ) : lane.pending && lane.pendingOp === "starting" ? (
-              <Button text="打开中" size="small" variant="ghost" disabled busy />
+              <Button text="打开中" size="xs" variant="ghost" disabled busy />
             ) : lane.isRunning ? (
               <Button
                 text={lane.pending && lane.pendingOp === "stopping" ? "关闭中" : "关闭"}
-                size="small"
-                variant="outline"
+                size="xs"
+                variant="ghost"
                 disabled={Boolean(lane.pending) || running}
                 busy={Boolean(lane.pending && lane.pendingOp === "stopping")}
                 onClick={() => fireIpc(() => Browser.browserRowAction(lane.id, "stop"))}
@@ -482,38 +217,56 @@ export const AccountLaneRow = memo(
             ) : needsLogin ? (
               <Button
                 text="打开登录"
-                size="small"
-                variant="outline"
+                size="xs"
+                variant="ghost"
                 disabled={Boolean(lane.pending) || running}
                 onClick={() => fireIpc(() => Browser.browserRowAction(lane.id, "launch"))}
               />
             ) : (
               <Button
                 text="打开"
-                size="small"
+                size="xs"
                 variant="ghost"
                 disabled={Boolean(lane.pending) || running}
                 onClick={() => fireIpc(() => Browser.browserRowAction(lane.id, "launch"))}
               />
             )}
 
-            {showClearCool ? (
-              <Button
-                text="清除冷却"
-                size="small"
-                variant="outline"
-                onClick={() => fireIpc(() => Browser.browserRowAction(lane.id, "restore"))}
+            {(showClearCool || !running) && (
+              <DropdownMenu
+                trigger={
+                  <IconButton
+                    data-testid={`lane-more-${lane.id}`}
+                    aria-label={`${name}的更多操作`}
+                    size="xs"
+                    variant="ghost"
+                    icon="ellipsis"
+                  />
+                }
+                items={[
+                  ...(showClearCool
+                    ? [
+                        {
+                          label: "清除冷却",
+                          icon: "rotate-ccw",
+                          onSelect: () => fireIpc(() => Browser.browserRowAction(lane.id, "restore")),
+                        },
+                      ]
+                    : []),
+                  ...(!running
+                    ? [
+                        {
+                          label: "删除账号",
+                          icon: "trash-2",
+                          danger: true,
+                          disabled: Boolean(lane.pending),
+                          onSelect: () => onDelete(lane),
+                        },
+                      ]
+                    : []),
+                ]}
               />
-            ) : null}
-
-            {!running ? (
-              <Button
-                text="删除"
-                size="small"
-                variant="ghost"
-                onClick={() => fireIpc(() => Browser.browserRowAction(lane.id, "delete"))}
-              />
-            ) : null}
+            )}
           </div>
         </div>
 
@@ -528,6 +281,7 @@ export const AccountLaneRow = memo(
   (prev, next) =>
     prev.running === next.running &&
     prev.isLast === next.isLast &&
+    prev.onDelete === next.onDelete &&
     areAccountLanesEqual(prev.lane, next.lane),
 );
 
@@ -535,69 +289,41 @@ export const CollapsedLanePill = memo(
   function CollapsedLanePill({ lane }: { lane: AccountLaneDTO }) {
     const isVerify = lane.state === "验证码";
     const isWorking = !lane.disabled && lane.state === "出图中";
-    const isQwen = isQwenAccount(lane);
-    const isDoubao = isDoubaoAccount(lane);
-    const isGemini = isGeminiAccount(lane);
-    const isJimeng = isJimengAccount(lane);
-    const isQuotaTracked = isQwen || isGemini || isJimeng;
-    const pillCredits = isQwen
-      ? formatQwenCompactPillCredits(lane)
-      : isJimeng
-        ? formatJimengCompactPillCredits(lane)
-        : isGemini
-          ? formatGeminiCompactPillQuota(lane)
-          : isDoubao
-            ? formatDoubaoCompactPill(lane)
-            : "";
-    const creditTone = isQwen
-      ? qwenCreditTone(lane)
-      : isJimeng
-        ? jimengCreditTone(lane)
-        : isGemini
-          ? geminiQuotaTone(lane)
-          : isDoubao
-            ? doubaoStatusTone(lane)
-            : "muted";
+    const format = quotaFormatFor(lane);
+    const pillCredits = format?.compact(lane);
+    const creditTone = format?.tone(lane);
     const dotClass = isVerify
       ? "bg-status-warn"
       : lane.disabled
         ? "bg-subtle"
         : isWorking
           ? "bg-accent"
-          : isQuotaTracked && lane.creditsSynced && lane.creditsRemain === 0
+          : creditTone === "danger"
             ? "bg-status-danger"
-            : isDoubao && lane.creditsSynced && (lane.platformLimited || lane.creditsRemain === 0)
-              ? "bg-status-danger"
-              : lane.state === "空闲"
-                ? "bg-status-ok"
-                : lane.state === "今日已满" || lane.state === "额度不足" || lane.state === "离线"
-                  ? "bg-status-danger"
-                  : "bg-status-warn";
+            : lane.state === "空闲"
+              ? "bg-status-ok"
+              : ["今日已满", "额度不足", "离线"].includes(lane.state)
+                ? "bg-status-danger"
+                : "bg-status-warn";
 
     const tooltipText = isVerify
-      ? "点击打开内置浏览器完成验证"
-      : isQwen
-        ? buildQwenStatusTooltip(lane, { todayCount: lane.usedToday, successToday: lane.successToday })
-        : isJimeng
-          ? buildJimengStatusTooltip(lane, { todayCount: lane.usedToday, successToday: lane.successToday })
-          : isGemini
-            ? buildGeminiStatusTooltip(lane, { todayCount: lane.usedToday, successToday: lane.successToday })
-            : isDoubao
-              ? buildDoubaoStatusTooltip(lane, { todayCount: lane.usedToday, successToday: lane.successToday })
-              : "";
+      ? "打开浏览器完成验证"
+      : format?.tooltip(lane, { todayCount: lane.usedToday, successToday: lane.successToday });
 
     return (
-      <Tooltip content={tooltipText} disabled={!tooltipText} side="top">
+      <Tooltip content={tooltipText || lane.state} disabled={!tooltipText} side="top">
         <button
           type="button"
           data-testid={`lane-pill-${lane.id}`}
+          aria-pressed={isVerify ? undefined : !lane.disabled}
+          aria-label={`${lane.title}，${isVerify ? "去验证" : lane.disabled ? "启用账号" : "停用账号"}`}
           onClick={() =>
             isVerify
               ? fireIpc(() => Browser.openBrowserDrawer(lane.id))
               : fireIpc(() => Browser.browserRowAction(lane.id, "toggleDisabled"))
           }
           className={cn(
-            "inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2 py-0.5 transition-[background-color,border-color,transform] duration-150 select-none active:scale-[0.97]",
+            "inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-[8px] border px-2 py-1 transition-[background-color,border-color,transform] duration-150 select-none active:scale-[0.97]",
             isVerify
               ? "border-[var(--status-warn-border)] bg-[var(--status-warn-bg)] hover:brightness-95"
               : isWorking
@@ -617,15 +343,15 @@ export const CollapsedLanePill = memo(
             {lane.title || `账号 #${lane.id}`}
           </span>
           {isVerify ? (
-            <span className="text-[10px] font-semibold text-status-warn">去验证</span>
+            <span className="text-[11px] font-semibold text-status-warn">去验证</span>
           ) : isWorking && lane.hasJob ? (
-            <span className="tnum text-[10px] font-semibold text-accent">
-              {`${formatJobOrder(lane.job.taskIndex)}${lane.job.elapsed ? ` ${lane.job.elapsed}` : ""}`}
+            <span className="tnum text-[11px] font-semibold text-accent">
+              #{Math.max(lane.job.taskIndex, 1)} {lane.job.elapsed}
             </span>
           ) : pillCredits ? (
             <span
               className={cn(
-                "tnum text-[10px] font-semibold",
+                "tnum text-[11px] font-semibold",
                 creditTone === "danger"
                   ? "text-status-danger"
                   : creditTone === "warn"
@@ -636,7 +362,7 @@ export const CollapsedLanePill = memo(
               {pillCredits}
             </span>
           ) : null}
-          {!isVerify && lane.disabled ? <span className="text-[10px] text-subtle">已停用</span> : null}
+          {!isVerify && lane.disabled ? <span className="text-[11px] text-subtle">已停用</span> : null}
         </button>
       </Tooltip>
     );

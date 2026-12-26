@@ -1,19 +1,14 @@
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type CSSProperties,
-} from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import { clearHoverPreview } from "@/components/HoverPreview";
 import { DotMatrixImageBox } from "@/components/dotmatrix/DotMatrixImageBox";
-import { BentoCard, EmptyNotice, FlushPane, PaneHeader } from "@/components/primitives";
-import { Button, Tabs, Tooltip } from "@/components/ui";
-import { cn } from "@/lib/cn";
+import { EmptyNotice, FlushPane, PaneHeader } from "@/components/primitives";
+import { Button, IconButton, Tabs, Tooltip } from "@/components/ui";
+import { toThumbUrl } from "@/lib/assets";
 import { getBatchStaggerDelay } from "@/lib/dotmatrix/config";
 import { Workbench, fireIpc, invokeIpc } from "@/lib/ipc";
 import { resolveWorkbenchPlatform } from "@/lib/providers";
+import { useViewChoice } from "@/lib/viewOptions";
 import { useEscapeHandler } from "@/lib/shortcuts";
 import {
   clearWorkbenchResults,
@@ -62,10 +57,24 @@ const DONE_GRID_MD_STYLE: CSSProperties = {
   gap: 8,
 };
 
-export function ResultGrid({ wb: propWb, starting = false }: { wb?: WorkbenchStateDTO; starting?: boolean } = {}) {
+function SourcePreviewImage({ src, alt }: { src: string; alt: string }) {
+  const [failed, setFailed] = useState(false);
+  if (!src || failed) {
+    return <p className="grid h-full place-items-center text-xs text-muted" role="status">无法预览，请检查原文件</p>;
+  }
+  return (
+    <img src={toThumbUrl(src, 1200)} alt={alt} onError={() => setFailed(true)}
+      className="absolute inset-0 size-full object-contain" draggable={false} />
+  );
+}
+
+export function ResultGrid({
+  wb: propWb,
+  starting = false,
+}: { wb?: WorkbenchStateDTO; starting?: boolean } = {}) {
   const storeWb = useWorkbench();
   const wb = propWb ?? storeWb;
-  const [density, setDensity] = useState<"sm" | "md">("sm");
+  const [density, setDensity] = useViewChoice("density", ["sm", "md"]);
   const [doneLimit, setDoneLimit] = useState(30);
   const [pendingExpanded, setPendingExpanded] = useState(false);
   const [doneCollapsed, setDoneCollapsed] = useState(false);
@@ -75,9 +84,7 @@ export function ResultGrid({ wb: propWb, starting = false }: { wb?: WorkbenchSta
   const lastAnchorRef = useRef<number | null>(null);
   const lastContextKeyRef = useRef<string | null>(null);
   const seenDoneKeysRef = useRef<Set<string>>(new Set());
-  const arrivalMetaRef = useRef<Map<string, { initialSettled: boolean; staggerDelayMs: number }>>(
-    new Map(),
-  );
+  const arrivalMetaRef = useRef<Map<string, { initialSettled: boolean; staggerDelayMs: number }>>(new Map());
 
   const activeRows = wb?.activeRows ?? [];
   const pendingTiles = wb?.pendingTiles ?? [];
@@ -153,15 +160,12 @@ export function ResultGrid({ wb: propWb, starting = false }: { wb?: WorkbenchSta
         for (const t of newlyArrived) {
           const k = tileIdentity(t);
           const cameFromLiveGeneration =
-            !revealedDoneKeysGlobal.has(k) &&
-            (liveRun || previousLiveScope.current === scopeKey);
+            !revealedDoneKeysGlobal.has(k) && (liveRun || previousLiveScope.current === scopeKey);
           revealedDoneKeysGlobal.add(k);
           arrivalMetaRef.current.set(k, {
             initialSettled: !cameFromLiveGeneration,
             staggerDelayMs:
-              cameFromLiveGeneration && newlyArrived.length > 1
-                ? getBatchStaggerDelay(revealIdx++)
-                : 0,
+              cameFromLiveGeneration && newlyArrived.length > 1 ? getBatchStaggerDelay(revealIdx++) : 0,
           });
         }
       }
@@ -259,43 +263,81 @@ export function ResultGrid({ wb: propWb, starting = false }: { wb?: WorkbenchSta
     lastAnchorRef.current = taskIndex;
   }, []);
 
-  if (!wb) return null;
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const gridContainerRef = useRef<HTMLDivElement | null>(null);
+  const [gridWidth, setGridWidth] = useState(960);
+
+  useEffect(() => {
+    const el = gridContainerRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const update = () => {
+      if (el.clientWidth > 0) setGridWidth(el.clientWidth);
+    };
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
   const showDone =
+    Boolean(wb) &&
     !doneCollapsed &&
-    (Boolean(wb.resultsDoneOpen) ||
+    (Boolean(wb?.resultsDoneOpen) ||
       (activeRows.length === 0 && pendingTiles.length === 0 && issueRows.length === 0));
 
   const queuedForRun = starting || runOnPage;
-  const liveSlots = [
-    ...activeTiles.map((tile) => ({ tile, kind: "active" as const })),
-    ...(!isWash && queuedForRun
-      ? pendingTiles.map((tile) => ({ tile, kind: "queued" as const }))
-      : []),
-  ];
+  type ResultSlot = { tile: ResultTileDTO; kind: "active" | "queued" | "done"; key: string };
+  const liveSlots = useMemo(
+    () => [
+      ...activeTiles.map((tile) => ({ tile, kind: "active" as const })),
+      ...(!isWash && queuedForRun ? pendingTiles.map((tile) => ({ tile, kind: "queued" as const })) : []),
+    ],
+    [activeTiles, isWash, queuedForRun, pendingTiles],
+  );
+  const slots = useMemo(() => {
+    const out: ResultSlot[] = liveSlots.map((slot) => ({
+      ...slot,
+      key: `${scopeKey}:task:${slot.tile.taskIndex}`,
+    }));
+    const extraOutputs: ResultSlot[] = [];
+    const seenTasks = new Set<number>();
+    if (showDone) {
+      for (const tile of doneTiles) {
+        const id = `${scopeKey}:${tile.taskIndex}:${tile.key}:${tile.fileUrl}`;
+        if (seenTasks.has(tile.taskIndex)) {
+          extraOutputs.push({ tile, kind: "done", key: id });
+        } else {
+          out.push({ tile, kind: "done", key: `${scopeKey}:task:${tile.taskIndex}` });
+          seenTasks.add(tile.taskIndex);
+        }
+      }
+    }
+    out.sort((a, b) => a.tile.taskIndex - b.tile.taskIndex);
+    for (const slot of extraOutputs) out.push(slot);
+    return out;
+  }, [liveSlots, showDone, doneTiles, scopeKey]);
+
+  const visibleSlots = useMemo(() => slots.slice(0, doneLimit), [slots, doneLimit]);
+  const useVirtualizedGrid = visibleSlots.length > 60;
+  const colMinWidth = density === "md" ? 156 : 104;
+  const gapPx = 8;
+  const cols = Math.max(1, Math.floor((gridWidth + gapPx) / (colMinWidth + gapPx)));
+  const rowCount = useVirtualizedGrid ? Math.ceil(visibleSlots.length / cols) : 0;
+  const estRowHeight = density === "md" ? 210 : 156;
+  const rowVirtualizer = useVirtualizer({
+    count: rowCount,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: () => estRowHeight,
+    gap: gapPx,
+    overscan: 3,
+    initialRect: { width: 960, height: 600 },
+  });
+
+  if (!wb) return null;
+
   const waitingForQueue = liveSlots.length === 0 && starting;
   const showPendingQueueCard = !isWash && !queuedForRun && pendingTiles.length > 0;
   const showWashLiveSummary = isWash && (liveRun || pendingTiles.length > 0);
-  // Keep one position per task even when an earlier task returns several images.
-  type ResultSlot = { tile: ResultTileDTO; kind: "active" | "queued" | "done"; key: string };
-  const slots: ResultSlot[] = liveSlots.map((slot) => ({
-    ...slot,
-    key: `${scopeKey}:task:${slot.tile.taskIndex}`,
-  }));
-  const extraOutputs: ResultSlot[] = [];
-  const seenTasks = new Set<number>();
-  if (showDone) {
-    for (const tile of doneTiles) {
-      if (seenTasks.has(tile.taskIndex)) {
-        extraOutputs.push({ tile, kind: "done", key: tileIdentity(tile) });
-      } else {
-        slots.push({ tile, kind: "done", key: `${scopeKey}:task:${tile.taskIndex}` });
-        seenTasks.add(tile.taskIndex);
-      }
-    }
-  }
-  slots.sort((a, b) => a.tile.taskIndex - b.tile.taskIndex);
-  for (const slot of extraOutputs) slots.push(slot);
   const hasPipelineWork =
     waitingForQueue ||
     showWashLiveSummary ||
@@ -305,6 +347,16 @@ export function ResultGrid({ wb: propWb, starting = false }: { wb?: WorkbenchSta
     issueRows.length > 0 ||
     doneTiles.length > 0;
 
+  const textOnly = (wb.mode === "free" && wb.batchMode === 0) || (wb.mode === "fission" && wb.skipImages);
+  const allWashed =
+    isWash && wb.washedCount > 0 && wb.washedCount >= (wb.sourcesTotal || stagedSources.length);
+  // The compact DTO only contains the first 24 items. A selection outside
+  // that slice can be inspected in the full gallery.
+  const previewable = !hasPipelineWork && !textOnly && !allWashed;
+  const preview = !previewable ? undefined : wb.selectedSource >= 0
+    ? stagedSources.find((source) => source.index === wb.selectedSource)
+    : stagedSources.find((source) => source.selected) ?? stagedSources[0];
+  const outsidePreview = previewable && !preview && wb.sourcesTotal > stagedSources.length;
   const visiblePending = pendingExpanded ? pendingTiles : pendingTiles.slice(0, 18);
 
   const showTotalSubtitle =
@@ -318,12 +370,11 @@ export function ResultGrid({ wb: propWb, starting = false }: { wb?: WorkbenchSta
     <FlushPane data-testid="wb-result-gallery">
       {/* Unified Flush Pane Header matching AccountLanes */}
       <PaneHeader
-        icon="layout-grid"
-        title={wb.mode === "wash" || !wb.mode ? "洗图结果" : "生成结果"}
+        title={preview ? "原图预览" : isWash ? "洗图结果" : "生成结果"}
         subtitle={showTotalSubtitle ? `共 ${total} 个任务` : undefined}
         className="bg-card-header px-3.5 py-2"
         right={
-          <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+          <div className="flex min-w-0 flex-wrap items-center justify-end gap-1.5">
             {wb.canUndoRewash ? (
               <Button
                 data-testid="wb-undo-rewash-btn"
@@ -374,124 +425,103 @@ export function ResultGrid({ wb: propWb, starting = false }: { wb?: WorkbenchSta
       />
 
       {/* Full-Height Pipeline & Completed Gallery Body */}
-      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto p-3">
-        {!hasPipelineWork ? (
-          wb.mode === "free" && wb.batchMode === 0 ? (
-            wb.plannedTasks > 0 ? (
-              <EmptyNotice
-                icon="sparkles"
-                title={`已就绪，共 ${wb.plannedTasks} 个文生图任务`}
-                subtitle="确认提示词、输出尺寸与可用账号后，点击左下角「开始文生图」"
-                className="min-h-full w-full flex-1"
+      <div ref={scrollRef} className="flex min-h-0 flex-1 flex-col overflow-y-auto p-3">
+        {preview ? (
+          <figure data-testid="wb-source-preview" className="flex min-h-0 flex-1 flex-col gap-2">
+            <div className="relative min-h-0 flex-1 overflow-hidden rounded-[10px] bg-sunken">
+              <SourcePreviewImage
+                key={preview.fileUrl}
+                src={preview.fileUrl}
+                alt={preview.name || `素材 ${preview.index + 1}`}
               />
-            ) : (
-              <EmptyNotice
-                icon="sparkles"
-                title="暂无文生图结果"
-                subtitle="在左侧输入提示词（每行一条）或导入 TXT，再点击「开始文生图」"
-                className="min-h-full w-full flex-1"
-                action={
-                  <Button
-                    text="导入 TXT"
-                    size="small"
-                    icon="upload"
-                    variant="outline"
-                    onClick={() => fireIpc(() => Workbench.pickPromptTextFile())}
+            </div>
+            <figcaption className="flex min-w-0 items-center gap-2 text-xs text-muted">
+              <span className="min-w-0 flex-1 truncate select-text" title={preview.name}>
+                {preview.name}
+              </span>
+              {stagedSources.length > 1 && wb.sourcesTotal <= stagedSources.length && (
+                <>
+                  <IconButton
+                    icon="chevron-left"
+                    size="xs"
+                    variant="ghost"
+                    aria-label="上一张素材"
+                    disabled={preview.index === 0}
+                    onClick={() => fireIpc(() => Workbench.selectWorkbenchSource(preview.index - 1))}
                   />
-                }
-              />
-            )
-          ) : stagedSources.length > 0 ? (
-            wb.mode === "wash" &&
-            wb.washedCount > 0 &&
-            wb.washedCount >= (wb.sourcesTotal || stagedSources.length) ? (
-              <EmptyNotice
-                icon="sparkles"
-                title="当前素材已全部洗完"
-                subtitle="结果列表为空，可移除已洗素材或导入新图片继续洗图"
-                className="min-h-full w-full flex-1"
-                action={
-                  <div className="flex items-center gap-2">
-                    {!wb.running ? (
-                      <Button
-                        data-testid="wb-empty-clear-washed-btn"
-                        text="移除已洗素材"
-                        size="small"
-                        icon="trash"
-                        variant="outline"
-                        onClick={() => fireIpc(() => Workbench.clearWashedWorkbenchSources())}
-                      />
-                    ) : null}
+                  <span className="tnum">
+                    {preview.index + 1} / {stagedSources.length}
+                  </span>
+                  <IconButton
+                    icon="chevron-right"
+                    size="xs"
+                    variant="ghost"
+                    aria-label="下一张素材"
+                    disabled={preview.index >= stagedSources.length - 1}
+                    onClick={() => fireIpc(() => Workbench.selectWorkbenchSource(preview.index + 1))}
+                  />
+                </>
+              )}
+            </figcaption>
+          </figure>
+        ) : outsidePreview ? (
+          <EmptyNotice
+            className="min-h-full flex-1"
+            title="已选图片在完整素材列表中"
+            action={<Button text="查看全部素材" variant="outline" size="small" onClick={() => fireIpc(() => Workbench.setGalleryOpen(true))} />}
+          />
+        ) : !hasPipelineWork ? (
+          <EmptyNotice
+            className="min-h-full w-full flex-1"
+            title={
+              allWashed
+                ? "当前素材已全部洗完"
+                : textOnly
+                  ? wb.plannedTasks > 0
+                    ? wb.canStart ? "任务已就绪" : "图片将在生成后显示"
+                    : wb.mode === "fission"
+                      ? "输入主题后可生成多组裂变图"
+                      : "输入提示词后即可生成图片"
+                  : wb.mode === "free"
+                    ? "添加参考图后可预览原图"
+                    : "拖入图片或文件夹预览原图"
+            }
+            action={
+              !textOnly && (
+                <div className="flex items-center gap-2">
+                  {allWashed && !wb.running && (
                     <Button
-                      text="选择图片"
+                      data-testid="wb-empty-clear-washed-btn"
+                      text="移除已洗素材"
                       size="small"
-                      icon="plus"
-                      variant="outline"
-                      onClick={() =>
-                        void invokeIpc(() => Workbench.pickWorkbenchFiles(), {
-                          after: () => refreshWorkbench(),
-                          toastOnError: true,
-                        })
-                      }
+                      variant="ghost"
+                      onClick={() => fireIpc(() => Workbench.clearWashedWorkbenchSources())}
                     />
-                  </div>
-                }
-              />
-            ) : (
-              <EmptyNotice
-                icon="sparkles"
-                title={
-                  wb.mode === "free" && wb.batchMode === 1
-                    ? `已导入 ${wb.sourcesTotal || stagedSources.length} 张参考图，等待开始`
-                    : `已导入 ${wb.sourcesTotal || stagedSources.length} 张素材，等待开始`
-                }
-                subtitle={
-                  wb.mode === "free" && wb.batchMode === 1
-                    ? "确认改图描述、输出尺寸与可用账号后，点击左下角「开始图生图」"
-                    : "确认左侧参数与可用账号后，点击左下角开始按钮"
-                }
-                className="min-h-full w-full flex-1"
-              />
-            )
-          ) : (
-            <EmptyNotice
-              icon="sparkles"
-              title={wb.mode === "free" && wb.batchMode === 1 ? "暂无图生图结果" : "暂无生成结果"}
-              subtitle={
-                wb.mode === "free" && wb.batchMode === 1
-                  ? "在左侧添加或拖入参考图并填写改图要求，再点击「开始图生图」"
-                  : "在左侧配置提示词与参考图后，点击左下角开始按钮"
-              }
-              className="min-h-full w-full flex-1"
-              action={
-                <Button
-                  text={wb.mode === "free" && wb.batchMode === 1 ? "选择参考图" : "选择图片"}
-                  size="small"
-                  icon="plus"
-                  variant="outline"
-                  onClick={() =>
-                    void invokeIpc(() => Workbench.pickWorkbenchFiles(), {
-                      after: () => refreshWorkbench(),
-                      toastOnError: true,
-                    })
-                  }
-                />
-              }
-            />
-          )
+                  )}
+                  <Button
+                    text={wb.mode === "free" ? "选择参考图" : "选择图片"}
+                    size="small"
+                    icon="plus"
+                    variant="outline"
+                    onClick={() =>
+                      void invokeIpc(() => Workbench.pickWorkbenchFiles(), {
+                        after: () => refreshWorkbench(),
+                        toastOnError: true,
+                      })
+                    }
+                  />
+                </div>
+              )
+            }
+          />
         ) : (
-          <div className="flex flex-col gap-3">
+          <div className="flex flex-col gap-4">
             {/* Queued items before a run (hidden in wash mode) */}
             {showPendingQueueCard ? (
-              <BentoCard
-                data-testid="wb-pending-queue"
-                compact
-                className="rounded-[14px] shadow-none"
-              >
+              <section data-testid="wb-pending-queue">
                 <div className="flex flex-col gap-2.5">
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
-                      <span className="size-2 shrink-0 rounded-full bg-subtle" />
                       <span className="tnum text-[13px] font-semibold text-ink">
                         {`排队中 (${pendingTiles.length})`}
                       </span>
@@ -512,48 +542,41 @@ export function ResultGrid({ wb: propWb, starting = false }: { wb?: WorkbenchSta
                     ))}
                   </div>
                 </div>
-              </BentoCard>
+              </section>
             ) : null}
 
             {/* Live result slots and completed gallery */}
             {waitingForQueue || liveSlots.length > 0 || showWashLiveSummary || doneTiles.length > 0 ? (
-              <BentoCard compact className="rounded-[14px] shadow-none">
+              <section>
                 <div className="flex flex-col gap-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <span className="relative inline-flex size-2 shrink-0 items-center justify-center">
-                        {liveSlots.length > 0 || waitingForQueue ? (
-                          <span
-                            aria-hidden="true"
-                            className="animate-tulai-live-ring absolute inset-0 rounded-full bg-status-ok"
-                          />
-                        ) : null}
-                        <span
-                          className={cn(
-                            "relative size-2 rounded-full",
-                            isWash && !liveRun && doneTiles.length === 0
-                              ? "bg-subtle"
-                              : "bg-status-ok",
+                    <div
+                      role="status"
+                      data-testid="wb-results-status-summary"
+                      className="tnum flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-medium"
+                    >
+                      {liveSlots.length > 0 || waitingForQueue || (isWash && liveRun) ? (
+                        <>
+                          <span className={activeTiles.length > 0 ? "text-accent" : "text-muted"}>
+                            进行中 ({activeTiles.length})
+                          </span>{" "}
+                          <span className="text-muted">
+                            排队 ({isWash || queuedForRun ? pendingTiles.length : 0})
+                          </span>{" "}
+                          <span>已完成 ({doneTiles.length})</span>
+                        </>
+                      ) : (
+                        <>
+                          {isWash && pendingTiles.length > 0 && (
+                            <span className="text-muted">排队 ({pendingTiles.length}) </span>
                           )}
-                        />
-                      </span>
-                      <span
-                        data-testid="wb-results-status-summary"
-                        className={cn(
-                          "tnum text-[13px] font-semibold",
-                          isWash && !liveRun && doneTiles.length === 0
-                            ? "text-muted"
-                            : "text-status-ok",
-                        )}
-                      >
-                        {liveSlots.length > 0 || waitingForQueue || (isWash && liveRun)
-                          ? `进行中 (${activeTiles.length}) · 排队 (${isWash || queuedForRun ? pendingTiles.length : 0}) · 已完成 (${doneTiles.length})`
-                          : isWash && pendingTiles.length > 0
-                            ? `排队 (${pendingTiles.length}) · 已完成 (${doneTiles.length} 张)`
-                            : wb.doneTasks > 0 && wb.doneTasks !== doneTiles.length
+                          <span>
+                            {wb.doneTasks > 0 && wb.doneTasks !== doneTiles.length
                               ? `已完成 (${doneTiles.length} 张 / ${wb.doneTasks} 任务)`
                               : `已完成 (${doneTiles.length} 张)`}
-                      </span>
+                          </span>
+                        </>
+                      )}
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5">
                       {slots.length > 0 ? (
@@ -582,33 +605,33 @@ export function ResultGrid({ wb: propWb, starting = false }: { wb?: WorkbenchSta
                           }}
                         />
                       ) : null}
-                      {doneTiles.length > 0 && <Button
-                        text={showDone ? "收起已完成" : "展开已完成"}
-                        size="small"
-                        variant="ghost"
-                        onClick={() => {
-                          const collapse = showDone;
-                          setDoneCollapsed(collapse);
-                          fireIpc(() => Workbench.setResultsDoneOpen(!collapse));
-                        }}
-                      />}
+                      {doneTiles.length > 0 && (
+                        <Button
+                          text={showDone ? "收起已完成" : "展开已完成"}
+                          size="small"
+                          variant="ghost"
+                          onClick={() => {
+                            const collapse = showDone;
+                            setDoneCollapsed(collapse);
+                            fireIpc(() => Workbench.setResultsDoneOpen(!collapse));
+                          }}
+                        />
+                      )}
                     </div>
                   </div>
 
                   {showDone && selectableDoneIndices.length > 0 && (selectMode || selectedDone.length > 0) ? (
-                    <div className="animate-tulai-banner-in flex flex-wrap items-center justify-between gap-2 rounded-[12px] border border-accent-border bg-accent-soft px-3 py-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-[12px] border border-accent-border bg-accent-soft px-3 py-2">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="tnum text-xs font-medium text-accent">
                           {`已选 ${selectedDone.length} 张成图`}
                         </span>
-                        <span className="text-[11px] text-muted">
-                          Shift+点击可连续范围选择
-                        </span>
+                        <span className="text-[11px] text-muted">Shift+点击可连续范围选择</span>
                       </div>
                       <div className="flex items-center gap-1.5">
                         <Button
                           data-testid="batch-rewash-btn"
-                          text={`放回待洗 · 二次洗 (${selectedDone.length})`}
+                          text={`放回待洗 (${selectedDone.length})`}
                           size="small"
                           icon="rotate-ccw"
                           variant="primary"
@@ -628,48 +651,92 @@ export function ResultGrid({ wb: propWb, starting = false }: { wb?: WorkbenchSta
                           variant="outline"
                           onClick={() => setSelectedDone(selectableDoneIndices)}
                         />
-                        <Button
-                          text="取消"
-                          size="small"
-                          variant="ghost"
-                          onClick={exitSelectMode}
-                        />
+                        <Button text="取消" size="small" variant="ghost" onClick={exitSelectMode} />
                       </div>
                     </div>
                   ) : null}
 
                   {slots.length > 0 || waitingForQueue ? (
-                    <div className="flex flex-col gap-2.5">
-                      <div style={density === "md" ? DONE_GRID_MD_STYLE : DONE_GRID_SM_STYLE}>
-                        {waitingForQueue ? (
-                          <DotMatrixImageBox
-                            data-testid="wb-starting-animation"
-                            status="loading"
-                            statusText="正在准备任务…"
-                            showStatusLine
-                            boxClassName="aspect-square"
-                          />
-                        ) : null}
-                        {slots.slice(0, doneLimit).map(({ tile, kind, key }) => {
-                          const arrival = arrivalMetaRef.current.get(tileIdentity(tile));
-                          return (
-                            <ResultTileCard
-                              key={key}
-                              tile={tile}
-                              kind={kind}
-                              activePlatform={activePlatform}
-                              running={Boolean(wb.running)}
-                              mode={wb.mode || "wash"}
-                              batchMode={wb.batchMode ?? 0}
-                              selectMode={selectMode}
-                              selected={selectedSet.has(tile.taskIndex)}
-                              initialSettled={arrival ? arrival.initialSettled : true}
-                              staggerDelayMs={arrival ? arrival.staggerDelayMs : 0}
-                              onToggleSelect={toggleDoneSelect}
+                    <div ref={gridContainerRef} className="flex flex-col gap-2.5">
+                      {useVirtualizedGrid ? (
+                        <div
+                          className="relative w-full"
+                          style={{ height: `${rowVirtualizer.getTotalSize()}px` }}
+                        >
+                          {rowVirtualizer.getVirtualItems().map((vRow) => {
+                            const startIdx = vRow.index * cols;
+                            const rowSlots = visibleSlots.slice(startIdx, startIdx + cols);
+                            return (
+                              <div
+                                key={vRow.key}
+                                data-index={vRow.index}
+                                ref={rowVirtualizer.measureElement}
+                                style={{
+                                  position: "absolute",
+                                  top: 0,
+                                  left: 0,
+                                  width: "100%",
+                                  transform: `translateY(${vRow.start}px)`,
+                                  display: "grid",
+                                  gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`,
+                                  gap: gapPx,
+                                }}
+                              >
+                                {rowSlots.map(({ tile, kind, key }) => {
+                                  const arrival = arrivalMetaRef.current.get(tileIdentity(tile));
+                                  return (
+                                    <ResultTileCard
+                                      key={key}
+                                      tile={tile}
+                                      kind={kind}
+                                      activePlatform={activePlatform}
+                                      running={Boolean(wb.running)}
+                                      mode={wb.mode || "wash"}
+                                      batchMode={wb.batchMode ?? 0}
+                                      selectMode={selectMode}
+                                      selected={selectedSet.has(tile.taskIndex)}
+                                      initialSettled={arrival ? arrival.initialSettled : true}
+                                      staggerDelayMs={arrival ? arrival.staggerDelayMs : 0}
+                                      onToggleSelect={toggleDoneSelect}
+                                    />
+                                  );
+                                })}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      ) : (
+                        <div style={density === "md" ? DONE_GRID_MD_STYLE : DONE_GRID_SM_STYLE}>
+                          {waitingForQueue ? (
+                            <DotMatrixImageBox
+                              data-testid="wb-starting-animation"
+                              status="loading"
+                              statusText="正在准备任务…"
+                              showStatusLine
+                              boxClassName="aspect-square"
                             />
-                          );
-                        })}
-                      </div>
+                          ) : null}
+                          {visibleSlots.map(({ tile, kind, key }) => {
+                            const arrival = arrivalMetaRef.current.get(tileIdentity(tile));
+                            return (
+                              <ResultTileCard
+                                key={key}
+                                tile={tile}
+                                kind={kind}
+                                activePlatform={activePlatform}
+                                running={Boolean(wb.running)}
+                                mode={wb.mode || "wash"}
+                                batchMode={wb.batchMode ?? 0}
+                                selectMode={selectMode}
+                                selected={selectedSet.has(tile.taskIndex)}
+                                initialSettled={arrival ? arrival.initialSettled : true}
+                                staggerDelayMs={arrival ? arrival.staggerDelayMs : 0}
+                                onToggleSelect={toggleDoneSelect}
+                              />
+                            );
+                          })}
+                        </div>
+                      )}
                       {slots.length > doneLimit ? (
                         <div className="flex items-center gap-2 pt-1">
                           <Button
@@ -689,15 +756,14 @@ export function ResultGrid({ wb: propWb, starting = false }: { wb?: WorkbenchSta
                     </div>
                   ) : null}
                 </div>
-              </BentoCard>
+              </section>
             ) : null}
             {/* Issues / Needs Attention */}
             {issueTiles.length > 0 ? (
-              <BentoCard compact className="rounded-[14px] shadow-none">
+              <section>
                 <div className="flex flex-col gap-2.5">
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
-                      <span className="size-2 shrink-0 rounded-full bg-status-warn" />
                       <span className="tnum text-[13px] font-semibold text-status-warn">
                         {`需处理 (${issueTiles.length})`}
                       </span>
@@ -726,7 +792,7 @@ export function ResultGrid({ wb: propWb, starting = false }: { wb?: WorkbenchSta
                     ))}
                   </div>
                 </div>
-              </BentoCard>
+              </section>
             ) : null}
           </div>
         )}

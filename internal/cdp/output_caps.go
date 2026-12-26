@@ -3,6 +3,7 @@ package cdp
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -11,8 +12,12 @@ import (
 	"github.com/xxww0098/tulai/internal/store"
 )
 
+// ErrDoubaoWorkMode 表示本次探测已等完入口加载，继续轮询同一身份无法同步规格。
+var ErrDoubaoWorkMode = errors.New("「豆包工作」未找到生图入口，请切换到支持生图的个人账号")
+
 type rawOutputCapsProbe struct {
 	OK                bool     `json:"ok"`
+	Code              string   `json:"code,omitempty"`
 	Error             string   `json:"error,omitempty"`
 	Platform          string   `json:"platform,omitempty"`
 	Model             string   `json:"model,omitempty"`
@@ -409,6 +414,7 @@ const geminiOutputCapsProbeJS = `(async () => {
 	};
 	const press = async (el) => {
 		if (!el || !el.isConnected) return false;
+		if (window.tulaiGeminiClick && window.tulaiClick) return window.tulaiGeminiClick(el);
 		if (typeof window.tulaiClick === 'function') {
 			try { if (await window.tulaiClick(el)) return true; } catch (e) {}
 		}
@@ -449,26 +455,36 @@ const geminiOutputCapsProbeJS = `(async () => {
 		if (!all.length) return null;
 		return all.find((el) => iconNameOf(el) === 'aspect_ratio' || el.getAttribute('aria-haspopup')) || all[0];
 	};
+	const itemSelector = '[role="menuitem"],[role="menuitemradio"],[role="menuitemcheckbox"],[role="option"],button,.mat-mdc-menu-item';
 	const findMenu = () => {
 		return Array.from(document.querySelectorAll('.cdk-overlay-container [role="menu"],.cdk-overlay-container [role="listbox"],.cdk-overlay-container .mat-mdc-menu-panel,[role="menu"],[role="listbox"]')).find((m) => {
 			if (m.getAttribute('data-state') === 'closed' || !visible(m)) return false;
-			const txt = norm(m.innerText || m.textContent);
-			const matches = txt.match(/\b\d+:\d+\b/g) || [];
-			return matches.length >= 2;
+			const ratios = Array.from(m.querySelectorAll(itemSelector)).filter(visible).map(ratioOf);
+			return new Set(ratios.filter((r) => r && r !== 'default')).size >= 2;
 		}) || null;
 	};
-	const closeMenu = async (ctrl) => {
-		if (!findMenu()) return;
-		try { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); } catch (e) {}
-		for (let i = 0; i < 6 && findMenu(); i++) await sleep(25);
-		if (findMenu() && ctrl && visible(ctrl)) {
-			try { await press(ctrl); } catch (e) {}
-			await sleep(40);
+	const closeMenu = async (menu) => {
+		// Gemini 将键盘事件绑定在菜单内。直接发给 document 不会经过菜单，
+		// 此时浮层仍会遮住下一次上传或发送的点击位置。
+		const target = menu.contains(document.activeElement) ? document.activeElement : menu;
+		target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true, cancelable: true }));
+		for (let i = 0; i < 16 && findMenu(); i++) await sleep(25);
+		if (findMenu() === menu) {
+			const pane = menu.closest('.cdk-overlay-pane');
+			const backdrop = pane?.parentElement?.previousElementSibling;
+			if (backdrop?.matches('.cdk-overlay-backdrop')) backdrop.click();
+			for (let i = 0; i < 16 && findMenu(); i++) await sleep(25);
 		}
+		return !findMenu();
 	};
 	const deadline = Date.now() + 7000;
+	const focusEditor = () => {
+		const ed = composerScope().querySelector('rich-textarea .ql-editor[contenteditable="true"],textarea');
+		if (shown(ed) && document.activeElement !== ed) ed.focus({ preventScroll: true });
+	};
+	focusEditor();
 	let ctrl = findCtrl(false);
-	if (!ctrl) {
+	if (!ctrl && !composerScope().querySelector('input-companion mat-icon[fonticon="aspect_ratio"],.toolbox-drawer-item-deselect-button mat-icon[fonticon="image_create"]')) {
 		const findCreateImg = (root) => {
 			return Array.from((root || document).querySelectorAll('[role="menuitem"],[role="menuitemradio"],[role="menuitemcheckbox"],[role="option"],button,.mat-mdc-menu-item')).find((el) => {
 				if (!visible(el)) return false;
@@ -485,7 +501,7 @@ const geminiOutputCapsProbeJS = `(async () => {
 				const txt = cleanText(el);
 				const lbl = norm(el.getAttribute('aria-label') || '');
 				const ic = iconNameOf(el);
-				return ic === 'page_info' || ic === 'tune' || /^(?:工具|Tools)$/i.test(txt) || /^(?:工具|Tools)$/i.test(lbl);
+				return ic === 'page_info' || ic === 'tune' || /^(?:工具|Tools)$/i.test(txt) || /^(?:工具|Tools|上传和工具|Upload & tools)$/i.test(lbl);
 			});
 			if (toolsBtn) {
 				await press(toolsBtn);
@@ -497,15 +513,13 @@ const geminiOutputCapsProbeJS = `(async () => {
 				}
 			}
 		}
-		if (direct) {
-			await press(direct);
-			const modeUntil = Math.min(deadline, Date.now() + 2500);
-			while (!ctrl && Date.now() < modeUntil) {
-				ctrl = findCtrl(false);
-				if (ctrl) break;
-				await sleep(40);
-			}
-		}
+		if (direct) await press(direct);
+	}
+	const modeUntil = Math.min(deadline, Date.now() + 3000);
+	while (!ctrl && Date.now() < modeUntil) {
+		focusEditor();
+		ctrl = findCtrl(true);
+		if (!ctrl) await sleep(40);
 	}
 	if (!ctrl) return { ok: false, error: '未找到 Gemini 宽高比入口' };
 	const curRaw = ratioOf(ctrl);
@@ -530,7 +544,7 @@ const geminiOutputCapsProbeJS = `(async () => {
 	}
 	if (!menu) return { ok: false, error: 'Gemini 宽高比菜单未出现' };
 	await sleep(30);
-	const rawItems = Array.from(menu.querySelectorAll('[role="menuitem"],[role="menuitemradio"],[role="menuitemcheckbox"],[role="option"],button,.mat-mdc-menu-item')).filter(visible);
+	const rawItems = Array.from(menu.querySelectorAll(itemSelector)).filter(visible);
 	let autoValue = '';
 	let autoLabel = '默认比例';
 	const ratios = [];
@@ -542,13 +556,13 @@ const geminiOutputCapsProbeJS = `(async () => {
 			autoLabel = txt;
 			continue;
 		}
-		const m = /\b(\d+:\d+)\b/.exec(txt);
-		if (m && !seen[m[1]]) {
-			seen[m[1]] = true;
-			ratios.push(m[1]);
+		const ratio = ratioOf(el);
+		if (ratio && ratio !== 'default' && !seen[ratio]) {
+			seen[ratio] = true;
+			ratios.push(ratio);
 		}
 	}
-	if (opened) await closeMenu(findCtrl(true) || ctrl);
+	if (opened && !await closeMenu(menu)) return { ok: false, error: 'Gemini 宽高比菜单未收起' };
 	if (!ratios.length) return { ok: false, error: 'Gemini 宽高比菜单未读取到比例项' };
 	return {
 		ok: true,
@@ -616,7 +630,6 @@ const jimengOutputCapsProbeJS = `(async () => {
 			return true;
 		} catch (e) { return false; }
 	};
-	const findGen = () => document.querySelector('[data-testid="dreamina.generator"]');
 	const isToolbarPopup = (el) => {
 		if (!shown(el)) return false;
 		const cls = classStr(el);
@@ -837,6 +850,9 @@ func pickPlatformTarget(list []sliderTarget, platform string) (string, bool) {
 
 func normalizeRawOutputCaps(platform string, raw rawOutputCapsProbe, now time.Time) (store.ProviderOutputCaps, error) {
 	if !raw.OK {
+		if platform == "豆包" && raw.Code == "E_DOUBAO_WORK_MODE" {
+			return store.ProviderOutputCaps{}, ErrDoubaoWorkMode
+		}
 		if strings.TrimSpace(raw.Error) != "" {
 			return store.ProviderOutputCaps{}, fmt.Errorf("%s", strings.TrimSpace(raw.Error))
 		}

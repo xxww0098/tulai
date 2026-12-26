@@ -1,25 +1,26 @@
 package ui
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
-	"image/jpeg"
+	"image"
 	"math"
 	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/xxww0098/tulai/internal/imageedit"
 	"github.com/xxww0098/tulai/internal/logging"
 )
 
-// 图片编辑页的设置项。配方、比例和尺寸都放在配置库里。
+// 批处理页的设置项。配方、比例和尺寸都放在配置库里。
 const (
+	editKeySave     = "imageedit_save"
 	editKeyOptions  = "imageedit_options"
 	editKeyEnabled  = "imageedit_enabled"
 	editKeyExpanded = "imageedit_expanded"
@@ -44,11 +45,12 @@ type editFeatureSet struct {
 
 // editFile 是胶片条里的一张图。
 type editFile struct {
-	Path   string
-	Name   string
-	Status string // pending / ok / failed
-	Err    string
-	Output string
+	sequence int // original position within the last export, retained for retries
+	Path     string
+	Name     string
+	Status   string // pending / ok / failed
+	Err      string
+	Output   string
 }
 
 // editRecipe 是「我的配方」里的一个。
@@ -84,8 +86,31 @@ type editChip struct {
 	Label string
 }
 
-// imageEditState 是图片编辑页的全部状态。
+type editDecodedCache struct {
+	path        string
+	mtime       int64
+	size        int64
+	format      string
+	decoded     *image.NRGBA
+	previewSide int
+	previewBase *image.NRGBA
+}
+
+// imageEditState 是批处理页的全部状态。
 type imageEditState struct {
+	undo, redo    []editSnapshot
+	lastChange    string
+	lastChangeAt  time.Time
+	save          EditSaveDTO
+	lastDir       string
+	lastSubfolder string
+	previewError  string
+	layerAspects  []float64
+	commerce      editCommerceState
+
+	previewCacheMu sync.Mutex
+	previewCache   *editDecodedCache
+
 	files    []*editFile
 	selected int
 
@@ -117,7 +142,8 @@ type imageEditState struct {
 	fBrightness, fContrast, fSaturation, fBlur float64
 
 	running         bool
-	runCancel       chan struct{} // 关掉它让批次在下一张之前停下
+	runCancel       context.CancelFunc
+	runDone         chan struct{}
 	runLock         bool
 	progressDone    int
 	progressTotal   int
@@ -160,6 +186,8 @@ type imageEditState struct {
 	previewGen     int
 	previewPending bool
 	previewTimer   *time.Timer
+	previewCancel  context.CancelFunc
+	renderMu       sync.Mutex
 
 	baseW    float32
 	baseH    float32
@@ -177,6 +205,7 @@ func (s *imageEditState) selectedFile() *editFile {
 // editResizeLabels 是「修改方式」四档在摘要里的叫法。
 var editResizeLabels = map[string]string{
 	"inside":  "等比缩放",
+	"cover":   "裁剪",
 	"fill":    "拉伸",
 	"contain": "纯色背景",
 }
@@ -221,6 +250,7 @@ var editRatioPresets = []struct {
 // ---- 设置 ----
 
 func (a *App) loadImageEditSettings() {
+	a.loadEditHistory()
 	s := a.store
 	st := &a.edit
 	st.enabled = editFeatureSet{}
@@ -249,6 +279,10 @@ func (a *App) loadImageEditSettings() {
 	}
 	st.uniformCrop = s.Get(editKeyUniform) != "0"
 	st.outDir = strings.TrimSpace(s.Get(editKeyOutDir))
+	_ = json.Unmarshal([]byte(s.Get(editKeySave)), &st.save)
+	if st.save.Mode == "overwrite" {
+		st.save.Mode = "copy"
+	}
 	st.suffix = s.Get(editKeySuffix)
 	if raw := strings.TrimSpace(s.Get(editKeyRecipes)); raw != "" {
 		_ = json.Unmarshal([]byte(raw), &st.recipes)
@@ -260,7 +294,7 @@ func (a *App) loadImageEditSettings() {
 		_ = json.Unmarshal([]byte(raw), &st.sizes)
 	}
 	st.mode = editModeFromOptions(st.opts)
-	if st.opts.CropWidth > 0 || st.opts.CropHeight > 0 {
+	if st.opts.ResizeMode != "cover" && (st.opts.CropWidth > 0 || st.opts.CropHeight > 0) {
 		st.dimW, st.dimH = st.opts.CropWidth, st.opts.CropHeight
 	} else {
 		st.dimW, st.dimH = st.opts.ResizeWidth, st.opts.ResizeHeight
@@ -294,21 +328,23 @@ func (a *App) saveImageEditSettings() {
 	if a.store == nil {
 		return
 	}
-	s := a.store
 	st := &a.edit
-	s.Set(editKeyOptions, editJSON(st.opts))
-	s.Set(editKeyEnabled, editJSON(st.enabled))
-	s.Set(editKeyExpanded, editJSON(st.expanded))
-	s.Set(editKeyOutDir, strings.TrimSpace(st.outDir))
-	s.Set(editKeySuffix, st.suffix)
-	s.Set(editKeyRecipes, editJSON(st.recipes))
-	s.Set(editKeyRatios, editJSON(st.ratios))
-	s.Set(editKeySizes, editJSON(st.sizes))
+	uniform := "0"
 	if st.uniformCrop {
-		s.Set(editKeyUniform, "1")
-	} else {
-		s.Set(editKeyUniform, "0")
+		uniform = "1"
 	}
+	_ = a.store.SetMany(map[string]string{
+		editKeySave:     editJSON(st.save),
+		editKeyOptions:  editJSON(st.opts),
+		editKeyEnabled:  editJSON(st.enabled),
+		editKeyExpanded: editJSON(st.expanded),
+		editKeyOutDir:   strings.TrimSpace(st.outDir),
+		editKeySuffix:   st.suffix,
+		editKeyRecipes:  editJSON(st.recipes),
+		editKeyRatios:   editJSON(st.ratios),
+		editKeySizes:    editJSON(st.sizes),
+		editKeyUniform:  uniform,
+	})
 }
 
 func editJSON(v any) string {
@@ -366,7 +402,7 @@ func editEnabledFromOptions(o imageedit.Options) editFeatureSet {
 
 func editModeFromOptions(o imageedit.Options) string {
 	switch {
-	case strings.TrimSpace(o.CropRatio) != "" || o.CropWidth > 0 || o.CropHeight > 0:
+	case o.ResizeMode == "cover" || strings.TrimSpace(o.CropRatio) != "" || o.CropWidth > 0 || o.CropHeight > 0:
 		return "crop"
 	case o.ResizeMode == "contain":
 		return "pad"
@@ -390,6 +426,7 @@ func (a *App) editEffOptions() imageedit.Options {
 	if !st.enabled.Crop {
 		o.CropWidth, o.CropHeight, o.CropRatio = 0, 0, ""
 		o.CropLeft, o.CropTop = nil, nil
+		o.CropRefWidth, o.CropRefHeight = 0, 0
 		o.ResizeWidth, o.ResizeHeight, o.ResizeMode = 0, 0, ""
 		o.Rotate, o.FlipHorizontal, o.FlipVertical = 0, false, false
 	}
@@ -427,6 +464,7 @@ func (a *App) editOptionsFor(path string) imageedit.Options {
 	}
 	// 只覆盖这一张图真正设过的字段，其余沿用公共配置。
 	if ov.CropWidth > 0 {
+		o.CropRefWidth, o.CropRefHeight = ov.CropRefWidth, ov.CropRefHeight
 		o.CropWidth = ov.CropWidth
 	}
 	if ov.CropHeight > 0 {
@@ -447,7 +485,7 @@ func (a *App) editOptionsFor(path string) imageedit.Options {
 // editChips 由生效选项推导页头的功能标签。
 func (a *App) editChips() []editChip {
 	o := a.editEffOptions()
-	var out []editChip
+	out := editToolChips(o.Tools)
 	if o.Format != "" && o.Format != "original" {
 		out = append(out, editChip{"format", "格式·" + strings.ToUpper(o.Format)})
 	} else if o.JPEGQuality > 0 {
@@ -463,6 +501,8 @@ func (a *App) editChips() []editChip {
 		switch o.ResizeMode {
 		case "contain":
 			mode = "纯色背景"
+		case "cover":
+			mode = "裁剪"
 		case "fill":
 			mode = "拉伸"
 		}
@@ -610,6 +650,7 @@ func (a *App) editToggleExpanded(id string) {
 func (a *App) editClearAll() {
 	st := &a.edit
 	st.opts = imageedit.Options{}
+	st.notice = ""
 	st.enabled = editFeatureSet{}
 	st.fileOps = map[string]imageedit.Options{}
 	st.dimW, st.dimH = 0, 0
@@ -620,15 +661,32 @@ func (a *App) editClearAll() {
 }
 
 func (a *App) editResetFeature(id string) {
-	a.editSetFeature(id, false)
+	a.editEnsureMaps()
+	if id == "format" || id == "crop" || id == "adjust" {
+		a.editSetFeature(id, false)
+	}
 	st := &a.edit
+	st.notice = ""
+	st.opts.Tools = st.opts.Tools.Without(id)
 	switch id {
+	case "conversion":
+		st.opts.Format = ""
+	case "compress":
+		st.opts.JPEGQuality = 0
+		st.quality = ""
+	case "light":
+		st.opts.Brightness, st.opts.Contrast = 0, 0
+	case "color":
+		st.opts.Saturation = 0
+	case "detail":
+		st.opts.Blur, st.opts.Sharpen, st.opts.Grayscale = 0, false, false
 	case "format":
 		st.opts.Format = ""
 		st.opts.JPEGQuality = 0
 	case "crop":
 		st.opts.CropWidth, st.opts.CropHeight, st.opts.CropRatio = 0, 0, ""
 		st.opts.CropLeft, st.opts.CropTop = nil, nil
+		st.opts.CropRefWidth, st.opts.CropRefHeight = 0, 0
 		st.opts.ResizeWidth, st.opts.ResizeHeight, st.opts.ResizeMode = 0, 0, ""
 		st.opts.Rotate, st.opts.FlipHorizontal, st.opts.FlipVertical = 0, false, false
 		st.fileOps = map[string]imageedit.Options{}
@@ -646,19 +704,29 @@ func (a *App) editResetFeature(id string) {
 func (a *App) editApplyDims(mode string, w, h int, ratio string) {
 	st := &a.edit
 	a.editMarkUsed("crop")
+	if mode != st.mode || (ratio != "" && ratio != st.opts.CropRatio) {
+		st.fileOps = map[string]imageedit.Options{}
+	}
 	st.mode = mode
 	st.dimW, st.dimH = w, h
 	st.dimWText, st.dimHText = editDimText(w), editDimText(h)
 	st.opts.CropWidth, st.opts.CropHeight, st.opts.CropRatio = 0, 0, ""
+	st.opts.CropLeft, st.opts.CropTop = nil, nil
+	st.opts.CropRefWidth, st.opts.CropRefHeight = 0, 0
 	st.opts.ResizeWidth, st.opts.ResizeHeight, st.opts.ResizeMode = 0, 0, ""
+	st.opts.ResizeUpscale = false
 	switch mode {
 	case "crop":
 		if ratio != "" {
 			st.opts.CropRatio = ratio
 		} else {
-			st.opts.CropWidth, st.opts.CropHeight = w, h
+			if w > 0 || h > 0 {
+				st.opts.ResizeWidth, st.opts.ResizeHeight = w, h
+				st.opts.ResizeMode = "cover"
+			}
 		}
 	case "pad":
+		st.opts.ResizeUpscale = true
 		st.opts.ResizeMode = "contain"
 		st.opts.ResizeWidth, st.opts.ResizeHeight = w, h
 	case "stretch":
@@ -672,7 +740,8 @@ func (a *App) editApplyDims(mode string, w, h int, ratio string) {
 
 func (a *App) editPickRatio(ratio string) {
 	if a.edit.opts.CropRatio == ratio {
-		a.edit.opts.CropRatio = ""
+		a.editApplyDims("crop", 0, 0, "")
+		a.edit.fileOps = map[string]imageedit.Options{}
 		return
 	}
 	a.editApplyDims("crop", 0, 0, ratio)
@@ -754,7 +823,7 @@ func (a *App) editApplyRecipe(i int) {
 	st.expanded = editDefaultExpanded(st.enabled)
 	st.fileOps = map[string]imageedit.Options{}
 	st.mode = editModeFromOptions(st.opts)
-	if st.opts.CropWidth > 0 || st.opts.CropHeight > 0 {
+	if st.opts.ResizeMode != "cover" && (st.opts.CropWidth > 0 || st.opts.CropHeight > 0) {
 		st.dimW, st.dimH = st.opts.CropWidth, st.opts.CropHeight
 	} else {
 		st.dimW, st.dimH = st.opts.ResizeWidth, st.opts.ResizeHeight
@@ -776,6 +845,9 @@ func (a *App) editDeleteRecipe(i int) {
 // ---- 裁切框 ----
 
 func (a *App) editCropAspect() float64 {
+	if o := a.edit.opts; o.ResizeMode == "cover" && o.ResizeWidth > 0 && o.ResizeHeight > 0 {
+		return float64(o.ResizeWidth) / float64(o.ResizeHeight)
+	}
 	parts := strings.Split(a.edit.opts.CropRatio, ":")
 	if len(parts) != 2 {
 		return 0
@@ -791,19 +863,14 @@ func (a *App) editCropAspect() float64 {
 func (a *App) editCropBoxFor(path string) (editCropBox, bool) {
 	st := &a.edit
 	o := a.editOptionsFor(path)
-	w, h := o.CropWidth, o.CropHeight
-	if w <= 0 || h <= 0 || st.srcW <= 0 || st.srcH <= 0 {
+	if st.srcW <= 0 || st.srcH <= 0 || (o.CropWidth <= 0 && o.CropHeight <= 0 && o.CropRatio == "" && o.ResizeMode != "cover") {
 		return editCropBox{}, false
 	}
-	if o.CropLeft != nil && o.CropTop != nil && *o.CropLeft >= 0 && *o.CropTop >= 0 {
-		return editCropBox{X: float64(*o.CropLeft), Y: float64(*o.CropTop), W: float64(w), H: float64(h)}, true
+	rect, err := imageedit.CropBounds(o, st.srcW, st.srcH)
+	if err != nil {
+		return editCropBox{}, false
 	}
-	return editCropBox{
-		X: math.Max(0, float64(st.srcW-w)/2),
-		Y: math.Max(0, float64(st.srcH-h)/2),
-		W: math.Min(float64(w), float64(st.srcW)),
-		H: math.Min(float64(h), float64(st.srcH)),
-	}, true
+	return editCropBox{X: float64(rect.Min.X), Y: float64(rect.Min.Y), W: float64(rect.Dx()), H: float64(rect.Dy())}, true
 }
 
 func (a *App) editSetCropBox(box *editCropBox) {
@@ -816,7 +883,13 @@ func (a *App) editSetCropBox(box *editCropBox) {
 	if box == nil {
 		if st.uniformCrop {
 			st.opts.CropLeft, st.opts.CropTop = nil, nil
+			st.opts.CropRefWidth, st.opts.CropRefHeight = 0, 0
 			st.opts.CropWidth, st.opts.CropHeight = 0, 0
+			if st.opts.ResizeMode == "cover" {
+				st.opts.ResizeWidth, st.opts.ResizeHeight, st.opts.ResizeMode = 0, 0, ""
+			}
+			st.dimW, st.dimH = 0, 0
+			st.dimWText, st.dimHText = "", ""
 			st.opts.CropRatio = ""
 		} else if path != "" {
 			delete(st.fileOps, path)
@@ -833,7 +906,11 @@ func (a *App) editSetCropBox(box *editCropBox) {
 	if st.srcH > 0 && y+h > float64(st.srcH) {
 		h = float64(st.srcH) - y
 	}
+	if w <= 0 || h <= 0 {
+		return
+	}
 	o := imageedit.Options{
+		CropRefWidth: st.srcW, CropRefHeight: st.srcH,
 		CropLeft:   imageedit.Int(int(x)),
 		CropTop:    imageedit.Int(int(y)),
 		CropWidth:  int(w),
@@ -842,6 +919,10 @@ func (a *App) editSetCropBox(box *editCropBox) {
 	if st.uniformCrop {
 		st.opts.CropLeft, st.opts.CropTop = o.CropLeft, o.CropTop
 		st.opts.CropWidth, st.opts.CropHeight = o.CropWidth, o.CropHeight
+		st.opts.CropRefWidth, st.opts.CropRefHeight = o.CropRefWidth, o.CropRefHeight
+		if st.opts.ResizeMode == "cover" || st.opts.CropRatio != "" {
+			return
+		}
 		st.dimW, st.dimH = o.CropWidth, o.CropHeight
 		st.dimWText, st.dimHText = editDimText(st.dimW), editDimText(st.dimH)
 		return
@@ -900,6 +981,7 @@ func (a *App) editSyncCropTo(scope string) bool {
 	a.editMarkUsed("crop")
 	for _, f := range targets {
 		st.fileOps[f.Path] = imageedit.Options{
+			CropRefWidth: st.srcW, CropRefHeight: st.srcH,
 			CropLeft:   imageedit.Int(left),
 			CropTop:    imageedit.Int(top),
 			CropWidth:  w,
@@ -1025,6 +1107,7 @@ func (a *App) editRemoveFile(i int) {
 		return
 	}
 	path := st.files[i].Path
+	st.undo, st.redo = nil, nil
 	delete(st.fileOps, path)
 	delete(st.picks, path)
 	st.files = append(st.files[:i], st.files[i+1:]...)
@@ -1045,6 +1128,7 @@ func (a *App) editClearFiles() {
 	if a.edit.running {
 		return
 	}
+	a.edit.undo, a.edit.redo = nil, nil
 	a.edit.files = nil
 	a.edit.selected = -1
 	a.edit.picks = map[string]bool{}
@@ -1243,6 +1327,7 @@ func (a *App) editRemovePicked() {
 	if !removedAny {
 		return
 	}
+	st.undo, st.redo = nil, nil
 	st.files = kept
 	if len(st.files) == 0 {
 		st.selected = -1
@@ -1283,26 +1368,37 @@ func (a *App) editPreviewSignature(path string) string {
 	return path + "\x00" + editJSON(o)
 }
 
+func (st *imageEditState) stopPreview() {
+	if st.previewTimer != nil {
+		st.previewTimer.Stop()
+		st.previewTimer = nil
+	}
+	if st.previewCancel != nil {
+		st.previewCancel()
+		st.previewCancel = nil
+	}
+}
+
 // editEnsurePreview 在选图或选项变化后安排一次原图和处理后预览。
-// 处理后的预览延迟 180ms，连续拖滑杆时只跑最后一次。
+// 处理后的预览延迟 140ms，连续拖滑杆时只跑最后一次。
 func (a *App) editEnsurePreview() {
 	st := &a.edit
 	f := st.selectedFile()
 	if f == nil {
 		if st.previewSig != "" {
+			st.previewError = ""
 			st.previewSig = ""
 			st.previewGen++
 			st.previewPending = false
 			a.setEditOrigPath("")
 			a.setEditPreviewJPEG(nil)
+			st.layerAspects = nil
+			st.clearDecodedPreviewCache()
 			st.origVersion++
 			st.outVersion++
 			st.origPath = ""
 			st.srcW, st.srcH, st.outW, st.outH = 0, 0, 0, 0
-			if st.previewTimer != nil {
-				st.previewTimer.Stop()
-				st.previewTimer = nil
-			}
+			st.stopPreview()
 		}
 		return
 	}
@@ -1310,6 +1406,7 @@ func (a *App) editEnsurePreview() {
 	if sig == st.previewSig {
 		return
 	}
+	st.previewError = ""
 	st.previewSig = sig
 	st.previewGen++
 	gen := st.previewGen
@@ -1317,16 +1414,29 @@ func (a *App) editEnsurePreview() {
 	path := f.Path
 	opts := a.editOptionsFor(path)
 	if st.origPath != path {
+		if st.origPath != "" {
+			st.srcW, st.srcH = 0, 0
+		}
 		st.origPath = path
+		st.outW, st.outH = 0, 0
+		st.origVersion++
+		st.outVersion++
 		a.setEditOrigPath(path)
 		a.setEditPreviewJPEG(nil)
+		st.layerAspects = nil
 		go a.editLoadOriginal(path)
 	}
-	if st.previewTimer != nil {
-		st.previewTimer.Stop()
-	}
-	st.previewTimer = time.AfterFunc(180*time.Millisecond, func() {
-		a.editRenderPreview(path, opts, gen)
+	st.stopPreview()
+	ctx, cancel := context.WithCancel(context.Background())
+	st.previewCancel = cancel
+	st.previewTimer = time.AfterFunc(140*time.Millisecond, func() {
+		// A previous native Vision request may still be finishing. Discard every
+		// superseded request before it can decode a full-size image.
+		st.renderMu.Lock()
+		defer st.renderMu.Unlock()
+		if ctx.Err() == nil {
+			a.renderEditPreview(ctx, path, opts, gen)
+		}
 	})
 }
 
@@ -1351,18 +1461,98 @@ func (a *App) editLoadOriginal(path string) {
 	})
 }
 
-func (a *App) editRenderPreview(path string, opts imageedit.Options, gen int) {
+func (s *imageEditState) clearDecodedPreviewCache() {
+	s.previewCacheMu.Lock()
+	s.previewCache = nil
+	s.previewCacheMu.Unlock()
+}
+
+func (a *App) loadDecodedForPreview(path string, maxSide int) (decoded, previewBase *image.NRGBA, format string, err error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	mtime := info.ModTime().UnixNano()
+	size := info.Size()
+	st := &a.edit
+	st.previewCacheMu.Lock()
+	if c := st.previewCache; c != nil && c.path == path && c.mtime == mtime && c.size == size {
+		decoded, format = c.decoded, c.format
+		if c.previewBase != nil && c.previewSide == maxSide {
+			previewBase = c.previewBase
+			st.previewCacheMu.Unlock()
+			return decoded, previewBase, format, nil
+		}
+		st.previewCacheMu.Unlock()
+		previewBase = imageedit.DownscalePreview(decoded, maxSide)
+		st.previewCacheMu.Lock()
+		if c := st.previewCache; c != nil && c.path == path && c.mtime == mtime && c.size == size {
+			c.previewSide = maxSide
+			c.previewBase = previewBase
+		}
+		st.previewCacheMu.Unlock()
+		return decoded, previewBase, format, nil
+	}
+	st.previewCacheMu.Unlock()
+
 	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	decoded, format, err = imageedit.LoadDecoded(data)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	previewBase = imageedit.DownscalePreview(decoded, maxSide)
+	st.previewCacheMu.Lock()
+	st.previewCache = &editDecodedCache{
+		path:        path,
+		mtime:       mtime,
+		size:        size,
+		format:      format,
+		decoded:     decoded,
+		previewSide: maxSide,
+		previewBase: previewBase,
+	}
+	st.previewCacheMu.Unlock()
+	return decoded, previewBase, format, nil
+}
+
+func (a *App) renderEditPreview(ctx context.Context, path string, opts imageedit.Options, gen int) {
+	const maxSide = 1600
+	decoded, previewBase, format, err := a.loadDecodedForPreview(path, maxSide)
 	if err != nil {
 		a.postUI(func() {
 			if a.edit.previewGen == gen {
 				a.edit.previewPending = false
+				a.edit.previewError = err.Error()
 				a.emit("imageedit")
 			}
 		})
 		return
 	}
-	out, err := imageedit.Preview(context.Background(), data, opts, 1600)
+	hasCrop := opts.CropWidth > 0 || opts.CropHeight > 0 || strings.TrimSpace(opts.CropRatio) != ""
+	hasResize := opts.ResizeWidth > 0 || opts.ResizeHeight > 0
+	srcForPreview := decoded
+	previewOpts := opts
+	if !hasCrop && !hasResize && previewBase != nil {
+		srcForPreview = previewBase
+		if previewOpts.Blur > 0 && decoded != previewBase {
+			sw, sh := decoded.Bounds().Dx(), decoded.Bounds().Dy()
+			pw, ph := previewBase.Bounds().Dx(), previewBase.Bounds().Dy()
+			if max(sw, sh) > 0 {
+				previewOpts.Blur = math.Max(.3, previewOpts.Blur*float64(max(pw, ph))/float64(max(sw, sh)))
+			}
+		}
+	}
+	var aspects []float64
+	if opts.Tools != nil {
+		aspects = make([]float64, len(opts.Tools.Layers))
+	}
+	out, outW, outH, err := imageedit.PreviewDecodedWithLayout(ctx, srcForPreview, format, previewOpts, maxSide, aspects)
+	if ctx.Err() != nil {
+		return
+	}
 	if err != nil {
 		logging.Log.Debugf("图片预览失败: %v", err)
 		a.postUI(func() {
@@ -1371,31 +1561,31 @@ func (a *App) editRenderPreview(path string, opts imageedit.Options, gen int) {
 				return
 			}
 			a.setEditPreviewJPEG(nil)
+			st.layerAspects = nil
 			st.outVersion++
+			st.previewError = err.Error()
+			st.outW, st.outH = 0, 0
 			st.previewPending = false
 			a.emit("imageedit")
 		})
 		return
 	}
-	cfg, err := jpeg.DecodeConfig(bytes.NewReader(out))
-	if err != nil {
-		a.postUI(func() {
-			if a.edit.previewGen == gen {
-				a.edit.previewPending = false
-				a.emit("imageedit")
-			}
-		})
-		return
-	}
-	jpegBytes := append([]byte(nil), out...)
 	a.postUI(func() {
 		st := &a.edit
 		if st.previewGen != gen {
 			return
 		}
-		a.setEditPreviewJPEG(jpegBytes)
+		a.setEditPreviewJPEG(out)
+		st.layerAspects = aspects
+		st.previewError = ""
 		st.outVersion++
-		st.outW, st.outH = cfg.Width, cfg.Height
+		if !hasCrop && !hasResize {
+			outW, outH = decoded.Bounds().Dx(), decoded.Bounds().Dy()
+			if opts.Rotate == 90 || opts.Rotate == 270 {
+				outW, outH = outH, outW
+			}
+		}
+		st.outW, st.outH = outW, outH
 		st.previewPending = false
 		a.emit("imageedit")
 	})
@@ -1408,7 +1598,7 @@ func (a *App) editEnsureThumbs() {
 // editZoomBy 以舞台中心为原点、光标处为锚点缩放。
 func (a *App) editZoomBy(factor, cx, cy float64) {
 	st := &a.edit
-	z := math.Min(4, math.Max(0.1, st.zoom*factor))
+	z := math.Min(8, math.Max(0.1, st.zoom*factor))
 	f := z / st.zoom
 	st.panX = st.panX + (cx-st.panX)*(1-f)
 	st.panY = st.panY + (cy-st.panY)*(1-f)

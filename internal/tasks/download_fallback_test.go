@@ -22,7 +22,7 @@ func TestSaveResultsFallsBackToDownloadEngine(t *testing.T) {
 	defer srv.Close()
 
 	e := NewEngine(nil, nil, nil, "")
-	e.opts = Options{OutputPath: t.TempDir(), DownloadConcurrency: 2, DownloadRetries: 1}
+	e.opts = Options{OutputPath: t.TempDir(), DirectFetchFallback: true}
 	strat := &resultSequenceStrategy{}
 	saved, err := e.saveResults(context.Background(), &Task{}, strat, nil, []strategy.Result{{URL: srv.URL + "/result.png"}})
 	if err != nil {

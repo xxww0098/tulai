@@ -5,7 +5,9 @@ import (
 	"image"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/xxww0098/tulai/internal/dedup"
@@ -96,9 +98,11 @@ func (a *App) saveDedupSettings(s *store.Store) {
 	if s == nil {
 		return
 	}
-	s.SetInt(dedupKeyLevel, clampInt(a.dedup.level, 0, len(dedupLevelDistance)-1))
-	s.Set(dedupKeyOutDir, strings.TrimSpace(a.dedup.outDir))
-	s.SetInt(dedupKeyFlatColor, boolInt(a.dedup.flatColorOK))
+	_ = s.SetMany(map[string]string{
+		dedupKeyLevel:     fmt.Sprintf("%d", clampInt(a.dedup.level, 0, len(dedupLevelDistance)-1)),
+		dedupKeyOutDir:    strings.TrimSpace(a.dedup.outDir),
+		dedupKeyFlatColor: fmt.Sprintf("%d", boolInt(a.dedup.flatColorOK)),
+	})
 }
 
 func (a *App) dedupOutDir() string {
@@ -136,13 +140,42 @@ func (a *App) dedupIngest(paths []string) {
 	for _, path := range a.dedup.items {
 		have[path] = true
 	}
-	added := 0
+	var candidates []string
 	for _, path := range expandImagePaths(paths) {
-		if have[path] || !openableImage(path) {
+		if have[path] {
 			continue
 		}
-		a.dedup.items = append(a.dedup.items, path)
 		have[path] = true
+		candidates = append(candidates, path)
+	}
+	valid := make([]bool, len(candidates))
+	if len(candidates) >= 16 {
+		workers := min(8, max(2, runtime.NumCPU()), len(candidates))
+		ch := make(chan int, len(candidates))
+		for i := range candidates {
+			ch <- i
+		}
+		close(ch)
+		var wg sync.WaitGroup
+		for range workers {
+			wg.Go(func() {
+				for i := range ch {
+					valid[i] = openableImage(candidates[i])
+				}
+			})
+		}
+		wg.Wait()
+	} else {
+		for i, p := range candidates {
+			valid[i] = openableImage(p)
+		}
+	}
+	added := 0
+	for i, p := range candidates {
+		if !valid[i] {
+			continue
+		}
+		a.dedup.items = append(a.dedup.items, p)
 		added++
 	}
 	if added > 0 {
@@ -177,7 +210,13 @@ func (a *App) dedupStart() {
 		return
 	}
 	go func() {
+		var lastEmit time.Time
 		rep, err := dedup.Run(paths, out, opts, func(done, total int) {
+			now := time.Now()
+			if done != 1 && done != total && now.Sub(lastEmit) < 100*time.Millisecond {
+				return
+			}
+			lastEmit = now
 			a.postUI(func() {
 				a.dedup.scanned = done
 				a.dedup.total = total

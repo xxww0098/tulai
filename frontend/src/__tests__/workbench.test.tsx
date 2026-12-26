@@ -9,7 +9,7 @@ import { TooltipProvider } from "@/components/ui";
 import { DEFAULT_SETTINGS_STATE } from "@/components/settings/SyncedSettingInput";
 import { DEFAULT_BROWSER_STATE } from "@/lib/browserRuntime";
 import { Browser, Core, ImageEdit, Prompts, Settings, Workbench, events } from "@/lib/ipc";
-import { buildDefaultProviderSettings, getProviderMeta } from "@/lib/providers";
+import { getProviderMeta } from "@/lib/providers";
 import { dispatchTopEscape } from "@/lib/shortcuts";
 import { WorkbenchPage } from "@/pages/WorkbenchPage";
 import {
@@ -88,7 +88,6 @@ function makeLane(overrides: Partial<AccountLaneDTO> = {}): AccountLaneDTO {
     isLoggedIn: true,
     pending: false,
     pendingOp: "",
-    engine: "Fingerprint",
     lastError: "",
     creditsSynced: false,
     creditsRemain: -1,
@@ -126,7 +125,6 @@ function makeTile(overrides: Partial<ResultTileDTO> = {}): ResultTileDTO {
     platform: "豆包",
     accountId: 1,
     accountName: "豆包主号",
-    engine: "Fingerprint",
     elapsed: "8.4s",
     prompt: "",
     rewritten: false,
@@ -142,6 +140,15 @@ function makeTile(overrides: Partial<ResultTileDTO> = {}): ResultTileDTO {
 
 function makeWorkbench(overrides: Partial<WorkbenchStateDTO> = {}): WorkbenchStateDTO {
   const platform = overrides.platform ?? "豆包";
+  const mode = overrides.mode ?? "wash";
+  const skipImages = overrides.skipImages ?? false;
+  const prompts = overrides.prompts ?? "提取主画，纯白背景";
+  const promptChoice = overrides.promptChoice ?? "";
+  const promptIsDefault =
+    overrides.promptIsDefault ??
+    ((mode === "wash" || (mode === "fission" && !skipImages)) &&
+      !prompts &&
+      (!promptChoice || promptChoice === "选择提示词"));
   const activeId = getProviderMeta(platform).id;
   const enabledProviders: Record<string, boolean> = overrides.enabledProviders ?? {
     doubao: activeId === "doubao",
@@ -151,16 +158,17 @@ function makeWorkbench(overrides: Partial<WorkbenchStateDTO> = {}): WorkbenchSta
     jimeng: activeId === "jimeng",
   };
   return {
-    mode: "wash",
+    mode,
     page: TAB_WASH,
     batchMode: 0,
     platform,
     platforms: ["豆包", "千问", "千问国际", "Gemini", "即梦"],
     enabledProviders,
-    prompts: "提取主画，纯白背景",
-    promptChoice: "",
+    prompts,
+    promptChoice,
     promptOptions: ["电商白底", "极简棚拍"],
     promptTemplates: [],
+    promptIsDefault,
     promptSuffix: "高清细节",
     useSuffix: false,
     washStyle: "纯白电商底",
@@ -407,8 +415,8 @@ describe("WorkbenchPage modes, contracts & CJK IME", () => {
     expect(screen.getByTestId("wb-start-btn")).toHaveTextContent("开始裂变");
   });
 
-  it("renders wash mode controls with expanded prompt editor, CJK IME safety, and omits forbidden chrome", () => {
-    renderWorkbench(makeWorkbench({ mode: "wash" }));
+  it("renders wash mode controls with compact prompt dropdown + dialog, expanded sources card, CJK IME safety, and omits forbidden chrome", () => {
+    renderWorkbench(makeWorkbench({ mode: "wash", prompts: "" }));
 
     expect(screen.getByTestId("wb-composer")).toBeInTheDocument();
     expect(screen.getByTestId("wb-stage")).toBeInTheDocument();
@@ -418,15 +426,18 @@ describe("WorkbenchPage modes, contracts & CJK IME", () => {
     expect(screen.queryByTestId("wb-prompt-toggle")).not.toBeInTheDocument();
     expect(screen.getByTestId("wb-output-preset-select")).toBeInTheDocument();
     expect(screen.queryByTestId("wb-output-ratio-select")).not.toBeInTheDocument();
-    expect(screen.getByTestId("wb-config-card")).toHaveClass("flex-1");
-    expect(screen.getByTestId("wb-sources-card")).toHaveClass("h-[212px]", "shrink-0");
+    expect(screen.getByTestId("wb-config-card")).toHaveClass("shrink-0");
+    expect(screen.getByTestId("wb-sources-card")).toHaveClass("min-h-[212px]", "flex-1");
+    expect(screen.queryByTestId("wb-prompt-editor")).not.toBeInTheDocument();
+    expect(screen.getByTestId("wb-prompt-template-btn")).toHaveTextContent("默认洗图词");
+    expect(screen.getByTestId("wb-prompt-edit-btn")).toHaveTextContent("编辑");
     expect(
       screen.getByTestId("wb-output-preset-select").compareDocumentPosition(
-        screen.getByTestId("wb-prompt-editor"),
+        screen.getByTestId("wb-prompt-template-btn"),
       ) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
-    expect(screen.getByTestId("wb-import-files")).toHaveTextContent("导入文件");
-    expect(screen.getByTestId("wb-import-folder")).toHaveTextContent("导入文件夹");
+    expect(screen.getByTestId("wb-import-files")).toHaveTextContent("图片");
+    expect(screen.getByTestId("wb-import-folder")).toHaveTextContent("文件夹");
     expect(screen.getByTestId("wb-start-btn")).toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId("wb-import-files"));
@@ -449,10 +460,11 @@ describe("WorkbenchPage modes, contracts & CJK IME", () => {
       expect(screen.queryByTestId(forbidden)).not.toBeInTheDocument();
     }
 
-    // Prompt editor is expanded by default; verify CJK IME composition defers commit until compositionEnd
+    // Open quick view/edit dialog; verify CJK IME composition defers commit until compositionEnd
+    fireEvent.click(screen.getByTestId("wb-prompt-edit-btn"));
+    expect(screen.getByTestId("wb-prompt-dialog")).toBeInTheDocument();
     const editor = screen.getByTestId("wb-prompt-editor") as HTMLTextAreaElement;
     expect(editor).toBeInTheDocument();
-    expect(editor).toHaveClass("flex-1", "min-h-[132px]");
 
     fireEvent.compositionStart(editor);
     fireEvent.change(editor, { target: { value: "纯白baidi" } });
@@ -460,6 +472,10 @@ describe("WorkbenchPage modes, contracts & CJK IME", () => {
 
     fireEvent.compositionEnd(editor, { target: { value: "纯白白底电商图" } });
     expect(Workbench.setWorkbenchField).toHaveBeenCalledWith("prompts", "纯白白底电商图");
+
+    fireEvent.click(screen.getByTestId("wb-prompt-dialog-done-btn"));
+    expect(screen.queryByTestId("wb-prompt-dialog")).not.toBeInTheDocument();
+    expect(screen.getByTestId("wb-prompt-template-btn")).toHaveTextContent("纯白白底电商图");
 
     // The result area animates immediately, before IPC publishes the new queue.
     fireEvent.click(screen.getByTestId("wb-start-btn"));
@@ -479,6 +495,7 @@ describe("WorkbenchPage modes, contracts & CJK IME", () => {
     const startBtn = screen.getByTestId("wb-start-btn");
     const actionCard = screen.getByTestId("wb-action-card");
     expect(startBtn).toBeDisabled();
+    expect(startBtn).toHaveAccessibleDescription("请先添加要洗的图片");
     expect(startBtn).toHaveTextContent("开始洗图");
     expect(actionCard).toContainElement(startBtn);
     expect(screen.queryByTestId("wb-start-blocked-hint")).not.toBeInTheDocument();
@@ -520,6 +537,8 @@ describe("WorkbenchPage modes, contracts & CJK IME", () => {
     expect(screen.getByTestId("wb-stop-btn")).toBeInTheDocument();
     expect(screen.queryByTestId("wb-start-btn")).not.toBeInTheDocument();
     expect(screen.getByTestId("wb-output-preset-select")).toBeDisabled();
+    expect(screen.getByTestId("wb-prompt-template-btn")).toBeDisabled();
+    expect(screen.getByTestId("wb-prompt-edit-btn")).toBeEnabled();
 
     // Switching batch mode to 图生图 sends "1"
     fireEvent.click(within(screen.getByTestId("wb-batch-mode-tabs")).getByRole("tab", { name: /图生图/ }));
@@ -528,8 +547,8 @@ describe("WorkbenchPage modes, contracts & CJK IME", () => {
     fireEvent.click(screen.getByTestId("wb-stop-btn"));
     expect(Workbench.stopTasks).toHaveBeenCalledTimes(1);
 
-    // Enable suffix reveals inline input above the prompt editor; no custom output size inputs exist;
-    // switching to 图生图 (batchMode=1) reveals the reference images card
+    // Enable suffix reveals inline input; no custom output size inputs exist;
+    // switching to 图生图 (batchMode=1) compacts config card and expands the reference images card
     act(() => {
       useAppStore.setState({
         workbench: makeWorkbench({
@@ -549,20 +568,22 @@ describe("WorkbenchPage modes, contracts & CJK IME", () => {
         <WorkbenchPage />
       </TooltipProvider>,
     );
-    expect(screen.getByTestId("wb-sources-card")).toHaveClass("h-[212px]", "shrink-0");
+    expect(screen.getByTestId("wb-config-card")).toHaveClass("shrink-0");
+    expect(screen.getByTestId("wb-sources-card")).toHaveClass("min-h-[212px]", "flex-1");
+    expect(screen.queryByTestId("wb-prompt-editor")).not.toBeInTheDocument();
     expect(screen.getByTestId("wb-suffix-input")).toBeInTheDocument();
     expect(screen.queryByTestId("wb-output-custom-row")).not.toBeInTheDocument();
     expect(screen.getByTestId("wb-output-preset-select")).not.toBeDisabled();
     expect(
       screen.getByTestId("wb-suffix-input").compareDocumentPosition(
-        screen.getByTestId("wb-prompt-editor"),
+        screen.getByTestId("wb-prompt-template-btn"),
       ) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
 
     // Switch to fission mode
     act(() => {
       useAppStore.setState({
-        workbench: makeWorkbench({ mode: "fission", running: false, sources: [], sourcesTotal: 0 }),
+        workbench: makeWorkbench({ mode: "fission", running: false, prompts: "", sources: [], sourcesTotal: 0 }),
       });
     });
     rerender(
@@ -572,25 +593,28 @@ describe("WorkbenchPage modes, contracts & CJK IME", () => {
     );
 
     expect(within(screen.getByTestId("wb-config-card")).getByText("提示词")).toBeInTheDocument();
-    expect(screen.getByTestId("wb-prompt-template-btn")).toBeInTheDocument();
+    expect(screen.getByTestId("wb-prompt-template-btn")).toHaveTextContent("默认裂变词");
     expect(screen.queryByRole("button", { name: "默认词" })).not.toBeInTheDocument();
     expect(screen.getByText("跳过参考图直接按提示词裂变")).toBeInTheDocument();
-    expect(screen.getByTestId("wb-config-card")).toHaveClass("flex-1");
-    expect(screen.getByTestId("wb-prompt-editor")).toHaveClass("flex-1", "min-h-[116px]");
+    expect(screen.getByTestId("wb-config-card")).toHaveClass("shrink-0");
+    expect(screen.queryByTestId("wb-prompt-editor")).not.toBeInTheDocument();
     expect(
       screen.getByTestId("wb-output-preset-select").compareDocumentPosition(
-        screen.getByTestId("wb-prompt-editor"),
+        screen.getByTestId("wb-prompt-template-btn"),
       ) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
     expect(
       screen.getByRole("switch", { name: "跳过参考图直接按提示词裂变" }).compareDocumentPosition(
-        screen.getByTestId("wb-prompt-editor"),
+        screen.getByTestId("wb-prompt-template-btn"),
       ) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
-    expect(screen.getByTestId("wb-sources-card")).toHaveClass("h-[212px]", "shrink-0");
-    expect(screen.getByTestId("wb-import-files")).toHaveTextContent("导入文件");
+    expect(screen.getByTestId("wb-sources-card")).toHaveClass("min-h-[212px]", "flex-1");
+    expect(screen.getByTestId("wb-import-files")).toHaveTextContent("图片");
     expect(screen.queryByTestId("wb-import-folder")).not.toBeInTheDocument();
-    expect(screen.getByText("单图裂变：支持拖入 1 张主图")).toBeInTheDocument();
+    expect(screen.getByText("选择或拖入一张主图")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("wb-prompt-edit-btn"));
+    expect(screen.getByTestId("wb-prompt-dialog")).toBeInTheDocument();
+    expect(screen.getByTestId("wb-prompt-editor")).toBeInTheDocument();
   });
 
   it("renders prompt template dropdown in wash, free, and fission modes (including skipImages) and applies built-in or user templates", async () => {
@@ -602,6 +626,7 @@ describe("WorkbenchPage modes, contracts & CJK IME", () => {
     const { rerender } = renderWorkbench(
       makeWorkbench({
         mode: "wash",
+        prompts: "",
         promptChoice: "选择提示词",
         promptOptions: ["选择提示词", "洗图", "电商纯白洗图"],
         promptTemplates: washTemplates,
@@ -609,7 +634,7 @@ describe("WorkbenchPage modes, contracts & CJK IME", () => {
     );
 
     const washTplBtn = screen.getByTestId("wb-prompt-template-btn");
-    expect(washTplBtn).toHaveTextContent("模板");
+    expect(washTplBtn).toHaveTextContent("默认洗图词");
     fireEvent.keyDown(washTplBtn, { key: "Enter" });
     expect(await screen.findByText("恢复默认洗图词")).toBeInTheDocument();
     expect(screen.getByText("默认词")).toBeInTheDocument();
@@ -676,10 +701,29 @@ describe("WorkbenchPage modes, contracts & CJK IME", () => {
     const fissionTplBtn = screen.getByTestId("wb-prompt-template-btn");
     expect(fissionTplBtn).toHaveTextContent("四视角裂变");
     fireEvent.keyDown(fissionTplBtn, { key: "Enter" });
-    expect(await screen.findByText("自由输入（不套用模板）")).toBeInTheDocument();
+    expect(await screen.findByText("自由输入")).toBeInTheDocument();
     expect(screen.queryByText("恢复默认裂变词")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByText("管理提示词模板..."));
+    fireEvent.click(screen.getByText("管理提示词模板"));
     expect(useAppStore.getState().shell.tab).toBe(TAB_PROMPTS);
+
+    // Empty skipImages fission mode shows placeholder hint in dropdown trigger
+    act(() => {
+      useAppStore.setState({
+        workbench: makeWorkbench({
+          mode: "fission",
+          skipImages: true,
+          prompts: "",
+          promptChoice: "选择提示词",
+          promptTemplates: [],
+        }),
+      });
+    });
+    rerender(
+      <TooltipProvider>
+        <WorkbenchPage />
+      </TooltipProvider>,
+    );
+    expect(screen.getByTestId("wb-prompt-template-btn")).toHaveTextContent("选择模板或输入提示词");
   });
 });
 
@@ -703,6 +747,15 @@ describe("Workbench sources, thumbnails, washed bar & native file drop", () => {
     const thumb = screen.getByTestId("wb-source-thumb-0") as HTMLImageElement;
     expect(thumb.src).toContain("w=360");
 
+    vi.spyOn(Workbench, "selectWorkbenchSource").mockResolvedValue(undefined);
+    const preview = within(screen.getByTestId("wb-source-preview"));
+    expect(preview.getByRole("img")).toHaveAttribute("src", expect.stringContaining("w=1200"));
+    expect(preview.getByRole("button", { name: "上一张素材" })).toBeDisabled();
+    fireEvent.click(preview.getByRole("button", { name: "下一张素材" }));
+    expect(Workbench.selectWorkbenchSource).toHaveBeenCalledWith(1);
+    fireEvent.error(preview.getByRole("img"));
+    expect(preview.getByRole("status")).toHaveTextContent("无法预览，请检查原文件");
+
     expect(screen.getByTestId("wb-washed-bar")).toHaveTextContent("已洗 1 / 2");
     fireEvent.click(screen.getByTestId("wb-clear-washed-btn"));
     expect(Workbench.clearWashedWorkbenchSources).toHaveBeenCalledTimes(1);
@@ -718,16 +771,33 @@ describe("Workbench sources, thumbnails, washed bar & native file drop", () => {
       "/Users/demo/folder",
     ]);
   });
+
+  it("opens the gallery instead of showing the wrong image beyond the source slice", () => {
+    renderWorkbench(
+      makeWorkbench({
+        mode: "wash",
+        selectedSource: 25,
+        sources: [makeSource({ index: 0 })],
+        sourcesTotal: 30,
+      }),
+    );
+    expect(screen.queryByTestId("wb-source-preview")).not.toBeInTheDocument();
+    const sources = within(screen.getByTestId("wb-sources-card"));
+    fireEvent.click(sources.getByRole("button", { name: "管理全部 30 张素材" }));
+    expect(Workbench.setGalleryOpen).toHaveBeenCalledWith(true);
+    vi.mocked(Workbench.setGalleryOpen).mockClear();
+    fireEvent.click(screen.getByRole("button", { name: "查看全部素材" }));
+    expect(Workbench.setGalleryOpen).toHaveBeenCalledWith(true);
+  });
 });
 
 describe("AccountLanes", () => {
   it("hides Fingerprint badge and renders toggle switches, enable/disable all, and collapsed pills", () => {
     const lanes = [
-      makeLane({ id: 1, title: "豆包主号", engine: "Fingerprint", disabled: false }),
+      makeLane({ id: 1, title: "豆包主号", disabled: false }),
       makeLane({
         id: 2,
         title: "豆包副号",
-        engine: "Fingerprint",
         disabled: true,
         state: "验证码",
       }),
@@ -928,7 +998,7 @@ describe("AccountLanes", () => {
     expect(within(ctrl).getByTestId("lanes-concurrency-max")).toHaveTextContent("4");
   });
 
-  it("renders only 空闲 (green/success) and 工作 (blue/accent) status badges in lane rows", () => {
+  it("distinguishes working, idle, cooldown, disabled and verification states in account rows", () => {
     const lanes = [
       makeLane({ id: 1, title: "工位工作", state: "出图中" }),
       makeLane({ id: 2, title: "工位空闲", state: "空闲", readyInSec: 5 }),
@@ -939,21 +1009,27 @@ describe("AccountLanes", () => {
     renderWorkbench(makeWorkbench({ lanes, laneCollapsed: false }));
 
     const list = screen.getByTestId("wb-account-list");
-    const workingBadges = within(list).getAllByText("工作");
-    expect(workingBadges).toHaveLength(1);
-    expect(workingBadges[0]).toHaveClass("text-accent", "bg-accent-soft", "border-accent-border");
+    expect(within(list).getByText("出图中")).toHaveClass("text-accent");
+    expect(within(list).getAllByText("空闲")).toHaveLength(1);
+    expect(within(list).getByText("冷却中")).toHaveClass("text-status-warn");
+    expect(within(list).getByText("12:30")).toBeInTheDocument();
+    expect(within(list).getByText("已停用")).toBeInTheDocument();
+    expect(within(list).getByText("验证码")).toHaveClass("text-status-warn");
+  });
 
-    const idleBadges = within(list).getAllByText("空闲");
-    expect(idleBadges).toHaveLength(4);
-    for (const badge of idleBadges) {
-      expect(badge).toHaveClass("text-status-ok");
-      expect(badge).not.toHaveClass("text-accent");
-    }
-
-    expect(within(list).queryByText("空闲就绪")).not.toBeInTheDocument();
-    expect(within(list).queryByText("出图中")).not.toBeInTheDocument();
-    expect(within(list).queryByText("冷却至 12:30")).not.toBeInTheDocument();
-    expect(within(list).queryByText("已禁用")).not.toBeInTheDocument();
+  it("requires confirmation before deleting a workbench account", () => {
+    renderWorkbench(makeWorkbench({ lanes: [makeLane({ id: 34, title: "测试账号" })] }));
+    const menu = screen.getByTestId("lane-more-34");
+    fireEvent.keyDown(menu, { key: "Enter" });
+    fireEvent.click(screen.getByRole("menuitem", { name: "删除账号" }));
+    expect(screen.getByTestId("browser-delete-dialog")).toHaveTextContent("测试账号");
+    expect(Browser.browserRowAction).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
+    expect(Browser.browserRowAction).not.toHaveBeenCalled();
+    fireEvent.keyDown(menu, { key: "Enter" });
+    fireEvent.click(screen.getByRole("menuitem", { name: "删除账号" }));
+    fireEvent.click(screen.getByTestId("browser-delete-confirm-btn"));
+    expect(Browser.browserRowAction).toHaveBeenCalledWith(34, "delete");
   });
 
   it("renders hairline-divided table rows without inner rounded rectangles", () => {
@@ -1030,11 +1106,11 @@ describe("AccountLanes", () => {
       }),
     );
 
-    expect(screen.getByTestId("lanes-qwen-summary")).toHaveTextContent("余 791/840 积分 · 今日 23:59 刷新");
+    expect(screen.getByTestId("lanes-qwen-summary")).toHaveTextContent("余 791/840 积分 今日 23:59 刷新");
     expect(screen.getByTestId("lane-qwen-credits-11")).toHaveTextContent("余 31 / 40 积分");
-    expect(screen.getByTestId("lane-qwen-meta-11")).toHaveTextContent("今日 23:59 刷新 · 1分/张 · 单号≤6(建议2)");
+    expect(screen.getByTestId("lane-qwen-meta-11")).toHaveTextContent("今日 23:59 刷新 1分/张 单号≤6(建议2)");
     expect(screen.getByTestId("lane-qwen-credits-12")).toHaveTextContent("余 760 / 800 积分");
-    expect(screen.getByTestId("lane-qwen-meta-12")).toHaveTextContent("12-27 23:59 到期 · 1分/张 · 不限并发 · 去水印");
+    expect(screen.getByTestId("lane-qwen-meta-12")).toHaveTextContent("12-27 23:59 到期 1分/张 不限并发 去水印");
 
     expect(screen.getByTestId("lanes-sync-qwen-btn")).toHaveTextContent("同步");
     fireEvent.click(screen.getByTestId("lanes-sync-qwen-btn"));
@@ -1109,11 +1185,11 @@ describe("AccountLanes", () => {
       }),
     );
 
-    expect(screen.getByTestId("lanes-gemini-summary")).toHaveTextContent("均余 43% · 今日 17:30 刷新");
+    expect(screen.getByTestId("lanes-gemini-summary")).toHaveTextContent("均余 43% 今日 17:30 刷新");
     expect(screen.getByTestId("lane-gemini-quota-21")).toHaveTextContent("余 85%");
-    expect(screen.getByTestId("lane-gemini-meta-21")).toHaveTextContent("5小时窗口 · 今日 17:30 刷新");
-    expect(screen.getByTestId("lane-gemini-quota-22")).toHaveTextContent("剩余 0% · 已耗尽");
-    expect(screen.getByTestId("lane-gemini-meta-22")).toHaveTextContent("每周上限 · 12-03 03:51 刷新");
+    expect(screen.getByTestId("lane-gemini-meta-21")).toHaveTextContent("5小时窗口 今日 17:30 刷新");
+    expect(screen.getByTestId("lane-gemini-quota-22")).toHaveTextContent("剩余 0% 已耗尽");
+    expect(screen.getByTestId("lane-gemini-meta-22")).toHaveTextContent("每周上限 12-03 03:51 刷新");
 
     expect(screen.getByTestId("lanes-sync-gemini-btn")).toHaveTextContent("同步");
     fireEvent.click(screen.getByTestId("lanes-sync-gemini-btn"));
@@ -1175,7 +1251,7 @@ describe("AccountLanes", () => {
     );
     expect(screen.getByTestId("lanes-sync-gemini-btn")).toHaveTextContent("同步中");
     expect(screen.getByTestId("lanes-sync-gemini-btn")).toBeDisabled();
-    expect(screen.getByTestId("lanes-gemini-summary")).toHaveTextContent("余 99% · 同步中…");
+    expect(screen.getByTestId("lanes-gemini-summary")).toHaveTextContent("余 99% 同步中…");
     expect(screen.getByTestId("lane-gemini-meta-21")).toHaveTextContent("正在同步最新状态…");
   });
 
@@ -1229,11 +1305,11 @@ describe("AccountLanes", () => {
       }),
     );
 
-    expect(screen.getByTestId("lanes-doubao-summary")).toHaveTextContent("已限额 1 个 · 预计 15:00 恢复");
+    expect(screen.getByTestId("lanes-doubao-summary")).toHaveTextContent("已限额 1 个 预计 15:00 恢复");
     expect(screen.getByTestId("lane-doubao-status-31")).toHaveTextContent("窗口已用 24%");
-    expect(screen.getByTestId("lane-doubao-meta-31")).toHaveTextContent("重置卡 2 张 · 今日 4 次");
+    expect(screen.getByTestId("lane-doubao-meta-31")).toHaveTextContent("重置卡 2 张 今日 4 次");
     expect(screen.getByTestId("lane-doubao-status-32")).toHaveTextContent("已触发限额");
-    expect(screen.getByTestId("lane-doubao-meta-32")).toHaveTextContent("预计 15:00 恢复 · 今日 12 次");
+    expect(screen.getByTestId("lane-doubao-meta-32")).toHaveTextContent("预计 15:00 恢复 今日 12 次");
 
     expect(screen.getByTestId("lanes-sync-doubao-btn")).toHaveTextContent("同步");
     fireEvent.click(screen.getByTestId("lanes-sync-doubao-btn"));
@@ -1314,7 +1390,7 @@ describe("GenerationStageCard (DotMatrix) & ResultGrid pipeline, density, Shift+
     expect(retry).toHaveBeenCalledWith(6, "review-key");
   });
 
-  it("renders procedural dot-matrix generation stage, moving-sheen status progression, issue frozen dots, and pending queue without animation pause toggle", () => {
+  it("renders procedural dot-matrix generation stage, status progression, issue frozen dots, and pending queue without animation pause toggle", () => {
     vi.useFakeTimers();
     const activeTile = makeTile({
       taskIndex: 1,
@@ -1370,9 +1446,9 @@ describe("GenerationStageCard (DotMatrix) & ResultGrid pipeline, density, Shift+
     expect(screen.queryByTestId("wb-bot-anim-toggle")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "暂停动画" })).not.toBeInTheDocument();
 
-    // Pending tile has #02 and 二次洗 chip, and NO redundant 等待 label
+    // Pending tile has #2 and 二次洗 chip, and NO redundant 等待 label
     const pendingCard = screen.getByTestId("pending-tile-2");
-    expect(pendingCard).toHaveTextContent("#02");
+    expect(pendingCard).toHaveTextContent("#2");
     expect(pendingCard).toHaveTextContent("二次洗");
     expect(pendingCard).not.toHaveTextContent("等待");
 
@@ -1433,7 +1509,7 @@ describe("GenerationStageCard (DotMatrix) & ResultGrid pipeline, density, Shift+
     expect(screen.queryByTestId("pending-tile-2")).not.toBeInTheDocument();
     expect(screen.queryByTestId("wb-bot-anim-toggle")).not.toBeInTheDocument();
     expect(screen.getByTestId("wb-results-status-summary")).toHaveTextContent(
-      "进行中 (1) · 排队 (1) · 已完成 (0)",
+      "进行中 (1) 排队 (1) 已完成 (0)",
     );
 
     // Issue tile stays visible with retry action
@@ -1486,7 +1562,7 @@ describe("GenerationStageCard (DotMatrix) & ResultGrid pipeline, density, Shift+
     expect(screen.queryByTestId("result-slot-2")).not.toBeInTheDocument();
     expect(screen.queryByTestId("wb-pending-queue")).not.toBeInTheDocument();
     expect(screen.getByTestId("wb-results-status-summary")).toHaveTextContent(
-      "进行中 (0) · 排队 (1) · 已完成 (1)",
+      "进行中 (0) 排队 (1) 已完成 (1)",
     );
 
     // Idle wash mode with pending rewash items hides waiting thumbnails while showing counts
@@ -1514,7 +1590,7 @@ describe("GenerationStageCard (DotMatrix) & ResultGrid pipeline, density, Shift+
     expect(screen.queryByTestId("wb-pending-queue")).not.toBeInTheDocument();
     expect(screen.queryByTestId("pending-tile-2")).not.toBeInTheDocument();
     expect(screen.getByTestId("wb-results-status-summary")).toHaveTextContent(
-      "排队 (1) · 已完成 (1 张)",
+      "排队 (1) 已完成 (1 张)",
     );
     expect(screen.getByTestId("wb-undo-rewash-btn")).toBeInTheDocument();
 
@@ -1541,7 +1617,7 @@ describe("GenerationStageCard (DotMatrix) & ResultGrid pipeline, density, Shift+
     expect(screen.queryByTestId("wb-pending-queue")).not.toBeInTheDocument();
     expect(screen.queryByTestId("pending-tile-2")).not.toBeInTheDocument();
     expect(screen.getByTestId("wb-results-status-summary")).toHaveTextContent(
-      "排队 (1) · 已完成 (0 张)",
+      "排队 (1) 已完成 (0 张)",
     );
   });
 
@@ -1650,7 +1726,7 @@ describe("GenerationStageCard (DotMatrix) & ResultGrid pipeline, density, Shift+
     fireEvent.click(screen.getByTestId("result-tile-image-3"), { shiftKey: true });
 
     const batchBtn = screen.getByTestId("batch-rewash-btn");
-    expect(batchBtn).toHaveTextContent("放回待洗 · 二次洗 (3)");
+    expect(batchBtn).toHaveTextContent("放回待洗 (3)");
 
     fireEvent.click(batchBtn);
     expect(Workbench.requeueDoneTasks).toHaveBeenCalledWith([1, 2, 3]);
@@ -1662,7 +1738,7 @@ describe("GenerationStageCard (DotMatrix) & ResultGrid pipeline, density, Shift+
     expect(await screen.findByText("系统默认打开")).toBeInTheDocument();
     expect(screen.getByText("在文件夹中显示")).toBeInTheDocument();
     expect(screen.queryByText("大图预览")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByText("放回待洗 · 二次洗"));
+    fireEvent.click(screen.getByText("放回待洗"));
     expect(Workbench.requeueDoneTasks).toHaveBeenCalledWith([4]);
 
     // Undo rewash button
@@ -1781,11 +1857,11 @@ describe("WorkbenchDialogs & Upgraded Lightbox", () => {
     expect(compareSourceImg).toBeInTheDocument();
     expect(screen.getByTestId("lightbox-preview-image")).toBeInTheDocument();
     expect(screen.getByTestId("lightbox-dims")).toHaveTextContent("1600×1600");
-    expect(screen.getByTestId("lightbox-compare-output-tag")).toHaveTextContent("成图 · 1600×1600");
+    expect(screen.getByTestId("lightbox-compare-output-tag")).toHaveTextContent("成图 1600×1600");
     Object.defineProperty(compareSourceImg, "naturalWidth", { configurable: true, value: 800 });
     Object.defineProperty(compareSourceImg, "naturalHeight", { configurable: true, value: 800 });
     fireEvent.load(compareSourceImg);
-    expect(screen.getByTestId("lightbox-compare-source-tag")).toHaveTextContent("原图 · 800×800");
+    expect(screen.getByTestId("lightbox-compare-source-tag")).toHaveTextContent("原图 800×800");
 
     // Lightbox replace action
     fireEvent.click(screen.getByTestId("lightbox-replace-btn"));
@@ -2080,7 +2156,7 @@ describe("WorkbenchDialogs & Upgraded Lightbox", () => {
       const hoverCard = screen.getByTestId("hover-preview-card");
       expect(hoverCard).toHaveTextContent("留白图.png");
       expect(hoverCard).toHaveTextContent("质检提醒");
-      expect(hoverCard).toHaveTextContent("2 · 耗时 22秒");
+      expect(hoverCard).toHaveTextContent("2 耗时 22秒");
       expect(screen.getByTestId("hover-preview-note")).toHaveTextContent("边缘疑似留白/黑边(left/right)");
 
       act(() => {
@@ -2117,20 +2193,18 @@ describe("WorkbenchDialogs & Upgraded Lightbox", () => {
     );
 
     expect(screen.getByTestId("lightbox-dialog")).toHaveTextContent("质检大图.png");
-    expect(screen.getByTestId("lightbox-meta")).toHaveTextContent("豆包 · 1 · 耗时 19秒");
+    expect(screen.getByTestId("lightbox-meta")).toHaveTextContent("豆包 1 耗时 19秒");
     expect(screen.getByTestId("lightbox-quality-note")).toHaveTextContent("质检提醒");
     expect(screen.getByTestId("lightbox-quality-note")).toHaveTextContent("画面与源图几乎一致(pHash差1位)");
     expect(screen.queryByRole("button", { name: "默认词" })).not.toBeInTheDocument();
-    expect(screen.getByTestId("wb-prompt-editor")).toHaveAttribute(
-      "placeholder",
-      "输入裂变主题（自动展开为 4 个方向），或每行 1 个方向共 4 行...",
-    );
+    expect(screen.getByTestId("wb-prompt-template-btn")).toHaveTextContent("选择模板或输入提示词");
   });
 
   it("lets fission choose 2-10 variants and reflects the count in text-only copy", () => {
     renderWorkbench(makeWorkbench({ mode: "fission", skipImages: true, prompts: "", fissionCount: 7 }));
 
     expect(screen.getByTestId("wb-fission-count-value")).toHaveTextContent("7 张");
+    fireEvent.click(screen.getByTestId("wb-prompt-edit-btn"));
     expect(screen.getByTestId("wb-prompt-editor")).toHaveAttribute(
       "placeholder",
       "输入裂变主题（自动展开为 7 个方向），或每行 1 个方向共 7 行...",
@@ -2189,10 +2263,8 @@ describe("WorkbenchDialogs & Upgraded Lightbox", () => {
     expect(screen.queryByTestId("rewash-tile-1")).not.toBeInTheDocument();
     expect(screen.queryByTestId("done-select-1")).not.toBeInTheDocument();
     expect(screen.queryByTestId("lightbox-rewash-btn")).not.toBeInTheDocument();
-    expect(screen.getByTestId("wb-prompt-editor")).toHaveAttribute(
-      "placeholder",
-      "输入统一改图描述（支持多行），将整段搭配下方每张参考图批量生成...",
-    );
+    expect(screen.queryByTestId("wb-prompt-editor")).not.toBeInTheDocument();
+    expect(screen.getByTestId("wb-prompt-template-btn")).toHaveTextContent("提取主画，纯白背景");
 
     // Shift+Click on non-rewashable done tile must open preview rather than entering batch selection
     const tileCard = screen.getByTestId("result-tile-card-1");
@@ -2306,14 +2378,21 @@ describe("WorkbenchDialogs & Upgraded Lightbox", () => {
       }),
     );
 
+    expect(screen.getByTestId("wb-prompt-template-btn")).toHaveTextContent("豆包洗图提示词");
+    fireEvent.click(screen.getByTestId("wb-prompt-edit-btn"));
     expect(screen.getByTestId("wb-prompt-editor")).toHaveValue("豆包洗图提示词");
     expect(screen.getByText("豆包原图.png")).toBeInTheDocument();
     expect(screen.getByAltText("豆包成图.png")).toBeInTheDocument();
 
     // Enter multi-select mode and select tile #1 on Doubao
+    fireEvent.click(screen.getByTestId("wb-prompt-dialog-done-btn"));
     fireEvent.click(screen.getByTestId("wb-batch-select-toggle"));
     fireEvent.click(screen.getByTestId("result-tile-image-1"));
     expect(screen.getByTestId("batch-rewash-btn")).toBeInTheDocument();
+
+    // Reopen dialog before switching to verify scope switch auto-closes the prompt dialog
+    fireEvent.click(screen.getByTestId("wb-prompt-edit-btn"));
+    expect(screen.getByTestId("wb-prompt-dialog")).toBeInTheDocument();
 
     // Switch to Qwen's independent page snapshot: prompt, sources, results update and multi-select resets
     act(() => {
@@ -2337,6 +2416,9 @@ describe("WorkbenchDialogs & Upgraded Lightbox", () => {
       </TooltipProvider>,
     );
 
+    expect(screen.queryByTestId("wb-prompt-dialog")).not.toBeInTheDocument();
+    expect(screen.getByTestId("wb-prompt-template-btn")).toHaveTextContent("千问洗图提示词");
+    fireEvent.click(screen.getByTestId("wb-prompt-edit-btn"));
     expect(screen.getByTestId("wb-prompt-editor")).toHaveValue("千问洗图提示词");
     expect(screen.getByText("千问原图.png")).toBeInTheDocument();
     expect(screen.getByAltText("千问成图.png")).toBeInTheDocument();
@@ -2375,7 +2457,7 @@ describe("WorkbenchDialogs & Upgraded Lightbox", () => {
     // 豆包 renders its webpage-native 自动 label directly, and ignores 图生图 staged sources in empty state
     expect(screen.getByTestId("wb-output-preset-select")).toHaveTextContent("自动");
     expect(screen.getByText("输出尺寸")).toBeInTheDocument();
-    expect(screen.getByText("已就绪，共 6 个文生图任务")).toBeInTheDocument();
+    expect(screen.getByText("任务已就绪")).toBeInTheDocument();
     expect(screen.getByTestId("wb-prompt-meta-bar")).toHaveTextContent("3 条提示词");
     expect(screen.getAllByTestId("wb-prompt-line-num").map((el) => el.textContent).join("")).toBe("123");
     expect(screen.getByTestId("wb-planned-tasks")).toHaveTextContent("共 6 个任务");
@@ -2427,7 +2509,7 @@ describe("WorkbenchDialogs & Upgraded Lightbox", () => {
     );
     expect(screen.getByTestId("wb-output-preset-select")).toHaveTextContent("3:4（标准竖）");
     expect(screen.getByText("输出尺寸")).toBeInTheDocument();
-    expect(screen.getByTestId("wb-prompt-meta-bar")).toHaveTextContent("整段发送 · 1 条");
+    expect(screen.getByTestId("wb-prompt-meta-bar")).toHaveTextContent("整段发送 1 条");
     fireEvent.click(screen.getByTestId("wb-detach-template-btn"));
     expect(Workbench.setWorkbenchField).toHaveBeenCalledWith("detachTemplate", "");
 
@@ -2438,7 +2520,13 @@ describe("WorkbenchDialogs & Upgraded Lightbox", () => {
     expect(screen.getByTestId("wb-prompt-meta-bar")).toHaveTextContent("3 条提示词");
     expect(screen.getAllByTestId("wb-prompt-line-num").map((el) => el.textContent).join("")).toBe("123");
 
-    // Switch to 图生图 on Qianwen: shows 参考图 card, unified 原比例 label, and 统一描述/逐行配对 toggle
+    // Pop-out dialog in 文生图 uses distinct editor & line-num test IDs to avoid colliding with inline editor
+    fireEvent.click(screen.getByTestId("wb-prompt-edit-btn"));
+    expect(screen.getByTestId("wb-prompt-dialog-editor")).toHaveValue("完整模板第一段\n第二段\n第三段");
+    expect(screen.getAllByTestId("wb-prompt-dialog-editor-line-num").map((el) => el.textContent).join("")).toBe("123");
+    fireEvent.click(screen.getByTestId("wb-prompt-dialog-done-btn"));
+
+    // Switch to 图生图 on Qianwen: shows expanded 参考图 card, unified 原比例 label, and 统一描述/逐行配对 toggle
     act(() => {
       useAppStore.setState({
         workbench: makeWorkbench({
@@ -2463,13 +2551,44 @@ describe("WorkbenchDialogs & Upgraded Lightbox", () => {
         <WorkbenchPage />
       </TooltipProvider>,
     );
-    expect(screen.getByTestId("wb-sources-card")).toBeInTheDocument();
+    expect(screen.getByTestId("wb-config-card")).toHaveClass("shrink-0");
+    expect(screen.getByTestId("wb-sources-card")).toHaveClass("min-h-[212px]", "flex-1");
     expect(screen.getByText("参考图 (1)")).toBeInTheDocument();
     expect(screen.getByTestId("wb-output-preset-select")).toHaveTextContent("原比例");
     expect(screen.getByTestId("wb-repeat-row")).toHaveTextContent("每图次数");
     expect(screen.getByTestId("wb-start-btn")).toHaveTextContent("开始图生图 (2)");
     fireEvent.click(screen.getByTestId("wb-img-prompt-mode-btn"));
     expect(Workbench.setWorkbenchField).toHaveBeenCalledWith("imagePromptMode", "per_line");
+
+    fireEvent.click(screen.getByTestId("wb-prompt-edit-btn"));
+    expect(screen.getByTestId("wb-prompt-editor")).toHaveAttribute(
+      "placeholder",
+      "输入统一改图描述（支持多行），将整段搭配下方每张参考图批量生成...",
+    );
+    fireEvent.click(screen.getByTestId("wb-prompt-dialog-done-btn"));
+
+    // When imagePromptMode is per_line, dialog switches to LinePromptEditor with line numbers
+    act(() => {
+      useAppStore.setState({
+        workbench: makeWorkbench({
+          mode: "free",
+          page: TAB_GEN,
+          batchMode: 1,
+          platform: "千问",
+          prompts: "水彩插画风\n油画厚涂风",
+          imagePromptMode: "per_line",
+        }),
+      });
+    });
+    rerender(
+      <TooltipProvider>
+        <WorkbenchPage />
+      </TooltipProvider>,
+    );
+    expect(screen.getByTestId("wb-prompt-template-btn")).toHaveTextContent("逐行（2 条）水彩插画风");
+    fireEvent.click(screen.getByTestId("wb-prompt-edit-btn"));
+    expect(screen.getAllByTestId("wb-prompt-line-num").map((el) => el.textContent).join("")).toBe("12");
+    fireEvent.click(screen.getByTestId("wb-prompt-dialog-done-btn"));
 
     // Running wash mode locks the output size selector and never renders custom dimension inputs
     act(() => {
@@ -2527,7 +2646,7 @@ describe("WorkbenchDialogs & Upgraded Lightbox", () => {
     expect(screen.getByText("复制路径")).toBeInTheDocument();
     expect(screen.getByText("复制提示词")).toBeInTheDocument();
     expect(screen.getByText("作为参考图")).toBeInTheDocument();
-    expect(screen.getByText("发送到图片编辑")).toBeInTheDocument();
+    expect(screen.getByText("发送到批处理")).toBeInTheDocument();
     expect(screen.getByText("移除")).toBeInTheDocument();
     expect(screen.queryByText("删除图片")).not.toBeInTheDocument();
     expect(screen.queryByText("大图预览")).not.toBeInTheDocument();
@@ -2550,7 +2669,7 @@ describe("WorkbenchDialogs & Upgraded Lightbox", () => {
 
     // 4. Send to ImageEdit
     fireEvent.contextMenu(card);
-    fireEvent.click(await screen.findByText("发送到图片编辑"));
+    fireEvent.click(await screen.findByText("发送到批处理"));
     await act(async () => {
       await Promise.resolve();
     });
@@ -2740,5 +2859,72 @@ describe("WorkbenchDialogs & Upgraded Lightbox", () => {
     );
     expect(screen.queryByTestId("wb-output-resolution-wrap")).not.toBeInTheDocument();
     expect(screen.getByTestId("wb-output-caps-sync-btn")).toBeDisabled();
+  });
+
+  it("closes prompt dialog with Escape or Cmd/Ctrl+Enter without starting tasks, and supports template switch + reset inside dialog", async () => {
+    const washTemplates = [
+      { id: "doubao_wash", label: "洗图", kindLbl: "洗图", builtin: true, matched: true },
+      { id: "u1", label: "电商纯白洗图", kindLbl: "洗图", builtin: false, matched: true },
+    ];
+    renderWorkbench(
+      makeWorkbench({
+        mode: "wash",
+        prompts: "自定义旧洗图词",
+        promptChoice: "选择提示词",
+        promptIsDefault: false,
+        promptTemplates: washTemplates,
+        canStart: true,
+      }),
+    );
+
+    // Open, edit, and press Cmd/Ctrl+Enter: should flush & close dialog without starting tasks
+    fireEvent.click(screen.getByTestId("wb-prompt-edit-btn"));
+    const editor = screen.getByTestId("wb-prompt-editor");
+    fireEvent.change(editor, { target: { value: "更新后的洗图词" } });
+    fireEvent.keyDown(window, { key: "Enter", ctrlKey: true });
+
+    expect(screen.queryByTestId("wb-prompt-dialog")).not.toBeInTheDocument();
+    expect(Workbench.setWorkbenchField).toHaveBeenCalledWith("prompts", "更新后的洗图词");
+    expect(Workbench.startTasks).not.toHaveBeenCalled();
+
+    // Open again, reset default prompt, switch template, then close via Escape
+    fireEvent.click(screen.getByTestId("wb-prompt-edit-btn"));
+    fireEvent.click(screen.getByTestId("wb-prompt-dialog-reset-btn"));
+    expect(Workbench.applyWorkbenchPrompt).toHaveBeenCalledWith("选择提示词");
+
+    const dialogTplBtn = screen.getByTestId("wb-prompt-dialog-template-btn");
+    fireEvent.keyDown(dialogTplBtn, { key: "Enter" });
+    fireEvent.click(await screen.findByText("电商纯白洗图"));
+    expect(Workbench.applyWorkbenchPrompt).toHaveBeenCalledWith("电商纯白洗图");
+
+    fireEvent.keyDown(screen.getByTestId("wb-prompt-dialog"), { key: "Escape" });
+    expect(screen.queryByTestId("wb-prompt-dialog")).not.toBeInTheDocument();
+  });
+
+  it("opens prompt dialog in read-only mode while running so users can inspect and copy prompts", () => {
+    const copySpy = vi.spyOn(Core, "copyText").mockResolvedValue();
+    renderWorkbench(
+      makeWorkbench({
+        mode: "wash",
+        running: true,
+        prompts: "正在执行的洗图提示词",
+      }),
+    );
+
+    const viewBtn = screen.getByTestId("wb-prompt-edit-btn");
+    expect(viewBtn).toBeEnabled();
+    expect(viewBtn).toHaveTextContent("查看");
+    expect(screen.getByTestId("wb-prompt-template-btn")).toBeDisabled();
+
+    fireEvent.click(viewBtn);
+    expect(screen.getByTestId("wb-prompt-dialog")).toBeInTheDocument();
+    expect(screen.getByText("运行中只读")).toBeInTheDocument();
+    expect(screen.getByTestId("wb-prompt-dialog-readonly-banner")).toBeInTheDocument();
+    expect(screen.getByTestId("wb-prompt-editor")).toBeDisabled();
+    expect(screen.getByTestId("wb-prompt-dialog-template-btn")).toBeDisabled();
+    expect(screen.getByTestId("wb-prompt-dialog-done-btn")).toHaveTextContent("关闭");
+
+    fireEvent.click(screen.getByTestId("wb-prompt-dialog-copy-btn"));
+    expect(copySpy).toHaveBeenCalledWith("正在执行的洗图提示词");
   });
 });

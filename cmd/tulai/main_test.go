@@ -107,7 +107,7 @@ func TestDevelopmentAndInstalledShareData(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			profile := browser.ProfileDir(filepath.Join(installedDir, "BrowserData"), browser.KindFingerprint, "account-test")
+			profile := browser.ProfileDir(filepath.Join(installedDir, "BrowserData"), "account-test")
 			account, err := installedDB.AddBrowser("豆包", "共享账号", profile)
 			if err != nil {
 				installedDB.Close()

@@ -26,12 +26,16 @@ var (
 // Options 是界面和配方保存的原始选项。空值采用默认：格式保持原样、
 // 质量 90、裁剪居中、缩放 inside。
 type Options struct {
-	Format       string `json:"format,omitempty"`
-	CropWidth    int    `json:"crop_width,omitempty"`
-	CropHeight   int    `json:"crop_height,omitempty"`
-	CropPosition string `json:"crop_position,omitempty"`
-	CropRatio    string `json:"crop_ratio,omitempty"`
+	Tools        *BatchTools `json:"tools,omitempty"`
+	Format       string      `json:"format,omitempty"`
+	CropWidth    int         `json:"crop_width,omitempty"`
+	CropHeight   int         `json:"crop_height,omitempty"`
+	CropPosition string      `json:"crop_position,omitempty"`
+	CropRatio    string      `json:"crop_ratio,omitempty"`
 	// CropLeft/CropTop 是裁剪框在源图上的绝对位置。nil 表示按 CropPosition 定位。
+	// CropRefWidth/Height record the source on which a drag was made.
+	CropRefWidth   int     `json:"crop_ref_width,omitempty"`
+	CropRefHeight  int     `json:"crop_ref_height,omitempty"`
 	CropLeft       *int    `json:"crop_left,omitempty"`
 	CropTop        *int    `json:"crop_top,omitempty"`
 	ResizeWidth    int     `json:"resize_width,omitempty"`
@@ -64,7 +68,7 @@ type Normalized struct {
 	CropTop        int
 	ResizeWidth    int
 	ResizeHeight   int
-	ResizeMode     string // inside / fill / contain
+	ResizeMode     string // inside / fill / contain / cover
 	ResizeUpscale  bool
 	Rotate         int
 	FlipHorizontal bool
@@ -118,10 +122,16 @@ func Normalize(o Options) (Normalized, error) {
 		out.Format = "png"
 	case "webp":
 		out.Format = "webp"
-	case "avif":
-		out.Format = "avif"
+	case "avif", "bmp", "pdf", "docx", "xlsx":
+		out.Format = strings.ToLower(strings.TrimSpace(o.Format))
 	default:
-		return out, errors.New("imageedit: format must be original, jpeg, png, webp, or avif")
+		return out, errors.New("imageedit: format must be original, jpeg, png, webp, avif, bmp, pdf, docx or xlsx")
+	}
+	if err := o.Tools.Validate(); err != nil {
+		return out, err
+	}
+	if o.CropRefWidth < 0 || o.CropRefHeight < 0 || (o.CropRefWidth == 0) != (o.CropRefHeight == 0) || o.CropRefWidth > MaxPixels/max(1, o.CropRefHeight) {
+		return out, errors.New("裁剪参考尺寸无效")
 	}
 	if out.CropWidth < 0 || out.CropWidth > 65535 || out.CropHeight < 0 || out.CropHeight > 65535 {
 		return out, errors.New("imageedit: crop dimensions must be between 0 and 65535")
@@ -151,7 +161,7 @@ func Normalize(o Options) (Normalized, error) {
 		if !ok {
 			return out, errors.New(`imageedit: crop_ratio must be W:H like "16:9"`)
 		}
-		if rw <= 0 || rh <= 0 {
+		if rw <= 0 || rh <= 0 || math.IsNaN(rw/rh) || math.IsInf(rw/rh, 0) {
 			return out, errors.New("imageedit: crop_ratio must be positive")
 		}
 		out.CropRatio = formatRatio(rw) + ":" + formatRatio(rh)
@@ -160,10 +170,10 @@ func Normalize(o Options) (Normalized, error) {
 	switch strings.ToLower(strings.TrimSpace(o.ResizeMode)) {
 	case "", "inside":
 		out.ResizeMode = "inside"
-	case "fill", "contain":
+	case "fill", "contain", "cover":
 		out.ResizeMode = strings.ToLower(strings.TrimSpace(o.ResizeMode))
 	default:
-		return out, errors.New("imageedit: resize_mode must be inside, fill, or contain")
+		return out, errors.New("imageedit: resize_mode must be inside, fill, contain, or cover")
 	}
 
 	if out.Rotate != 0 && out.Rotate != 90 && out.Rotate != 180 && out.Rotate != 270 {
@@ -196,7 +206,7 @@ func Normalize(o Options) (Normalized, error) {
 // Enabled 判断这组选项是否要动图片。跟 moza 的判断一致。
 func Enabled(o Options) bool {
 	format := strings.ToLower(strings.TrimSpace(o.Format))
-	return (format != "" && format != "original") ||
+	return o.Tools.Active() || (format != "" && format != "original") ||
 		o.CropWidth > 0 || o.CropHeight > 0 ||
 		strings.TrimSpace(o.CropRatio) != "" ||
 		(o.CropLeft != nil && o.CropTop != nil && *o.CropLeft >= 0 && *o.CropTop >= 0) ||
@@ -216,8 +226,8 @@ func OutputExtension(n Normalized, sourceExt string) string {
 		return "png"
 	case "webp":
 		return "webp"
-	case "avif":
-		return "avif"
+	case "avif", "bmp", "pdf", "docx", "xlsx":
+		return n.Format
 	default:
 		ext := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(sourceExt), "."))
 		if ext == "jpeg" {

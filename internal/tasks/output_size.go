@@ -139,6 +139,23 @@ func (o OutputSize) NativeRatio(platform string) string {
 	return normalizeNativeRatioIn(o.Ratio, o.allowedRatiosFor(platform))
 }
 
+// nativeRatioWarning 核对豆包实际返回的像素，允许原生档位取整带来的 1% 偏差。
+// 多图回复可能只有部分图片采用选中比例，逐张提示，不裁剪或重发。
+func (o OutputSize) nativeRatioWarning(platform string, w, h int) string {
+	if platform != "豆包" || w <= 0 || h <= 0 {
+		return ""
+	}
+	want := o.NativeRatio(platform)
+	if want == "" {
+		return ""
+	}
+	rw, rh, err := ParseRatioLine(want)
+	if err != nil || math.Abs(float64(w)*float64(rh)/(float64(h)*float64(rw))-1) <= 0.01 {
+		return ""
+	}
+	return fmt.Sprintf("豆包已选 %s，实际返回 %d×%d，已保留原图", want, w, h)
+}
+
 // NativeResolution 返回应通过网页端原生分辨率控件设置的选项（如即梦 "2K" / "4K"）。
 // 未指定或当前网页不支持时返回空。
 func (o OutputSize) NativeResolution(platform string) string {

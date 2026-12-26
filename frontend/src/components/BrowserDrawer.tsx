@@ -7,16 +7,10 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
-import {
-  Badge,
-  Button,
-  IconButton,
-  OutlineBadge,
-  Tooltip,
-  type ButtonSize,
-} from "@/components/ui";
+import { Badge, Button, IconButton, Tooltip, type ButtonSize } from "@/components/ui";
 import { cn } from "@/lib/cn";
 import { Browser, Core, fireIpc } from "@/lib/ipc";
+import { findProvider } from "@/lib/providers";
 import { useEscapeHandler } from "@/lib/shortcuts";
 import {
   setAccountListLeft,
@@ -82,8 +76,8 @@ export function AccountViewButton({
   size?: ButtonSize;
 }) {
   const viewedId = useViewedAccountId();
-  const variant = viewedId === accountId ? "primary" : "outline";
-  const label = `查看浏览器 · ${name || `账号 #${accountId}`}`;
+  const variant = viewedId === accountId ? "secondary" : iconOnly ? "ghost" : "outline";
+  const label = `查看${name || `账号 #${accountId}`}的浏览器`;
   const onClick = () => fireIpc(() => Browser.openBrowserDrawer(accountId));
 
   if (iconOnly) {
@@ -102,20 +96,14 @@ export function AccountViewButton({
   }
 
   return (
-    <Button
-      text="查看画面"
-      icon="eye"
-      size={size}
-      variant={variant}
-      aria-label={label}
-      onClick={onClick}
-    />
+    <Button text="查看画面" icon="eye" size={size} variant={variant} aria-label={label} onClick={onClick} />
   );
 }
 
 export function BrowserDrawer() {
   const st = useBrowserDrawer();
   const listLeft = useAccountListLeft();
+  const dialog = useRef<HTMLDivElement>(null);
 
   const [viewport, setViewport] = useState(() => ({
     w: typeof window !== "undefined" ? window.innerWidth : 1160,
@@ -126,8 +114,7 @@ export function BrowserDrawer() {
   const [maximized, setMaximized] = useState(false);
 
   useEffect(() => {
-    const onResize = () =>
-      setViewport({ w: window.innerWidth || 1160, h: window.innerHeight || 740 });
+    const onResize = () => setViewport({ w: window.innerWidth || 1160, h: window.innerHeight || 740 });
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
   }, []);
@@ -166,7 +153,10 @@ export function BrowserDrawer() {
     const height = customSize ? Math.max(380, Math.min(customSize.height, maxH)) : defaultHeight;
 
     // Prefer right side of sidebar rail when wide enough, otherwise center in viewport
-    const defaultX = listLeft > 0 && w - width >= 180 ? Math.max(168, Math.round((w - width + 140) / 2)) : Math.round((w - width) / 2);
+    const defaultX =
+      listLeft > 0 && w - width >= 180
+        ? Math.max(168, Math.round((w - width + 140) / 2))
+        : Math.round((w - width) / 2);
     const rawX = position?.x ?? defaultX;
     const rawY = position?.y ?? (h - height) / 2;
 
@@ -185,7 +175,7 @@ export function BrowserDrawer() {
     const startX = e.clientX;
     const startY = e.clientY;
     const origLeft = frame.left;
-    const origTop = frame.top;
+    const origTop = dialog.current?.getBoundingClientRect().top ?? frame.top;
 
     const onMove = (ev: PointerEvent) => {
       setPosition({
@@ -209,9 +199,9 @@ export function BrowserDrawer() {
     const startX = e.clientX;
     const startY = e.clientY;
     const origW = frame.width;
-    const origH = frame.height;
+    const origH = dialog.current?.getBoundingClientRect().height || frame.height;
     const origLeft = frame.left;
-    const origTop = frame.top;
+    const origTop = dialog.current?.getBoundingClientRect().top ?? frame.top;
 
     setPosition((prev) => prev ?? { x: origLeft, y: origTop });
 
@@ -230,18 +220,19 @@ export function BrowserDrawer() {
   };
 
   const accountName = st.name || (st.accountId ? `账号 #${st.accountId}` : "账号浏览器");
-  const subtitle = [st.title, st.url].filter(Boolean).join(" · ");
+  const provider = findProvider(st.platform);
 
   return (
     <div
       role="dialog"
-      aria-label={`浏览器 · ${accountName}`}
+      ref={dialog}
+      aria-label={`${accountName}的浏览器`}
       data-testid="browser-drawer-dialog"
       style={{
         left: frame.left,
-        top: frame.top,
+        top: `max(${frame.top}px, var(--app-controls-bottom))`,
         width: frame.width,
-        height: frame.height,
+        height: `min(${frame.height}px, calc(100vh - var(--app-controls-bottom) - 14px))`,
       }}
       className={cn(
         "fixed z-[45] flex flex-col overflow-hidden rounded-[16px] border border-float-border bg-card float-shadow",
@@ -253,23 +244,37 @@ export function BrowserDrawer() {
         <div
           data-testid="browser-drawer-handle"
           onPointerDown={onDragStart}
-          className="flex min-w-0 flex-1 cursor-grab flex-col gap-0.5 select-none active:cursor-grabbing"
+          className="flex min-w-[130px] flex-1 cursor-grab flex-col gap-0.5 select-none active:cursor-grabbing"
         >
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="truncate text-sm font-semibold text-ink">{accountName}</span>
-            {st.platform ? <OutlineBadge text={st.platform} /> : null}
+          <div className="flex min-w-0 items-center gap-2">
+            {provider?.mark ? (
+              <img
+                src={provider.mark}
+                alt={provider.name}
+                title={provider.name}
+                draggable={false}
+                className="size-4 shrink-0 object-contain"
+              />
+            ) : (
+              st.platform && <span className="text-xs text-muted">{st.platform}</span>
+            )}
+            <span title={accountName} className="truncate text-sm font-semibold text-ink">
+              {accountName}
+            </span>
             {st.awaitingVerify && !st.err && !st.loading ? (
               <Badge text="等待人工验证" variant="warn" />
             ) : st.manual && !st.err && !st.loading ? (
-              <Badge text="手动操作" variant="warn" />
+              <span className="shrink-0 text-xs text-muted">手动操作</span>
             ) : null}
           </div>
-          {subtitle ? (
-            <span className="truncate text-xs text-muted">{subtitle}</span>
+          {st.title || st.url ? (
+            <span className="truncate text-xs text-muted" title={st.url || undefined}>
+              {st.title || st.url}
+            </span>
           ) : null}
         </div>
 
-        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+        <div className="flex max-w-full flex-wrap items-center gap-1.5">
           {st.copyReady && st.copyText ? (
             <Button
               text="复制内容"
@@ -285,7 +290,7 @@ export function BrowserDrawer() {
           ) : null}
           {(st.manual || st.resuming) && !st.loading && !st.err ? (
             <Button
-              text={st.resuming ? "正在恢复任务..." : "我已完成，继续任务"}
+              text={st.resuming ? "正在恢复任务…" : "我已完成，继续任务"}
               size="small"
               variant="primary"
               busy={Boolean(st.resuming)}
@@ -336,12 +341,7 @@ export function BrowserDrawer() {
               onClick={() => setMaximized((v) => !v)}
             />
           </Tooltip>
-          <Button
-            text="关闭"
-            size="small"
-            variant="ghost"
-            onClick={() => fireIpc(() => Browser.closeBrowserDrawer())}
-          />
+          <Button text="关闭" size="small" variant="ghost" onClick={closeDrawer} />
         </div>
       </div>
 
@@ -390,12 +390,7 @@ export function BrowserDrawer() {
         className="absolute right-0 bottom-0 z-10 flex size-4 cursor-nwse-resize items-end justify-end p-1 text-slate-400/70 hover:text-slate-200"
       >
         <svg width="8" height="8" viewBox="0 0 8 8" fill="none" aria-hidden="true">
-          <path
-            d="M7 1L1 7M7 4L4 7"
-            stroke="currentColor"
-            strokeWidth="1.2"
-            strokeLinecap="round"
-          />
+          <path d="M7 1L1 7M7 4L4 7" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
         </svg>
       </div>
     </div>

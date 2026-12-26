@@ -82,8 +82,49 @@ type SessionTask struct {
 	QualityNote  string
 }
 
+// normalizeSessionTask fills default Ord and returns a value copy suitable for caching/diffing.
+func normalizeSessionTask(i int, item SessionTask) SessionTask {
+	if item.Ord <= 0 {
+		item.Ord = i + 1
+	}
+	item.ID = 0
+	item.SessionID = 0
+	return item
+}
+
+func boolToInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+func (s *Store) readDataVersionTx(tx *sql.Tx) (int64, bool) {
+	var dv int64
+	if err := tx.QueryRow(`PRAGMA data_version`).Scan(&dv); err != nil {
+		return 0, false
+	}
+	return dv, true
+}
+
+func (s *Store) buildSessionSnapshot(items []SessionTask, sources []SessionSource) *sessionSnapshot {
+	tCopy := make([]SessionTask, len(items))
+	for i, it := range items {
+		tCopy[i] = normalizeSessionTask(i, it)
+	}
+	sCopy := make(map[string]SessionSource, len(sources))
+	for _, src := range sources {
+		if strings.TrimSpace(src.Path) == "" {
+			continue
+		}
+		sCopy[src.Path] = src
+	}
+	return &sessionSnapshot{tasks: tCopy, sources: sCopy}
+}
+
 // SaveActive 写入这一页的当前会话并把它标成活动。同页其他会话收起。
-// sess.ID 为 0 或已经不存在时新建一行。
+// sess.ID 为 0 或已经不存在时新建一行。当同一 Store 实例在无外部写入（PRAGMA data_version 未变）
+// 的前提下连续保存同一会话时，按行 diff 仅写入发生变更的任务与源图。
 func (s *Store) SaveActive(sess Session, items []SessionTask) (int64, error) {
 	if s == nil {
 		return 0, fmt.Errorf("配置库未打开")
@@ -100,6 +141,11 @@ func (s *Store) SaveActive(sess Session, items []SessionTask) (int64, error) {
 	defer tx.Rollback()
 	now := time.Now().Unix()
 	id := sess.ID
+	var curDV int64
+	hasDV := false
+	if dv, ok := s.readDataVersionTx(tx); ok {
+		curDV, hasDV = dv, true
+	}
 	if id > 0 {
 		var one int
 		err := tx.QueryRow(`SELECT 1 FROM sessions WHERE id=?`, id).Scan(&one)
@@ -126,6 +172,154 @@ func (s *Store) SaveActive(sess Session, items []SessionTask) (int64, error) {
 	if _, err = tx.Exec(`UPDATE sessions SET active=0 WHERE page=? AND id<>?`, sess.Page, id); err != nil {
 		return 0, fmt.Errorf("保存任务记录失败: %w", err)
 	}
+
+	// Incremental diff path guarded strictly by PRAGMA data_version.
+	cached := s.sessionCache[id]
+	canDiff := cached != nil && hasDV && cached.dataVersion == curDV
+	if canDiff {
+		// Verify normalized tasks have unique contiguous ords starting at 1 (matches full replacement semantics).
+		contiguous := true
+		for i, it := range items {
+			n := normalizeSessionTask(i, it)
+			if n.Ord != i+1 {
+				contiguous = false
+				break
+			}
+		}
+		if contiguous {
+			prevContiguous := true
+			for i, pt := range cached.tasks {
+				if pt.Ord != i+1 {
+					prevContiguous = false
+					break
+				}
+			}
+			contiguous = prevContiguous
+		}
+		if contiguous {
+			var diffUpdates []SessionTask
+			var diffInserts []SessionTask
+			minLen := min(len(items), len(cached.tasks))
+			for i := 0; i < minLen; i++ {
+				cur := normalizeSessionTask(i, items[i])
+				if cur != cached.tasks[i] {
+					diffUpdates = append(diffUpdates, cur)
+				}
+			}
+			for i := minLen; i < len(items); i++ {
+				diffInserts = append(diffInserts, normalizeSessionTask(i, items[i]))
+			}
+			// If diff is small (<50% of total), apply incremental updates.
+			if len(items) == 0 || len(diffUpdates)+len(diffInserts) <= max(4, len(items)/2) {
+				if len(items) < len(cached.tasks) {
+					if _, err = tx.Exec(`DELETE FROM session_tasks WHERE session_id=? AND ord>?`, id, len(items)); err != nil {
+						return 0, fmt.Errorf("保存任务记录失败: %w", err)
+					}
+				}
+				if len(diffUpdates) > 0 {
+					updStmt, err := tx.Prepare(`UPDATE session_tasks SET prompt=?, source=?, platform=?, account_id=?, account_name=?, status=?, outputs=?, error=?, at_unix=?, elapsed_ms=?, undispatched=?, quality_note=? WHERE session_id=? AND ord=?`)
+					if err != nil {
+						return 0, fmt.Errorf("保存任务记录失败: %w", err)
+					}
+					for _, item := range diffUpdates {
+						if _, err = updStmt.Exec(item.Prompt, item.Source, item.Platform, item.AccountID, item.AccountName, item.Status, item.Outputs, item.Error, item.At, item.ElapsedMS, boolToInt(item.Undispatched), item.QualityNote, id, item.Ord); err != nil {
+							updStmt.Close()
+							return 0, fmt.Errorf("保存任务记录失败: %w", err)
+						}
+					}
+					updStmt.Close()
+				}
+				if len(diffInserts) > 0 {
+					insStmt, err := tx.Prepare(`INSERT INTO session_tasks(session_id, ord, prompt, source, platform, account_id, account_name, status, outputs, error, at_unix, elapsed_ms, undispatched, quality_note) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+					if err != nil {
+						return 0, fmt.Errorf("保存任务记录失败: %w", err)
+					}
+					for _, item := range diffInserts {
+						if _, err = insStmt.Exec(id, item.Ord, item.Prompt, item.Source, item.Platform, item.AccountID, item.AccountName, item.Status, item.Outputs, item.Error, item.At, item.ElapsedMS, boolToInt(item.Undispatched), item.QualityNote); err != nil {
+							insStmt.Close()
+							return 0, fmt.Errorf("保存任务记录失败: %w", err)
+						}
+					}
+					insStmt.Close()
+				}
+
+				// Diff session_sources.
+				curSources := make(map[string]SessionSource, len(sess.Sources))
+				var srcUpserts []SessionSource
+				for _, src := range sess.Sources {
+					if strings.TrimSpace(src.Path) == "" {
+						continue
+					}
+					curSources[src.Path] = src
+					if prev, ok := cached.sources[src.Path]; !ok || prev != src {
+						srcUpserts = append(srcUpserts, src)
+					}
+				}
+				var srcDeletes []string
+				for p := range cached.sources {
+					if _, ok := curSources[p]; !ok {
+						srcDeletes = append(srcDeletes, p)
+					}
+				}
+				if len(srcDeletes) > 0 {
+					delStmt, err := tx.Prepare(`DELETE FROM session_sources WHERE session_id=? AND path=?`)
+					if err != nil {
+						return 0, fmt.Errorf("保存洗图进度失败: %w", err)
+					}
+					for _, p := range srcDeletes {
+						if _, err = delStmt.Exec(id, p); err != nil {
+							delStmt.Close()
+							return 0, fmt.Errorf("保存洗图进度失败: %w", err)
+						}
+					}
+					delStmt.Close()
+				}
+				if len(srcUpserts) > 0 {
+					srcStmt, err := tx.Prepare(`INSERT OR REPLACE INTO session_sources(session_id, path, washed, output, updated_at) VALUES(?,?,?,?,?)`)
+					if err != nil {
+						return 0, fmt.Errorf("保存洗图进度失败: %w", err)
+					}
+					for _, item := range srcUpserts {
+						if _, err = srcStmt.Exec(id, item.Path, boolToInt(item.Washed), item.Output, now); err != nil {
+							srcStmt.Close()
+							return 0, fmt.Errorf("保存洗图进度失败: %w", err)
+						}
+					}
+					srcStmt.Close()
+				}
+
+				// Update cached snapshot in place (zero full-slice/map reallocations).
+				if err = tx.Commit(); err != nil {
+					return 0, fmt.Errorf("保存任务记录失败: %w", err)
+				}
+				if s.sessionCache != nil {
+					var dv int64
+					if err := s.db.QueryRow(`PRAGMA data_version`).Scan(&dv); err == nil {
+						if len(items) < len(cached.tasks) {
+							cached.tasks = cached.tasks[:len(items)]
+						}
+						for _, u := range diffUpdates {
+							cached.tasks[u.Ord-1] = u
+						}
+						if len(diffInserts) > 0 {
+							cached.tasks = append(cached.tasks, diffInserts...)
+						}
+						for _, p := range srcDeletes {
+							delete(cached.sources, p)
+						}
+						for _, src := range srcUpserts {
+							cached.sources[src.Path] = src
+						}
+						cached.dataVersion = dv
+					} else {
+						delete(s.sessionCache, id)
+					}
+				}
+				return id, nil
+			}
+		}
+	}
+
 	if _, err = tx.Exec(`DELETE FROM session_tasks WHERE session_id=?`, id); err != nil {
 		return 0, fmt.Errorf("保存任务记录失败: %w", err)
 	}
@@ -144,12 +338,8 @@ func (s *Store) SaveActive(sess Session, items []SessionTask) (int64, error) {
 			if ord <= 0 {
 				ord = i + 1
 			}
-			undispatched := 0
-			if item.Undispatched {
-				undispatched = 1
-			}
 			if _, err = taskStmt.Exec(
-				id, ord, item.Prompt, item.Source, item.Platform, item.AccountID, item.AccountName, item.Status, item.Outputs, item.Error, item.At, item.ElapsedMS, undispatched, item.QualityNote); err != nil {
+				id, ord, item.Prompt, item.Source, item.Platform, item.AccountID, item.AccountName, item.Status, item.Outputs, item.Error, item.At, item.ElapsedMS, boolToInt(item.Undispatched), item.QualityNote); err != nil {
 				return 0, fmt.Errorf("保存任务记录失败: %w", err)
 			}
 		}
@@ -165,17 +355,21 @@ func (s *Store) SaveActive(sess Session, items []SessionTask) (int64, error) {
 			if strings.TrimSpace(item.Path) == "" {
 				continue
 			}
-			washed := 0
-			if item.Washed {
-				washed = 1
-			}
-			if _, err = srcStmt.Exec(id, item.Path, washed, item.Output, now); err != nil {
+			if _, err = srcStmt.Exec(id, item.Path, boolToInt(item.Washed), item.Output, now); err != nil {
 				return 0, fmt.Errorf("保存洗图进度失败: %w", err)
 			}
 		}
 	}
 	if err = tx.Commit(); err != nil {
 		return 0, fmt.Errorf("保存任务记录失败: %w", err)
+	}
+	if s.sessionCache != nil {
+		snap := s.buildSessionSnapshot(items, sess.Sources)
+		if err := s.db.QueryRow(`PRAGMA data_version`).Scan(&snap.dataVersion); err == nil {
+			s.sessionCache[id] = snap
+		} else {
+			delete(s.sessionCache, id)
+		}
 	}
 	return id, nil
 }

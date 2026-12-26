@@ -95,3 +95,9 @@ func TestPageSleep(t *testing.T) {
 		t.Fatalf("canceled Sleep = %v, want context.Canceled", err)
 	}
 }
+
+func TestLocalEndpoint(t *testing.T) {
+	if Endpoint(9333) != "fingerprint://9333" {
+		t.Fatalf("endpoint = %q", Endpoint(9333))
+	}
+}

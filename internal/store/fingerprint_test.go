@@ -5,31 +5,29 @@ import (
 	"testing"
 )
 
-func TestManagedFingerprintAccountAndProxy(t *testing.T) {
+func TestManagedChromiumAccountAndProxy(t *testing.T) {
 	s, err := Open(filepath.Join(t.TempDir(), "config.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer s.Close()
 
-	if s.Get("browser_backend") != EngineFingerprint {
-		t.Fatalf("unexpected default browser_backend=%q", s.Get("browser_backend"))
+	var columns int
+	if err := s.db.QueryRow("SELECT COUNT(*) FROM pragma_table_info('browsers') WHERE name = 'browser_engine'").Scan(&columns); err != nil || columns != 0 {
+		t.Fatalf("per-account engine column count=%d, err=%v", columns, err)
 	}
 
 	root := t.TempDir()
 	fpDir := filepath.Join(root, "Fingerprint", "account-fp")
-	fp, err := s.AddManagedBrowser("千问", "主力账号", fpDir, EngineFingerprint)
+	fp, err := s.AddBrowser("千问", "主力账号", fpDir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if fp.Engine != EngineFingerprint || fp.UserDataDir != fpDir {
+	if fp.UserDataDir != fpDir {
 		t.Fatalf("unexpected managed browser: %+v", fp)
 	}
-	if _, err := s.AddManagedBrowser("未知平台", "bad", fpDir, EngineFingerprint); err == nil {
-		t.Fatal("unsupported platform accepted Fingerprint engine")
-	}
-	if _, err := s.AddManagedBrowser("豆包", "bad-engine", fpDir, "OtherEngine"); err == nil {
-		t.Fatal("unsupported engine accepted")
+	if _, err := s.AddBrowser("未知平台", "bad", fpDir); err == nil {
+		t.Fatal("unsupported account platform accepted")
 	}
 
 	if err := s.SetBrowserProxy(fp.ID, "http://user:pass@127.0.0.1:8080"); err != nil {

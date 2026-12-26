@@ -1,4 +1,4 @@
-import { Button, Progress, Tooltip } from "@/components/ui";
+import { IconButton, Progress, Tooltip } from "@/components/ui";
 import { cn } from "@/lib/cn";
 import { Core, fireIpc } from "@/lib/ipc";
 import { describeUpdateProgress } from "@/lib/updateProgress";
@@ -13,157 +13,82 @@ export function UpdateNoticeBanner({
   folded: boolean;
   onOpenSettings: () => void;
 }) {
-  const showSidebarUpdate = Boolean((update.visible && update.version) || update.deferred);
-  if (!showSidebarUpdate) return null;
+  if (!(update.visible && update.version) && !update.deferred) return null;
 
-  const updateProg = describeUpdateProgress(update);
-  const sidebarUpdateTooltip = updateProg.active
-    ? [
-        updateProg.stageLabel,
-        updateProg.percentLabel,
-        updateProg.speedText,
-        updateProg.etaText,
-      ]
-        .filter(Boolean)
-        .join(" · ")
-    : `发现新版本 v${update.version}`;
+  const progress = describeUpdateProgress(update);
+  const label = update.deferred ? "等待更新" : `${progress.active ? "更新" : "新版本"} v${update.version}`;
+  const details = progress.active
+    ? [progress.stageLabel, progress.percentLabel, progress.speedText, progress.etaText].filter(Boolean)
+    : [label];
+  const tone =
+    progress.tone === "warn"
+      ? "text-status-warn"
+      : progress.tone === "success"
+        ? "text-status-ok"
+        : "text-accent";
 
-  const card = (
-    <div
-      role="button"
-      tabIndex={0}
-      data-testid="sidebar-update-card"
-      onClick={onOpenSettings}
-      onKeyDown={(e) => {
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          onOpenSettings();
-        }
-      }}
-      className={cn(
-        "animate-tulai-banner-in mb-1 flex cursor-pointer flex-col gap-1.5 rounded-[12px] border p-2 transition-colors",
-        updateProg.tone === "warn"
-          ? "border-[var(--status-warn-border)] bg-[var(--status-warn-bg)] hover:opacity-90"
-          : updateProg.tone === "success"
-            ? "border-[var(--status-ok-border)] bg-[var(--status-ok-bg)] hover:opacity-90"
-            : "border-accent-border bg-accent-soft hover:bg-accent-border/35",
-        folded && "w-full items-center px-1.5 py-1.5",
-      )}
-    >
-      {updateProg.active ? (
-        folded ? (
-          <>
-            <span
-              className={cn(
-                "tnum text-[10px] leading-none font-semibold",
-                updateProg.tone === "warn"
-                  ? "text-status-warn"
-                  : updateProg.tone === "success"
-                    ? "text-status-ok"
-                    : "text-accent",
-              )}
-            >
-              {updateProg.compactPercent}
-            </span>
-            <Progress
-              size="xs"
-              value={updateProg.fraction}
-              indeterminate={updateProg.indeterminate}
-              active={updateProg.shimmerActive}
-              tone={updateProg.tone}
-              aria-label="侧边栏更新进度"
-            />
-          </>
-        ) : (
-          <>
-            <div className="flex items-center justify-between gap-1">
-              <span
-                className={cn(
-                  "min-w-0 truncate text-[11px] font-medium",
-                  updateProg.tone === "warn"
-                    ? "text-status-warn"
-                    : updateProg.tone === "success"
-                      ? "text-status-ok"
-                      : "text-accent",
-                )}
-              >
-                {updateProg.phase === "deferred"
-                  ? "等待更新"
-                  : update.version
-                    ? `更新 v${update.version}`
-                    : "正在更新"}
+  return (
+    <div className="mb-1 flex w-full items-center gap-1 rounded-[10px] bg-rail-hover">
+      <Tooltip content={details.join("，")} side="right">
+        <button
+          type="button"
+          data-testid="sidebar-update-card"
+          aria-label={`查看更新，${details.join("，")}`}
+          onClick={onOpenSettings}
+          className={cn(
+            "tnum flex min-w-0 flex-1 cursor-pointer flex-col gap-1.5 rounded-[10px] py-2 text-left text-xs font-medium hover:bg-rail-active",
+            folded ? "items-center px-0.5 text-[11px]" : "px-2.5",
+          )}
+        >
+          <span
+            className={cn("flex w-full items-center gap-1", folded ? "justify-center" : "justify-between")}
+          >
+            {!folded && <span className="truncate text-ink">{label}</span>}
+            {progress.active ? (
+              <span data-testid="sidebar-update-percent" className={tone}>
+                {progress.compactPercent}
               </span>
-              <span
-                data-testid="sidebar-update-percent"
-                className={cn(
-                  "tnum shrink-0 text-[10px] font-semibold",
-                  updateProg.tone === "warn"
-                    ? "text-status-warn"
-                    : updateProg.tone === "success"
-                      ? "text-status-ok"
-                      : "text-accent",
-                )}
-              >
-                {updateProg.compactPercent}
-              </span>
-            </div>
-            <Progress
-              data-testid="sidebar-update-progress"
-              size="xs"
-              value={updateProg.fraction}
-              indeterminate={updateProg.indeterminate}
-              active={updateProg.shimmerActive}
-              tone={updateProg.tone}
-              aria-label="侧边栏更新进度"
-            />
-            <span className="tnum truncate text-[10px] text-muted">
-              {updateProg.speedText
-                ? updateProg.etaText
-                  ? `${updateProg.speedText} · ${updateProg.etaText}`
-                  : updateProg.speedText
-                : updateProg.stalled
-                  ? "等待响应中…"
-                  : updateProg.stageLabel}
-            </span>
-          </>
-        )
-      ) : (
-        <>
-          <span className="tnum text-[11px] font-medium text-accent">
-            {folded ? "更新" : `新版本 v${update.version}`}
+            ) : folded ? (
+              <span className={tone}>更新</span>
+            ) : null}
           </span>
-          {!folded ? (
-            <div className="flex items-center gap-1">
-              <Button
-                text="查看"
+          {progress.active && (
+            <>
+              <Progress
+                data-testid="sidebar-update-progress"
                 size="xs"
-                variant="ghost"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onOpenSettings();
-                }}
+                value={progress.fraction}
+                indeterminate={progress.indeterminate}
+                tone={progress.tone}
+                aria-label="侧边栏更新进度"
               />
-              <Button
-                text="忽略"
-                size="xs"
-                variant="ghost"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  fireIpc(() => Core.updateAction("dismiss"));
-                }}
-              />
-            </div>
-          ) : null}
-        </>
+              {!folded && (
+                <span className="flex w-full flex-wrap justify-between gap-x-1 text-[11px] font-normal text-muted">
+                  {progress.speedText ? (
+                    <>
+                      <span>{progress.speedText}</span>
+                      {progress.etaText && <span>{progress.etaText}</span>}
+                    </>
+                  ) : (
+                    <span>{progress.stalled ? "等待响应…" : progress.stageLabel}</span>
+                  )}
+                </span>
+              )}
+            </>
+          )}
+        </button>
+      </Tooltip>
+      {!folded && !progress.active && (
+        <Tooltip content="忽略此版本" side="right">
+          <IconButton
+            icon="x"
+            size="xs"
+            variant="ghost"
+            aria-label="忽略"
+            onClick={() => fireIpc(() => Core.updateAction("dismiss"))}
+          />
+        </Tooltip>
       )}
     </div>
-  );
-
-  return folded ? (
-    <Tooltip content={sidebarUpdateTooltip} side="right">
-      {card}
-    </Tooltip>
-  ) : (
-    card
   );
 }

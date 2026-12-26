@@ -1,4 +1,4 @@
-// Package cdp provides tulai's page API for managed Fingerprint sessions.
+// Package cdp provides tulai's page API for managed Chromium sessions.
 // 标签页管理、DOM 查询、JS 执行、文件上传、截图、状态探测与 Go↔页面桥。
 package cdp
 
@@ -18,14 +18,14 @@ import (
 	cdprotoInput "github.com/chromedp/cdproto/input"
 	"github.com/chromedp/cdproto/page"
 	cdprotoRuntime "github.com/chromedp/cdproto/runtime"
+	"github.com/xxww0098/tulai/fingerprint/kernel"
 	"github.com/xxww0098/tulai/internal/fingerprint"
-
 	"github.com/xxww0098/tulai/internal/logging"
 )
 
 // Client 对应一个已启动的受管浏览器进程。
 type Client struct {
-	proc     *fingerprint.Process
+	proc     *kernel.Process
 	alloc    context.Context
 	allocCan context.CancelFunc
 	wsURL    string
@@ -146,7 +146,7 @@ func (c *Client) newSession(rawURL string, onLog func(string), isolated bool) (*
 
 func (c *Client) finishSession(ctx context.Context, cancel context.CancelFunc, target string, onLog func(string)) (*Session, error) {
 	s := &Session{client: c, ctx: ctx, cancel: cancel, target: target, hooks: map[string]func(string) string{}, onLog: onLog}
-	s.unsubscribe = c.proc.Subscribe(func(event fingerprint.Event) {
+	s.unsubscribe = c.proc.Subscribe(func(event kernel.Event) {
 		if event.Target != target {
 			return
 		}
@@ -718,7 +718,7 @@ func (s *Session) KeepAlive(ctx context.Context, interval time.Duration) {
 
 // fingerprintExecutor translates the existing typed page commands into the private launcher pipe.
 type fingerprintExecutor struct {
-	proc   *fingerprint.Process
+	proc   *kernel.Process
 	target string
 }
 

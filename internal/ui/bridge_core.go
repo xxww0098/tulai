@@ -67,24 +67,24 @@ type PlatformNavDTO struct {
 
 // ShellStateDTO is the top-level shell snapshot pushed to the frontend.
 type ShellStateDTO struct {
-	Tab          int              `json:"tab"`
-	Platform     string           `json:"platform"`
-	Platforms    []PlatformNavDTO `json:"platforms"`
-	Dark         bool             `json:"dark"`
-	NavCollapsed bool             `json:"navCollapsed"`
-	NavManual    bool             `json:"navManual"`
-	LogOpen      bool             `json:"logOpen"`
-	WizardOn     bool             `json:"wizardOn"`
-	Running      bool             `json:"running"`
-	RunPage      int              `json:"runPage"`
-	ProgText     string           `json:"progText"`
-	Progress     float64          `json:"progress"`
-	LogTotal     int              `json:"logTotal"`
-	LogWarnings  int              `json:"logWarnings"`
-	LogErrors    int              `json:"logErrors"`
-	Pool         PoolSummaryDTO   `json:"pool"`
-	Update       UpdateStateDTO   `json:"update"`
-	ToastSeq     int              `json:"toastSeq"`
+	Tab             int              `json:"tab"`
+	Platform        string           `json:"platform"`
+	Platforms       []PlatformNavDTO `json:"platforms"`
+	Dark            bool             `json:"dark"`
+	NavCollapsed    bool             `json:"navCollapsed"`
+	NavManual       bool             `json:"navManual"`
+	LogOpen         bool             `json:"logOpen"`
+	WizardOn        bool             `json:"wizardOn"`
+	Running         bool             `json:"running"`
+	RunPage         int              `json:"runPage"`
+	ProgText        string           `json:"progText"`
+	Progress        float64          `json:"progress"`
+	LogTotal        int              `json:"logTotal"`
+	LogWarnings     int              `json:"logWarnings"`
+	LogErrors       int              `json:"logErrors"`
+	Pool            PoolSummaryDTO   `json:"pool"`
+	Update          UpdateStateDTO   `json:"update"`
+	ToastSeq        int              `json:"toastSeq"`
 	ToastText       string           `json:"toastText"`
 	ToastLevel      string           `json:"toastLevel"`
 	Version         string           `json:"version"`
@@ -134,27 +134,26 @@ type WizardStepDTO struct {
 
 // WizardStateDTO represents the first-run onboarding wizard snapshot.
 type WizardStateDTO struct {
-	On             bool            `json:"on"`
-	Step           string          `json:"step"`
-	Choice         string          `json:"choice"`
-	First          bool            `json:"first"`
-	Steps          []WizardStepDTO `json:"steps"`
-	Phase          string          `json:"phase"`
-	Note           string          `json:"note"`
-	Err            string          `json:"err"`
-	NavFailed      bool            `json:"navFailed"`
-	AccountID      int64           `json:"accountId"`
-	AccountName    string          `json:"accountName"`
-	PlanBackend    string          `json:"planBackend"`
-	PlanKind       string          `json:"planKind"`
-	PlanTitle      string          `json:"planTitle"`
-	PlanDetail     string          `json:"planDetail"`
-	PlanCanNext    bool            `json:"planCanNext"`
-	PlanBlocked    string          `json:"planBlocked"`
-	PlanNeedsDL    bool            `json:"planNeedsDl"`
-	RuntimeBusy    bool            `json:"runtimeBusy"`
-	RuntimePercent float64         `json:"runtimePercent"`
-	RuntimeStatus  string          `json:"runtimeStatus"`
+	On          bool            `json:"on"`
+	Step        string          `json:"step"`
+	Choice      string          `json:"choice"`
+	First       bool            `json:"first"`
+	Steps       []WizardStepDTO `json:"steps"`
+	Phase       string          `json:"phase"`
+	Note        string          `json:"note"`
+	Err         string          `json:"err"`
+	NavFailed   bool            `json:"navFailed"`
+	AccountID   int64           `json:"accountId"`
+	AccountName string          `json:"accountName"`
+
+	PlanTitle      string  `json:"planTitle"`
+	PlanDetail     string  `json:"planDetail"`
+	PlanCanNext    bool    `json:"planCanNext"`
+	PlanBlocked    string  `json:"planBlocked"`
+	PlanNeedsDL    bool    `json:"planNeedsDl"`
+	RuntimeBusy    bool    `json:"runtimeBusy"`
+	RuntimePercent float64 `json:"runtimePercent"`
+	RuntimeStatus  string  `json:"runtimeStatus"`
 }
 
 func defaultPlatformNavs() []PlatformNavDTO {
@@ -266,9 +265,9 @@ func (a *App) buildShellState() ShellStateDTO {
 			Installed:    a.updateInstalled,
 			Deferred:     a.updateDeferred,
 		},
-		ToastSeq:    a.toastSeq,
-		ToastText:   a.toastText,
-		ToastLevel:  a.toastLevel,
+		ToastSeq:        a.toastSeq,
+		ToastText:       a.toastText,
+		ToastLevel:      a.toastLevel,
 		Version:         currentVersion(),
 		OS:              runtime.GOOS,
 		MediaOrigin:     a.ensureMedia().Origin(),
@@ -628,19 +627,18 @@ func (a *App) buildWizardState() WizardStateDTO {
 		})
 	}
 	return WizardStateDTO{
-		On:             a.wizardOn,
-		Step:           wizardStepID(a.wizardStep),
-		Choice:         a.wizardChoice,
-		First:          a.wizardFirst,
-		Steps:          steps,
-		Phase:          a.wizardPhase,
-		Note:           a.wizardNote,
-		Err:            a.wizardErr,
-		NavFailed:      a.wizardNavFailed,
-		AccountID:      a.wizardAccount.ID,
-		AccountName:    a.wizardAccount.Name,
-		PlanBackend:    a.wizardPlan.Backend,
-		PlanKind:       a.wizardPlan.Kind,
+		On:          a.wizardOn,
+		Step:        wizardStepID(a.wizardStep),
+		Choice:      a.wizardChoice,
+		First:       a.wizardFirst,
+		Steps:       steps,
+		Phase:       a.wizardPhase,
+		Note:        a.wizardNote,
+		Err:         a.wizardErr,
+		NavFailed:   a.wizardNavFailed,
+		AccountID:   a.wizardAccount.ID,
+		AccountName: a.wizardAccount.Name,
+
 		PlanTitle:      a.wizardPlan.Title,
 		PlanDetail:     a.wizardPlan.Detail,
 		PlanCanNext:    a.wizardPlan.CanNext,

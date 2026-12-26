@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/xxww0098/tulai/fingerprint/kernel"
 	"github.com/xxww0098/tulai/internal/fingerprint"
 )
 
@@ -68,10 +69,10 @@ type SliderLook struct {
 	Passed bool
 }
 
-// SliderConn 附着在已打开的 Fingerprint 账号上。关闭时只 detach，不关掉用户的标签页。
+// SliderConn 附着在已打开的 Chromium 账号上。关闭时只 detach，不关掉用户的标签页。
 type SliderConn struct {
 	endpoint string
-	proc     *fingerprint.Process
+	proc     *kernel.Process
 	mu       sync.Mutex
 	sess     map[string]string
 	closed   chan struct{}
@@ -123,7 +124,7 @@ type sliderTarget struct {
 	URL  string
 }
 
-// DialSlider 连接应用内的 Fingerprint 账号句柄；不监听或连接调试端口。
+// DialSlider 连接应用内的 Chromium 账号句柄；不监听或连接调试端口。
 func DialSlider(ctx context.Context, endpoint string) (*SliderConn, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err

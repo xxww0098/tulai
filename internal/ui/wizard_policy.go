@@ -6,7 +6,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/xxww0098/tulai/internal/browser"
 	"github.com/xxww0098/tulai/internal/cdp"
 	"github.com/xxww0098/tulai/internal/provider"
 )
@@ -39,7 +38,6 @@ func wizardSteps() []wizardStep {
 type wizardAccount struct {
 	Platform  string
 	Name      string
-	Engine    string
 	LoggedIn  bool
 	Health    string
 	CoolUntil int64
@@ -72,8 +70,6 @@ func wizardShouldShow(complete string, accounts []wizardAccount) bool {
 }
 
 type wizardBrowserPlan struct {
-	Backend       string
-	Kind          string
 	Title         string
 	Detail        string
 	NeedsDownload bool
@@ -81,31 +77,25 @@ type wizardBrowserPlan struct {
 	Blocked       string
 }
 
-func planAccountBrowser(engine string, ready, supported bool) wizardBrowserPlan {
-	kind := browser.CanonicalBackend(engine)
+func planAccountBrowser(version string, ready, supported bool) wizardBrowserPlan {
+	name := strings.TrimSpace("Chromium " + version)
 	if ready {
 		return wizardBrowserPlan{
-			Backend: kind,
-			Kind:    kind,
-			Title:   kind + " 已就绪",
-			Detail:  "tulai 通过私有 CDP 管道控制 fingerprint-chromium，每个账号独立保存登录资料和固定指纹种子",
+			Title:   name + " 已就绪",
+			Detail:  "图来通过私有管道控制受管 Chromium，每个账号独立保存登录资料和指纹配置",
 			CanNext: true,
 		}
 	}
 	if supported {
 		return wizardBrowserPlan{
-			Backend:       kind,
-			Kind:          kind,
-			Title:         "安装 " + kind,
-			Detail:        "首次使用需要下载 Fingerprint 浏览器和运行环境。安装完成后即可登录服务商账号。",
+			Title:         "安装 " + name,
+			Detail:        "首次使用会下载独立内核和运行环境。通过启动自检后即可登录服务商账号。",
 			NeedsDownload: true,
 		}
 	}
 	return wizardBrowserPlan{
-		Backend: kind,
-		Kind:    kind,
-		Title:   "当前架构不支持 " + kind,
-		Blocked: "Fingerprint (fingerprint-chromium) 目前支持 Windows x64、macOS Apple Silicon 和 Linux x64。",
+		Title:   "当前架构不支持 Chromium",
+		Blocked: "Chromium 目前支持 Windows x64、macOS Apple Silicon 和 Linux x64。",
 	}
 }
 

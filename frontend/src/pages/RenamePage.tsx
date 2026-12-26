@@ -23,7 +23,7 @@ export function RenamePage() {
   });
 
   if (!rawState && loading) {
-    return <PageSkeleton rows={6} />;
+    return <PageSkeleton page="rename" />;
   }
 
   const rows = st.rows ?? [];
@@ -76,17 +76,16 @@ export function RenamePage() {
   return (
     <div
       onPaste={handleContainerPaste}
-      className="relative flex h-full min-h-0 flex-1 flex-col bg-paper px-3 pb-3"
+      className="relative flex h-full min-h-0 flex-1 flex-col bg-paper pb-3"
     >
-      <div className="app-drag-region h-2.5 shrink-0" />
       <DropZoneOverlay
         active={isDragging}
         label="松开以导入待重命名文件"
         sublabel="支持拖入多个文件或文件夹"
       />
 
-      <div className="bento-shadow flex min-h-0 flex-1 flex-col overflow-hidden rounded-[16px] border border-hairline bg-card">
-        <RenameModeTabs mode={st.mode} busy={Boolean(st.busy)} />
+      <RenameModeTabs mode={st.mode} busy={Boolean(st.busy)} />
+      <div className="bento-shadow mx-3 flex min-h-0 flex-1 flex-col overflow-hidden rounded-[16px] border border-hairline bg-card">
         <RenameRulePanels st={st} onCopyOriginalNames={handleCopyOriginalNames} />
         <RenamePreviewTable st={st} inlineEditable={inlineEditable} />
         <RenameFooterBar st={st} />

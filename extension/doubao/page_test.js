@@ -299,7 +299,56 @@ for (const prefix of ['生成图片：', '生成图片: ']) {
   assert.deepStrictEqual(Page.resultImages(doc, marked).map(image => image.url), ['https://cdn.example/new-mode.png'])
 }
 
+async function testHomeImageMode() {
+  const doc = makeDoc('www.doubao.com')
+  const home = doc.body.append(new El('div', { 'data-testid': 'flow_chat_guidance_page' }))
+  // 新首页把快捷卡片和输入区分列在不同分支，距离超过旧技能栏的查找范围。
+  let container = home
+  for (let i = 0; i < 5; i++) container = container.append(new El('div'))
+  const input = container.append(new El('div', { 'data-testid': 'chat_input' }))
+  input.append(new El('textarea'))
+  const cards = parent => parent.append(new El('div', { 'data-testid': 'work-home-scene-suggestions' }))
+  const another = doc.body.append(new El('div', { 'data-testid': 'flow_chat_guidance_page' }))
+  const ignored = [
+    cards(another).append(new El('button')).addText('图片生成'),
+    cards(home.append(new El('div', { 'data-role': 'assistant' }))).append(new El('button')).addText('图片生成'),
+    cards(home.append(new El('aside'))).append(new El('button')).addText('图片生成'),
+    cards(home.append(new El('div', { 'aria-hidden': 'true' }))).append(new El('button')).addText('图片生成'),
+    home.append(new El('button')).addText('图片生成'),
+  ]
+  const row = cards(home)
+  ignored.push(row.append(new El('button')).addText('图片生成教程'))
+  ignored.push(row.append(new El('button', { 'aria-disabled': 'true' })).addText('图像生成'))
+  const workspace = doc.body.append(new El('button', { 'data-testid': 'workspace-switch-chip' })).addText('豆包工作')
+  const tabs = home.append(new El('div', { 'data-testid': 'work-home-scene-tabs' }))
+  const visual = tabs.append(new El('button')).addText('视觉创作')
+  const unavailable = await Page.ensureImageMode(doc, null, 100)
+  assert.strictEqual(unavailable.code, 'E_DOUBAO_WORK_MODE')
+  assert.match(unavailable.error, /豆包工作.*个人账号.*未开始任务/)
+  const caps = await Page.probeOutputCaps(doc, 100)
+  assert.strictEqual(caps.ok, false)
+  assert.strictEqual(caps.code, unavailable.code)
+  assert.ok(!workspace.clicked && !visual.clicked, '不切换账号身份，也不把视觉创作当成图片生成入口')
+  workspace.opacity = '0'
+  assert.doesNotMatch((await Page.ensureImageMode(doc, null, 100)).error, /豆包工作/)
+  workspace.opacity = '1'
+  // 即使处于工作版，能找到真实的图片生成入口时仍应正常使用。
+  const entry = row.append(new El('button')).addText('图片生成')
+  entry.click = function () {
+    this.clicked = (this.clicked || 0) + 1
+    input.append(new El('div', { 'data-testid': 'skill_input_exit_button', 'data-value': '3' })).addText('图片生成')
+  }
+  const trace = traceScript.runInThisContext()
+  assert.strictEqual(Page.imageModeActive(doc), false, '首页推荐卡片不代表已经选中图片生成')
+  assert.strictEqual((await Page.ensureImageMode(doc, null, 500, trace)).ok, true, trace.lines().join('\n'))
+  assert.strictEqual((await Page.ensureImageMode(doc, null, 250)).already, true)
+  assert.strictEqual(entry.clicked, 1)
+  assert.ok(ignored.every(el => !el.clicked), '只允许操作当前输入区所属首页的可用图片生成卡片')
+  assert.match(trace.lines().join('\n'), /work-home-scene-suggestions/)
+}
+
 async function testImageMode() {
+  await testHomeImageMode()
   const { doc, box } = surface()
   const outside = doc.body.append(new El('button', { 'data-testid': 'skill_bar_button_3' })).addText('图像生成')
   const bar = box.parentElement.append(new El('div', { 'data-testid': 'guidance-skill-bar' }))
@@ -1280,6 +1329,17 @@ async function testDoubaoPageOptimizations() {
   const blankLink = doc.body.append(new El('a', { target: '_blank' }))
   blankLink.addText('新对话')
   assert.strictEqual(Page.clickNewChat(doc), false, '不应误点消息区或新标签入口')
+
+  const sidebar = surface().doc
+  const outer = sidebar.body.append(new El('div', { 'data-testid': 'create_conversation_button' }))
+  const blank = outer.append(new El('a', { target: '_blank' })).addText('新对话')
+  const disabled = outer.append(new El('button', { 'aria-disabled': 'true' })).addText('新对话')
+  const other = outer.append(new El('div', { role: 'button' })).addText('新工作任务')
+  assert.strictEqual(Page.clickNewChat(sidebar), false, '不能用外层标识绕过禁用或新标签限制')
+  const action = outer.append(new El('div', { role: 'button' })).addText('新对话\n⇧ ⌘ K\n⇧\n⌘\nK')
+  assert.strictEqual(Page.clickNewChat(sidebar), true)
+  assert.strictEqual(action.clicked, 1, '侧栏的点击处理器在带快捷键的内部按钮上')
+  assert.ok([outer, blank, disabled, other].every(el => !el.clicked))
 
   const realNew = doc.body.append(new El('button', { 'data-testid': 'create_conversation_button' }))
   realNew.addText('新对话')

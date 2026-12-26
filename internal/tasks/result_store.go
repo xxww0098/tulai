@@ -19,7 +19,6 @@ import (
 	"github.com/xxww0098/tulai/internal/browser"
 	"github.com/xxww0098/tulai/internal/cdp"
 	"github.com/xxww0098/tulai/internal/dedup"
-	"github.com/xxww0098/tulai/internal/download"
 	"github.com/xxww0098/tulai/internal/images"
 	"github.com/xxww0098/tulai/internal/logging"
 	"github.com/xxww0098/tulai/internal/strategy"
@@ -83,27 +82,14 @@ func prefetchResults(strat strategy.Strategy, sess *cdp.Session, results []strat
 	return out
 }
 
-// newResultFetcher 按这次运行的设置建结果图下载器。
-// 站点并发和限速在整批任务之间共用，不是每张图各算一份。
-// 三项设置都没配时不启用兜底，测试和直接调用引擎的地方不会意外发起网络请求。
-func newResultFetcher(opts Options) *download.Fetcher {
-	if opts.DownloadConcurrency <= 0 && opts.DownloadRetries <= 0 && opts.DownloadRateKBps <= 0 {
+// newResultFetcher 按这次运行的设置建结果图兜底拉取器。
+// 站点并发在整批任务之间共用，不是每张图各算一份。
+// 未开启 DirectFetchFallback 时不启用兜底，测试和直接调用引擎的地方不会意外发起网络请求。
+func newResultFetcher(opts Options) *resultFetcher {
+	if !opts.DirectFetchFallback {
 		return nil
 	}
-	conc := opts.DownloadConcurrency
-	if conc <= 0 {
-		conc = 2
-	}
-	var band *download.BandwidthLimiter
-	if opts.DownloadRateKBps > 0 {
-		band = download.NewBandwidthLimiter(int64(opts.DownloadRateKBps) * 1024)
-	}
-	return &download.Fetcher{
-		Getter:    download.NewHTTPGetter(browser.CurrentProxyServer()),
-		Host:      download.NewHostLimiter(conc),
-		Bandwidth: band,
-		Retries:   opts.DownloadRetries,
-	}
+	return newDirectResultFetcher(browser.CurrentProxyServer(), 4, 1)
 }
 
 // fetchViaDownload 是不经过页面、直接按地址取结果的兜底路径。
@@ -116,9 +102,9 @@ func (e *Engine) fetchViaDownload(ctx context.Context, rawURL string) ([]byte, e
 	}
 	e.mu.Unlock()
 	if fetcher == nil {
-		return nil, errors.New("下载设置没有启用")
+		return nil, errors.New("未启用结果图直接拉取兜底")
 	}
-	return fetcher.FetchBytes(ctx, rawURL, nil)
+	return fetcher.FetchBytes(ctx, rawURL)
 }
 
 type preparedResult struct {
@@ -215,10 +201,10 @@ func (e *Engine) prepareResultCandidate(ctx context.Context, i int, r strategy.R
 		data, err = strat.FetchResultBytes(sess, r.URL)
 	}
 	if data == nil && ctx.Err() == nil {
-		// 页面内 fetch 拿不到时，用下载引擎按地址再取一次：带重试、站点并发和限速。
+		// 页面内 fetch 拿不到时，用 HTTP 兜底按地址再取一次：带重试和站点并发控制。
 		if via, dlErr := e.fetchViaDownload(ctx, r.URL); dlErr == nil {
 			data, err = via, nil
-			logging.Log.Debugf("候选图 #%d 页面取回失败，改用下载引擎", i+1)
+			logging.Log.Debugf("候选图 #%d 页面取回失败，改用直接 HTTP 拉取", i+1)
 		}
 	}
 	if ctxErr := ctx.Err(); ctxErr != nil {
@@ -437,6 +423,11 @@ func (e *Engine) filterPreparedCandidate(i int, cand *preparedResult, t *Task) *
 
 // saveResults 校验 + 去重 + 按日期目录落盘。
 func (e *Engine) saveResults(ctx context.Context, t *Task, strat strategy.Strategy, sess *cdp.Session, results []strategy.Result) ([]string, error) {
+	return e.savePrefetchedResults(ctx, t, strat, sess, results, nil)
+}
+
+// batched 与 results 一一对应。预取的原图仍须完整解码，缺失或损坏时走单图下载兜底。
+func (e *Engine) savePrefetchedResults(ctx context.Context, t *Task, strat strategy.Strategy, sess *cdp.Session, results []strategy.Result, batched [][]byte) ([]string, error) {
 	t.matchedSavedResult = false
 	if e.opts.Fission && len(t.Results) > 0 {
 		t.matchedSavedResult = true
@@ -444,7 +435,9 @@ func (e *Engine) saveResults(ctx context.Context, t *Task, strat strategy.Strate
 	}
 	var saved []string
 	var reviewErr error
-	batched := prefetchResults(strat, sess, results)
+	if batched == nil {
+		batched = prefetchResults(strat, sess, results)
+	}
 	preCands, preErrs, preHandled := e.prepareInMemoryCandidates(ctx, results, batched)
 	nextCandidate := func(i int, r strategy.Result) (*preparedResult, error) {
 		if preHandled[i] {
@@ -497,32 +490,192 @@ func (e *Engine) saveResults(ctx context.Context, t *Task, strat strategy.Strate
 			}
 		}
 	} else {
+		// Pre-collect candidates so multi-result tasks run CPU-heavy post-processing
+		// (watermark removal, wash quality check, PNG encode, artwork frame check) in parallel,
+		// then write files sequentially in deterministic index order.
+		cands := make([]*preparedResult, len(results))
+		var candErr error
 		for i, r := range results {
 			if e.opts.Fission && len(saved) > 0 {
 				break
 			}
 			cand, err := nextCandidate(i, r)
 			if err != nil {
-				return saved, errors.Join(err, reviewErr)
+				if e.opts.Fission {
+					return saved, errors.Join(err, reviewErr)
+				}
+				// Preserve and save valid earlier candidates before returning this error.
+				candErr = err
+				break
 			}
-			if cand == nil {
-				continue
-			}
-			var reservedHash uint64
-			hasReserved := false
-			if e.opts.Fission {
+			cands[i] = cand
+			if e.opts.Fission && cand != nil {
+				var reservedHash uint64
+				hasReserved := false
 				reservedHash, hasReserved = e.reserveFissionHash(cand.decoded)
+				path, err := e.writePreparedResult(ctx, t, cand, hasReserved)
+				if path != "" {
+					saved = append(saved, path)
+				} else if hasReserved {
+					e.releaseFissionHash(reservedHash)
+				}
+				if errors.Is(err, errWashFrame) {
+					reviewErr = err
+				} else if err != nil {
+					return saved, errors.Join(err, reviewErr)
+				}
 			}
-			path, err := e.writePreparedResult(ctx, t, cand, hasReserved)
-			if path != "" {
-				saved = append(saved, path)
-			} else if hasReserved {
-				e.releaseFissionHash(reservedHash)
+		}
+		if !e.opts.Fission {
+			type postItem struct {
+				data        []byte
+				ext         string
+				decoded     image.Image
+				qualityNote string
+				framed      bool
+				err         error
+				washLog     string
+				wmInfo      string
+				wmWarn      string
+				wmDebug     string
 			}
-			if errors.Is(err, errWashFrame) {
-				reviewErr = err
-			} else if err != nil {
-				return saved, errors.Join(err, reviewErr)
+			var readyIdx []int
+			for i, cand := range cands {
+				if cand != nil {
+					readyIdx = append(readyIdx, i)
+				}
+			}
+			if len(readyIdx) >= 2 {
+				posts := make([]postItem, len(results))
+				var srcSig *dedup.Signature
+				if e.opts.Wash && len(t.Images) == 1 {
+					srcSig = e.sourceSignature(t.Images[0])
+				}
+				workers := min(4, max(1, runtime.NumCPU()), len(readyIdx))
+				ch := make(chan int, len(readyIdx))
+				for _, idx := range readyIdx {
+					ch <- idx
+				}
+				close(ch)
+				var wg sync.WaitGroup
+				for range workers {
+					wg.Go(func() {
+						for idx := range ch {
+							cand := cands[idx]
+							p := postItem{data: cand.data, decoded: cand.decoded}
+							format := cand.format
+							var quality washQualityReport
+							if e.opts.Wash && cand.cfg.Width >= 256 && cand.cfg.Height >= 256 {
+								quality = inspectWashQuality(cand.decoded, srcSig)
+								if !quality.OK() {
+									p.qualityNote = quality.Summary()
+									p.washLog = fmt.Sprintf("#%d 图片 #%d 洗图质检提醒：%s", t.Index, cand.index+1, p.qualityNote)
+								}
+							}
+							needsEncode := false
+							wantsWM := ((t.Platform == "豆包" && !cand.usingRaw) || t.Platform == "即梦" || t.Platform == "千问" || t.Platform == "千问国际") && !cand.result.WatermarkRemoved
+							if wantsWM {
+								if !watermarkStaticImage(p.data, format) {
+									p.wmWarn = fmt.Sprintf("#%d 图片 #%d 跳过去水印：仅支持静态 PNG/JPEG/WebP，保留原图", t.Index, cand.index+1)
+								} else {
+									remove := images.RemoveWatermark
+									if e.opts.Wash {
+										remove = images.RemoveWashWatermark
+									}
+									repaired, changed, repairErr := remove(ctx, p.decoded, t.Platform)
+									if ctxErr := ctx.Err(); ctxErr != nil {
+										p.err = ctxErr
+										posts[idx] = p
+										continue
+									}
+									if repairErr == nil && changed {
+										p.decoded, format, needsEncode = repaired, "png", true
+										p.wmInfo = fmt.Sprintf("#%d 图片 #%d 已去除%s水印", t.Index, cand.index+1, t.Platform)
+									} else if repairErr != nil {
+										p.wmWarn = fmt.Sprintf("#%d 图片 #%d 去水印失败，保留原图: %s", t.Index, cand.index+1, repairErr)
+									} else {
+										p.wmDebug = fmt.Sprintf("#%d 图片 #%d 未检测到%s水印，保留原图", t.Index, cand.index+1, t.Platform)
+									}
+								}
+							}
+							ext := "." + format
+							if format == "jpeg" {
+								ext = ".jpg"
+							}
+							if e.opts.Wash && format != "png" {
+								ext, needsEncode = ".png", true
+							}
+							if needsEncode {
+								encoded, encErr := images.EncodePNG(p.decoded)
+								if encErr != nil {
+									p.err = fmt.Errorf("结果 #%d 编码 PNG 失败: %w", cand.index+1, encErr)
+									posts[idx] = p
+									continue
+								}
+								p.data = encoded
+							}
+							p.ext = ext
+							p.framed = e.opts.Wash && fullBleedWashPrompt(t.Prompt) && (quality.StraightWhiteBars || images.ArtworkFrameCrop(p.decoded) != p.decoded.Bounds())
+							posts[idx] = p
+						}
+					})
+				}
+				wg.Wait()
+				for _, idx := range readyIdx {
+					cand := cands[idx]
+					p := posts[idx]
+					t.addQualityNote(p.qualityNote)
+					if p.washLog != "" {
+						logging.Log.Warning("%s", p.washLog)
+					}
+					if p.wmInfo != "" {
+						logging.Log.Info("%s", p.wmInfo)
+					}
+					if p.wmWarn != "" {
+						logging.Log.Warning("%s", p.wmWarn)
+					}
+					if p.wmDebug != "" {
+						logging.Log.Debugf("%s", p.wmDebug)
+					}
+					if p.err != nil {
+						return saved, errors.Join(p.err, reviewErr)
+					}
+					output := e.opts
+					if p.framed {
+						output.OutputPath = filepath.Join(output.OutputPath, "待核对")
+						output.Numbering = Numbering{}
+					}
+					dir := output.ResultDir(time.Now())
+					stem, style := output.resultName(t.Prompt, resultSource(t))
+					path, err := writeNumberedFile(ctx, dir, stem, style, p.ext, p.data)
+					if err != nil {
+						return saved, errors.Join(err, reviewErr)
+					}
+					e.checkNativeRatio(t, cand)
+					if t.savedHashes == nil {
+						t.savedHashes = make(map[string]bool)
+					}
+					t.savedHashes[cand.hash] = true
+					if p.framed {
+						reviewErr = fmt.Errorf("%w，待核对结果保存在 %s", errWashFrame, dir)
+					} else if path != "" {
+						saved = append(saved, path)
+					}
+				}
+			} else if len(readyIdx) == 1 {
+				cand := cands[readyIdx[0]]
+				path, err := e.writePreparedResult(ctx, t, cand, false)
+				if path != "" {
+					saved = append(saved, path)
+				}
+				if errors.Is(err, errWashFrame) {
+					reviewErr = err
+				} else if err != nil {
+					return saved, errors.Join(err, candErr, reviewErr)
+				}
+			}
+			if candErr != nil {
+				return saved, errors.Join(candErr, reviewErr)
 			}
 		}
 	}
@@ -530,6 +683,23 @@ func (e *Engine) saveResults(ctx context.Context, t *Task, strat strategy.Strate
 		e.traceTask(t, "save", fmt.Sprintf("#%d 保存 %d 张", t.Index, len(saved)), len(saved), 0, nil)
 	}
 	return saved, reviewErr
+}
+
+func (t *Task) addQualityNote(note string) {
+	if note == "" || strings.Contains(t.QualityNote, note) {
+		return
+	}
+	if t.QualityNote != "" {
+		t.QualityNote += "；"
+	}
+	t.QualityNote += note
+}
+
+func (e *Engine) checkNativeRatio(t *Task, cand *preparedResult) {
+	if note := e.opts.OutputSize.nativeRatioWarning(t.Platform, cand.cfg.Width, cand.cfg.Height); note != "" {
+		t.addQualityNote(note)
+		logging.Log.Warning("#%d 图片 #%d %s", t.Index, cand.index+1, note)
+	}
 }
 
 func (e *Engine) writePreparedResult(ctx context.Context, t *Task, cand *preparedResult, fissionHashReserved bool) (string, error) {
@@ -550,11 +720,7 @@ func (e *Engine) writePreparedResult(ctx context.Context, t *Task, cand *prepare
 		quality = inspectWashQuality(decoded, srcSig)
 		if !quality.OK() {
 			note := quality.Summary()
-			if t.QualityNote == "" {
-				t.QualityNote = note
-			} else if !strings.Contains(t.QualityNote, note) {
-				t.QualityNote += "；" + note
-			}
+			t.addQualityNote(note)
 			logging.Log.Warning("#%d 图片 #%d 洗图质检提醒：%s", t.Index, i+1, note)
 		}
 	}
@@ -611,6 +777,7 @@ func (e *Engine) writePreparedResult(ctx context.Context, t *Task, cand *prepare
 	if err != nil {
 		return "", err
 	}
+	e.checkNativeRatio(t, cand)
 	if e.opts.Fission && !fissionHashReserved {
 		e.reserveFissionHash(decoded)
 	}

@@ -5,6 +5,8 @@ export interface LinePromptEditorProps {
   value: string;
   placeholder?: string;
   disabled?: boolean;
+  testId?: string;
+  "aria-label"?: string;
   onChange: (next: string) => void;
   onCompositionStart: () => void;
   onCompositionEnd: (finalValue?: string) => void;
@@ -29,6 +31,8 @@ export function LinePromptEditor({
   value,
   placeholder,
   disabled = false,
+  testId = "wb-prompt-editor",
+  "aria-label": ariaLabel,
   onChange,
   onCompositionStart,
   onCompositionEnd,
@@ -37,6 +41,10 @@ export function LinePromptEditor({
 }: LinePromptEditorProps) {
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const mirrorRef = useRef<HTMLDivElement | null>(null);
+  const gutterTestId =
+    testId === "wb-prompt-editor" ? "wb-prompt-line-gutter" : `${testId}-line-gutter`;
+  const lineNumTestId =
+    testId === "wb-prompt-editor" ? "wb-prompt-line-num" : `${testId}-line-num`;
 
   const { rows, promptCount } = useMemo(() => {
     const rawLines = value === "" ? [""] : value.split(/\r?\n/);
@@ -88,7 +96,7 @@ export function LinePromptEditor({
       <div
         ref={mirrorRef}
         aria-hidden="true"
-        data-testid="wb-prompt-line-gutter"
+        data-testid={gutterTestId}
         style={{ scrollbarColor: "transparent transparent" }}
         className="scroll-gutter pointer-events-none absolute inset-0 overflow-x-hidden overflow-y-auto py-2 select-none [&::-webkit-scrollbar]:!bg-transparent [&::-webkit-scrollbar-thumb]:!bg-transparent"
       >
@@ -104,7 +112,7 @@ export function LinePromptEditor({
             )}
           >
             <span
-              data-testid="wb-prompt-line-num"
+              data-testid={lineNumTestId}
               style={{ width: gutterWidth }}
               className={cn(
                 "tnum shrink-0 pr-1.5 text-right text-[10px] leading-[20px] font-medium",
@@ -126,7 +134,8 @@ export function LinePromptEditor({
 
       <textarea
         ref={textareaRef}
-        data-testid="wb-prompt-editor"
+        data-testid={testId}
+        aria-label={ariaLabel}
         disabled={disabled}
         value={value}
         placeholder={placeholder}

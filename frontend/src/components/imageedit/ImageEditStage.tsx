@@ -5,10 +5,10 @@ import {
   useRef,
   useState,
   type PointerEvent as ReactPointerEvent,
+  type ReactNode,
   type WheelEvent as ReactWheelEvent,
 } from "react";
-import { MoveHorizontal } from "lucide-react";
-import { Button, Icon } from "@/components/ui";
+import { MoveHorizontal, FolderPlus, ImagePlus } from "lucide-react";
 import { getEditOrigUrl, getEditPreviewUrl } from "@/lib/assets";
 import { cn } from "@/lib/cn";
 import type { EditCropBoxDTO } from "@/store";
@@ -75,6 +75,11 @@ export interface ImageEditStageProps {
   onCommitCropBox: (x: number, y: number, w: number, h: number) => void;
   onClearCropBox: () => void;
   onPickFiles?: () => void;
+  onPickFolder?: () => void;
+  onAddFromSources?: () => void;
+  onFitChange?: (n: number) => void;
+  holdOriginal?: boolean;
+  children?: ReactNode;
   fileName?: string;
   fileIndex?: number;
   totalFiles?: number;
@@ -92,7 +97,7 @@ export const MAX_ZOOM = 8.0;
 export const MIN_SPLIT = 5;
 export const MAX_SPLIT = 95;
 
-const STAGE_PADDING = 24;
+const STAGE_PADDING = 0;
 
 export function clampZoom(zoom: number): number {
   if (!Number.isFinite(zoom) || zoom <= 0) return 1;
@@ -108,10 +113,7 @@ export function clampSplit(pct: number): number {
  * Builds a CSS `filter` string closely matching `internal/imageedit/tone.go`.
  * When `baked` is provided, computes a safe delta filter over an already-rendered preview.
  */
-export function buildCssFilter(
-  values: LiveAdjustValues,
-  baked?: LiveAdjustValues | null,
-): string {
+export function buildCssFilter(values: LiveAdjustValues, baked?: LiveAdjustValues | null): string {
   const parts: string[] = [];
 
   if (!baked) {
@@ -205,6 +207,11 @@ export function ImageEditStage({
   onCommitCropBox,
   onClearCropBox,
   onPickFiles,
+  onPickFolder,
+  onAddFromSources,
+  onFitChange,
+  holdOriginal,
+  children,
   fileName,
   fileIndex,
   totalFiles,
@@ -224,10 +231,7 @@ export function ImageEditStage({
   const [isDraggingSplit, setIsDraggingSplit] = useState(false);
 
   // Zero-flicker double-buffered image URLs
-  const resolvedOrigUrl = useMemo(
-    () => getEditOrigUrl(origUrl, origVersion),
-    [origUrl, origVersion],
-  );
+  const resolvedOrigUrl = useMemo(() => getEditOrigUrl(origUrl, origVersion), [origUrl, origVersion]);
   const resolvedPreviewUrl = useMemo(
     () => getEditPreviewUrl(previewUrl, outVersion),
     [previewUrl, outVersion],
@@ -304,7 +308,7 @@ export function ImageEditStage({
       return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable;
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.code === "Space" && !e.repeat && !isEditable(e.target)) {
+      if (e.code === "Space" && !e.isComposing && !e.repeat && !isEditable(e.target)) {
         setSpacePanning(true);
       }
     };
@@ -342,8 +346,8 @@ export function ImageEditStage({
   const effectiveOutW = outW > 0 ? outW : naturalPreview.w || effectiveSrcW;
   const effectiveOutH = outH > 0 ? outH : naturalPreview.h || effectiveSrcH;
 
-  const artW = isCropMode ? effectiveSrcW : effectiveOutW;
-  const artH = isCropMode ? effectiveSrcH : effectiveOutH;
+  const artW = isCropMode || holdOriginal ? effectiveSrcW : effectiveOutW;
+  const artH = isCropMode || holdOriginal ? effectiveSrcH : effectiveOutH;
 
   // Compute fitted base size & screen-space artwork rect
   const { baseW, baseH, imgLeft, imgTop, imgW, imgH } = useMemo(() => {
@@ -360,6 +364,10 @@ export function ImageEditStage({
     const top = (viewport.height - h) / 2 + pan.y;
     return { baseW: bW, baseH: bH, imgLeft: left, imgTop: top, imgW: w, imgH: h };
   }, [viewport.width, viewport.height, artW, artH, safeZoom, pan.x, pan.y]);
+
+  useEffect(() => {
+    onFitChange?.(baseW / Math.max(artW, 1));
+  }, [baseW, artW, onFitChange]);
 
   const clampPanOffset = useCallback(
     (px: number, py: number, nextZoom: number) => {
@@ -420,7 +428,16 @@ export function ImageEditStage({
       setPan(clampPanOffset(rawPanX, rawPanY, nextZoom));
       onZoomChange(nextZoom);
     },
-    [hasSelection, viewport.width, viewport.height, safeZoom, pan.x, pan.y, clampPanOffset, onZoomChange],
+    [
+      hasSelection,
+      viewport.width,
+      viewport.height,
+      safeZoom,
+      pan.x,
+      pan.y,
+      clampPanOffset,
+      onZoomChange,
+    ],
   );
 
   // ---- Split Curtain Drag ----
@@ -597,15 +614,7 @@ export function ImageEditStage({
         if (s.kind === "move") {
           next = moveCropBox(s.startBox, dx, dy, effectiveSrcW, effectiveSrcH);
         } else if (s.kind === "resize" && s.handle) {
-          next = resizeCropBox(
-            s.startBox,
-            s.handle,
-            dx,
-            dy,
-            effectiveSrcW,
-            effectiveSrcH,
-            cropAspect,
-          );
+          next = resizeCropBox(s.startBox, s.handle, dx, dy, effectiveSrcW, effectiveSrcH, cropAspect);
         } else {
           const { sx, sy } = clientToSourcePixel(e.clientX, e.clientY);
           next = drawCropBox(
@@ -627,7 +636,7 @@ export function ImageEditStage({
       if (splitDragActiveRef.current) {
         splitDragActiveRef.current = false;
         setIsDraggingSplit(false);
-        onSplitCommit(clientXToSplitPct(e.clientX));
+        onSplitCommit(e.clientX === -1 && e.clientY === -1 ? safeSplit : clientXToSplitPct(e.clientX));
         return;
       }
 
@@ -643,14 +652,8 @@ export function ImageEditStage({
         const latest = draftCropRef.current;
         if (latest && latest.w >= MIN_CROP_SIZE && latest.h >= MIN_CROP_SIZE) {
           const clamped = clampCropBox(latest, effectiveSrcW, effectiveSrcH);
-          const rx = Math.min(
-            Math.round(clamped.x),
-            Math.max(0, effectiveSrcW - MIN_CROP_SIZE),
-          );
-          const ry = Math.min(
-            Math.round(clamped.y),
-            Math.max(0, effectiveSrcH - MIN_CROP_SIZE),
-          );
+          const rx = Math.min(Math.round(clamped.x), Math.max(0, effectiveSrcW - MIN_CROP_SIZE));
+          const ry = Math.min(Math.round(clamped.y), Math.max(0, effectiveSrcH - MIN_CROP_SIZE));
           const rw = Math.max(MIN_CROP_SIZE, Math.round(clamped.w));
           const rh = Math.max(MIN_CROP_SIZE, Math.round(clamped.h));
           const finalW = Math.min(rw, Math.max(MIN_CROP_SIZE, effectiveSrcW - rx));
@@ -747,9 +750,7 @@ export function ImageEditStage({
     : committedPreviewUrl || resolvedPreviewUrl || activeOrigSrc;
 
   const needsOrigPreload = Boolean(resolvedOrigUrl && resolvedOrigUrl !== committedOrigUrl);
-  const needsPreviewPreload = Boolean(
-    resolvedPreviewUrl && resolvedPreviewUrl !== committedPreviewUrl,
-  );
+  const needsPreviewPreload = Boolean(resolvedPreviewUrl && resolvedPreviewUrl !== committedPreviewUrl);
 
   const stageCursor = isPanning
     ? "cursor-grabbing"
@@ -769,7 +770,7 @@ export function ImageEditStage({
       onPointerDown={handleStagePointerDown}
       onDoubleClick={handleDoubleClick}
       className={cn(
-        "relative min-h-0 w-full flex-1 overflow-hidden bg-darkroom-bg select-none",
+        "relative min-h-0 w-full flex-1 overflow-hidden batch-stage select-none",
         stageCursor,
         className,
       )}
@@ -809,47 +810,24 @@ export function ImageEditStage({
       ) : null}
 
       {!hasSelection ? (
-        <div
-          data-testid="edit-stage-empty"
-          className="flex h-full w-full flex-col items-center justify-center gap-3.5 p-6 text-center"
-        >
-          <div className="flex size-12 items-center justify-center rounded-2xl border border-slate-700/80 bg-slate-800/70 text-slate-300">
-            <Icon name="wand-sparkles" size={22} />
+        <div data-testid="edit-stage-empty" className="batch-empty">
+          <div className="batch-empty-inner">
+            <h2>拖入图片或文件夹</h2>
+            <p>也可以直接粘贴图片</p>
+            <div className="batch-row">
+              <button className="batch-btn primary" onClick={onPickFiles}>
+                <ImagePlus size={18} />
+                打开图片
+              </button>
+              <button className="batch-btn" onClick={onPickFolder}>
+                <FolderPlus size={18} />
+                打开文件夹
+              </button>
+            </div>
+            <button className="batch-link" onClick={onAddFromSources}>
+              从工作台导入
+            </button>
           </div>
-          <div className="flex max-w-[440px] flex-col gap-1.5">
-            <div className="text-[13px] font-semibold text-slate-200">
-              选择、导入或拖入图片开始精修
-            </div>
-            <div className="text-[11px] leading-relaxed text-slate-400">
-              单次最多导入 5000 张图片或文件夹 · 网格批览 · 统一或单图独立裁剪 · 实时调色
-            </div>
-            <div className="tnum mt-0.5 flex flex-wrap items-center justify-center gap-1.5 text-[10.5px] text-slate-400">
-              <span className="rounded-full border border-slate-700/80 bg-slate-800/70 px-2 py-0.5">
-                ← / → 切换图片
-              </span>
-              <span className="rounded-full border border-slate-700/80 bg-slate-800/70 px-2 py-0.5">
-                C 原图对比
-              </span>
-              <span className="rounded-full border border-slate-700/80 bg-slate-800/70 px-2 py-0.5">
-                [ / ] 旋转
-              </span>
-              <span className="rounded-full border border-slate-700/80 bg-slate-800/70 px-2 py-0.5">
-                滚轮缩放 · 双击适应
-              </span>
-            </div>
-          </div>
-          {onPickFiles ? (
-            <Button
-              size="small"
-              variant="primary"
-              icon="plus"
-              text="选择图片"
-              onClick={(e) => {
-                e.stopPropagation();
-                onPickFiles();
-              }}
-            />
-          ) : null}
         </div>
       ) : (
         <>
@@ -862,9 +840,9 @@ export function ImageEditStage({
               width: `${imgW}px`,
               height: `${imgH}px`,
             }}
-            className="bg-checkerboard-dark absolute overflow-hidden rounded-[2px] shadow-[0_10px_34px_rgba(0,0,0,0.5)] ring-1 ring-white/10"
+            className="batch-checker absolute overflow-hidden"
           >
-            {isCropMode ? (
+            {isCropMode || holdOriginal ? (
               activeOrigSrc ? (
                 <img
                   data-testid="edit-stage-orig-img"
@@ -872,7 +850,7 @@ export function ImageEditStage({
                   src={activeOrigSrc}
                   alt="待裁剪原图"
                   draggable={false}
-                  style={previewCssFilter ? { filter: previewCssFilter } : undefined}
+                  style={!holdOriginal && previewCssFilter ? { filter: previewCssFilter } : undefined}
                   onLoad={(e) => {
                     const el = e.currentTarget;
                     if (el.naturalWidth > 0 && el.naturalHeight > 0) {
@@ -892,7 +870,7 @@ export function ImageEditStage({
                     src={activePreviewSrc}
                     alt="编辑预览图"
                     draggable={false}
-                    style={previewCssFilter ? { filter: previewCssFilter } : undefined}
+                    style={!holdOriginal && previewCssFilter ? { filter: previewCssFilter } : undefined}
                     onLoad={(e) => {
                       const el = e.currentTarget;
                       if (el.naturalWidth > 0 && el.naturalHeight > 0) {
@@ -921,10 +899,10 @@ export function ImageEditStage({
                     </div>
 
                     {/* Floating Original / Output micro-tags */}
-                    <span className="pointer-events-none absolute top-2.5 left-2.5 z-10 rounded-full border border-white/15 bg-darkroom-bg/80 px-2 py-0.5 text-[10px] font-medium text-slate-200 backdrop-blur-[2px]">
+                    <span className="pointer-events-none absolute top-2.5 left-2.5 z-10 rounded-full border border-white/15 bg-darkroom-bg/80 px-2 py-0.5 text-[10px] font-medium text-slate-200">
                       原图
                     </span>
-                    <span className="pointer-events-none absolute top-2.5 right-2.5 z-10 rounded-full border border-white/15 bg-darkroom-bg/80 px-2 py-0.5 text-[10px] font-medium text-slate-200 backdrop-blur-[2px]">
+                    <span className="pointer-events-none absolute top-2.5 right-2.5 z-10 rounded-full border border-white/15 bg-darkroom-bg/80 px-2 py-0.5 text-[10px] font-medium text-slate-200">
                       成图
                     </span>
 
@@ -960,9 +938,10 @@ export function ImageEditStage({
                 ) : null}
               </>
             )}
+            {!isCropMode && !compare && !holdOriginal && !spacePanning && children}
           </div>
 
-          {isCropMode ? (
+          {isCropMode && !holdOriginal ? (
             <ImageEditCropOverlay
               viewport={viewport}
               imgLeft={imgLeft}
@@ -995,10 +974,8 @@ export function ImageEditStage({
             previewPending={previewPending}
             spacePanning={spacePanning}
             isCropMode={isCropMode}
-            hasActiveCropBox={Boolean(activeCropBox)}
             uniformCrop={uniformCrop}
             hasCustomCrop={hasCustomCrop}
-            safeZoom={safeZoom}
           />
         </>
       )}

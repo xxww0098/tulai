@@ -7,5 +7,8 @@ export function resetAppForTests(): void {
   resetDotMatrixEngineForTests();
   resetResultGridArrivalForTests();
   useDotMatrixStore.getState().resetAll();
+  if (window.location.hash.startsWith("#tulai?")) {
+    window.history.replaceState(null, "", window.location.pathname + window.location.search);
+  }
   resetStoreForTests();
 }

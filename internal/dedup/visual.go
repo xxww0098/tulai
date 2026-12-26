@@ -25,6 +25,11 @@ const (
 	visualHOGLen         = 32
 )
 
+type nzBin struct {
+	idx uint8
+	val float32
+}
+
 // visualSig 是多尺度 OKLab 与边缘方向指纹，约 6 KB，用于在宽松档和同场景档识别 AI 裂变/微调变体。
 type visualSig struct {
 	w, h  int
@@ -47,6 +52,21 @@ type visualSig struct {
 	l10   float32
 	l90   float32
 	edge  float32
+	// Precomputed sparse non-zero bin lists for early-exit L1 histogram intersection.
+	okGNZ  []nzBin
+	okCNZ  []nzBin
+	hueGNZ []nzBin
+	hueCNZ []nzBin
+}
+
+func buildNZBins(arr []float32) []nzBin {
+	var out []nzBin
+	for i, v := range arr {
+		if v > 0 {
+			out = append(out, nzBin{idx: uint8(i), val: v})
+		}
+	}
+	return out
 }
 
 var linearLUT = sync.OnceValue(func() [256]float64 {
@@ -92,6 +112,13 @@ func visualFeatures(img image.Image) *visualSig {
 
 	var px48 [visualSampleSide * visualSampleSide * 3]uint8
 	sampleRGB48(img, &px48)
+	return visualFeaturesFromRGB48(w, h, &px48)
+}
+
+func visualFeaturesFromRGB48(w, h int, px48 *[visualSampleSide * visualSampleSide * 3]uint8) *visualSig {
+	if min(w, h) < visualMinDim {
+		return nil
+	}
 
 	var g48 [visualSampleSide * visualSampleSide]float64
 	for i := 0; i < visualSampleSide*visualSampleSide; i++ {
@@ -217,6 +244,10 @@ func visualFeatures(img image.Image) *visualSig {
 	normL1To32(hoc[:], sig.okC[:])
 	normL2To32(hv[:], sig.hog[:])
 	normL2To32(hvf[:], sig.hogF[:])
+	sig.okGNZ = buildNZBins(sig.okG[:])
+	sig.okCNZ = buildNZBins(sig.okC[:])
+	sig.hueGNZ = buildNZBins(sig.hueG[:])
+	sig.hueCNZ = buildNZBins(sig.hueC[:])
 	return sig
 }
 
@@ -312,6 +343,24 @@ func blur2D12(src [visualGridLen]float64) [visualGridLen]float64 {
 	return out
 }
 
+func l1InterSparseMin(nzA []nzBin, denseB []float32, minNeed float64) float64 {
+	var sum, rem float64 = 0, 1.0
+	for _, e := range nzA {
+		va := float64(e.val)
+		vb := float64(denseB[e.idx])
+		if va < vb {
+			sum += va
+		} else {
+			sum += vb
+		}
+		rem -= va
+		if sum+rem < minNeed {
+			return -1
+		}
+	}
+	return sum
+}
+
 func l1Inter32(a, b []float32) float64 {
 	var sum float64
 	for i := range a {
@@ -330,6 +379,25 @@ func dot32(a, b []float32) float64 {
 		sum += float64(a[i]) * float64(b[i])
 	}
 	return sum
+}
+
+func hueSimSparse(nzA []nzBin, hb []float32, wa, wb float32, minNeed float64) float64 {
+	if wa < 0.004 && wb < 0.004 {
+		return 0.85
+	}
+	if wa < 0.004 || wb < 0.004 {
+		return 0
+	}
+	ratio := float64(min(wa, wb)) / float64(max(wa, wb))
+	scale := 0.65 + 0.35*ratio
+	if minNeed > 0 && scale < minNeed {
+		return 0
+	}
+	inter := l1InterSparseMin(nzA, hb, minNeed/scale)
+	if inter < 0 {
+		return 0
+	}
+	return inter * scale
 }
 
 func hueSim(ha, hb []float32, wa, wb float32) float64 {
@@ -364,14 +432,23 @@ func visualMatch(a, b Signature, broad bool) (bool, float64) {
 		return false, 0
 	}
 
-	okG := l1Inter32(va.okG[:], vb.okG[:])
-	okC := l1Inter32(va.okC[:], vb.okC[:])
-	hueG := hueSim(va.hueG[:], vb.hueG[:], va.wAll, vb.wAll)
-	hueC := hueSim(va.hueC[:], vb.hueC[:], va.wCen, vb.wCen)
-	hueT := hueSim(va.hueT[:], vb.hueT[:], va.wTop, vb.wTop)
-	if okG < 0.65 || okC < 0.58 || hueG < 0.58 || hueC < 0.45 {
+	okG := l1InterSparseMin(va.okGNZ, vb.okG[:], 0.65)
+	if okG < 0.65 {
 		return false, 0
 	}
+	okC := l1InterSparseMin(va.okCNZ, vb.okC[:], 0.58)
+	if okC < 0.58 {
+		return false, 0
+	}
+	hueG := hueSimSparse(va.hueGNZ, vb.hueG[:], va.wAll, vb.wAll, 0.58)
+	if hueG < 0.58 {
+		return false, 0
+	}
+	hueC := hueSimSparse(va.hueCNZ, vb.hueC[:], va.wCen, vb.wCen, 0.45)
+	if hueC < 0.45 {
+		return false, 0
+	}
+	hueT := hueSim(va.hueT[:], vb.hueT[:], va.wTop, vb.wTop)
 
 	bestObj := -9.0
 	var corrL, corrLc, corrE, cosC, cosCraw, cosCc, hog float64
@@ -384,74 +461,157 @@ func visualMatch(a, b Signature, broad bool) (bool, float64) {
 			hAniso = dot32(va.hog[:], vb.hog[:])
 		}
 		for dy := -1; dy <= 1; dy++ {
+			yStart := 0
+			if -dy > yStart {
+				yStart = -dy
+			}
+			yEnd := visualGridSide
+			if visualGridSide-dy < yEnd {
+				yEnd = visualGridSide - dy
+			}
 			for dx := -1; dx <= 1; dx++ {
-				var n, cn float64
+				var xStart, xEnd int
+				if !flip {
+					xStart = max(0, -dx)
+					xEnd = min(visualGridSide, visualGridSide-dx)
+				} else {
+					// bx = 11 - x + dx in [0, 11] => x in [dx, 11+dx]
+					xStart = max(0, dx)
+					xEnd = min(visualGridSide, visualGridSide+dx)
+				}
+				if yStart >= yEnd || xStart >= xEnd {
+					continue
+				}
 				var sLa, sLb, sLa2, sLb2, sLab float64
-				var cLa, cLb, cLa2, cLb2, cLab float64
 				var sEa, sEb, sEa2, sEb2, sEab float64
 				var cd, ca2, cb2 float64
 				var rcd, rca2, rcb2 float64
-				var ccd, cca2, ccb2 float64
 
-				for y := 0; y < visualGridSide; y++ {
-					by := y + dy
-					if by < 0 || by >= visualGridSide {
-						continue
+				n := float64((yEnd - yStart) * (xEnd - xStart))
+				for y := yStart; y < yEnd; y++ {
+					rowA := y * visualGridSide
+					rowB := (y + dy) * visualGridSide
+					if !flip {
+						bBase := rowB + dx
+						for x := xStart; x < xEnd; x++ {
+							ia := rowA + x
+							ib := bBase + x
+							la, lb := float64(va.lBlur[ia]), float64(vb.lBlur[ib])
+							sLa += la
+							sLb += lb
+							sLa2 += la * la
+							sLb2 += lb * lb
+							sLab += la * lb
+
+							ea, eb := float64(va.eBlur[ia]), float64(vb.eBlur[ib])
+							sEa += ea
+							sEb += eb
+							sEa2 += ea * ea
+							sEb2 += eb * eb
+							sEab += ea * eb
+
+							a1, b1 := float64(va.aBlur[ia]), float64(va.bBlur[ia])
+							a2, b2 := float64(vb.aBlur[ib]), float64(vb.bBlur[ib])
+							cd += a1*a2 + b1*b2
+							ca2 += a1*a1 + b1*b1
+							cb2 += a2*a2 + b2*b2
+
+							ra1, rb1 := float64(va.aRaw[ia]), float64(va.bRaw[ia])
+							ra2, rb2 := float64(vb.aRaw[ib]), float64(vb.bRaw[ib])
+							rcd += ra1*ra2 + rb1*rb2
+							rca2 += ra1*ra1 + rb1*rb1
+							rcb2 += ra2*ra2 + rb2*rb2
+						}
+					} else {
+						bBase := rowB + visualGridSide - 1 + dx
+						for x := xStart; x < xEnd; x++ {
+							ia := rowA + x
+							ib := bBase - x
+							la, lb := float64(va.lBlur[ia]), float64(vb.lBlur[ib])
+							sLa += la
+							sLb += lb
+							sLa2 += la * la
+							sLb2 += lb * lb
+							sLab += la * lb
+
+							ea, eb := float64(va.eBlur[ia]), float64(vb.eBlur[ib])
+							sEa += ea
+							sEb += eb
+							sEa2 += ea * ea
+							sEb2 += eb * eb
+							sEab += ea * eb
+
+							a1, b1 := float64(va.aBlur[ia]), float64(va.bBlur[ia])
+							a2, b2 := float64(vb.aBlur[ib]), float64(vb.bBlur[ib])
+							cd += a1*a2 + b1*b2
+							ca2 += a1*a1 + b1*b1
+							cb2 += a2*a2 + b2*b2
+
+							ra1, rb1 := float64(va.aRaw[ia]), float64(va.bRaw[ia])
+							ra2, rb2 := float64(vb.aRaw[ib]), float64(vb.bRaw[ib])
+							rcd += ra1*ra2 + rb1*rb2
+							rca2 += ra1*ra1 + rb1*rb1
+							rcb2 += ra2*ra2 + rb2*rb2
+						}
 					}
-					for x := 0; x < visualGridSide; x++ {
-						bx := x
-						if flip {
-							bx = visualGridSide - 1 - x
-						}
-						bx += dx
-						if bx < 0 || bx >= visualGridSide {
-							continue
-						}
-						ia := y*visualGridSide + x
-						ib := by*visualGridSide + bx
-						la, lb := float64(va.lBlur[ia]), float64(vb.lBlur[ib])
-						n++
-						sLa += la
-						sLb += lb
-						sLa2 += la * la
-						sLb2 += lb * lb
-						sLab += la * lb
+				}
 
-						ea, eb := float64(va.eBlur[ia]), float64(vb.eBlur[ib])
-						sEa += ea
-						sEb += eb
-						sEa2 += ea * ea
-						sEb2 += eb * eb
-						sEab += ea * eb
-
-						a1, b1 := float64(va.aBlur[ia]), float64(va.bBlur[ia])
-						a2, b2 := float64(vb.aBlur[ib]), float64(vb.bBlur[ib])
-						cd += a1*a2 + b1*b2
-						ca2 += a1*a1 + b1*b1
-						cb2 += a2*a2 + b2*b2
-
-						ra1, rb1 := float64(va.aRaw[ia]), float64(va.bRaw[ia])
-						ra2, rb2 := float64(vb.aRaw[ib]), float64(vb.bRaw[ib])
-						rcd += ra1*ra2 + rb1*rb2
-						rca2 += ra1*ra1 + rb1*rb1
-						rcb2 += ra2*ra2 + rb2*rb2
-
-						// 严格对称的核心区（两侧坐标均落在中心 6×6 内），保证 visualMatch(a, b) == visualMatch(b, a)。
-						if x >= 3 && x < 9 && y >= 3 && y < 9 && bx >= 3 && bx < 9 && by >= 3 && by < 9 {
-							cn++
+				// Separate branch-free loop for the strictly symmetric core 6×6 region.
+				cyStart := max(3, 3-dy)
+				cyEnd := min(9, 9-dy)
+				var cxStart, cxEnd int
+				if !flip {
+					cxStart = max(3, 3-dx)
+					cxEnd = min(9, 9-dx)
+				} else {
+					// bx = 11 - x + dx in [3, 8] => x in [3+dx, 8+dx]
+					cxStart = max(3, 3+dx)
+					cxEnd = min(9, 9+dx)
+				}
+				if cyStart >= cyEnd || cxStart >= cxEnd {
+					continue
+				}
+				cn := float64((cyEnd - cyStart) * (cxEnd - cxStart))
+				var cLa, cLb, cLa2, cLb2, cLab float64
+				var ccd, cca2, ccb2 float64
+				for y := cyStart; y < cyEnd; y++ {
+					rowA := y * visualGridSide
+					rowB := (y + dy) * visualGridSide
+					if !flip {
+						bBase := rowB + dx
+						for x := cxStart; x < cxEnd; x++ {
+							ia := rowA + x
+							ib := bBase + x
+							la, lb := float64(va.lBlur[ia]), float64(vb.lBlur[ib])
 							cLa += la
 							cLb += lb
 							cLa2 += la * la
 							cLb2 += lb * lb
 							cLab += la * lb
+							ra1, rb1 := float64(va.aRaw[ia]), float64(va.bRaw[ia])
+							ra2, rb2 := float64(vb.aRaw[ib]), float64(vb.bRaw[ib])
+							ccd += ra1*ra2 + rb1*rb2
+							cca2 += ra1*ra1 + rb1*rb1
+							ccb2 += ra2*ra2 + rb2*rb2
+						}
+					} else {
+						bBase := rowB + visualGridSide - 1 + dx
+						for x := cxStart; x < cxEnd; x++ {
+							ia := rowA + x
+							ib := bBase - x
+							la, lb := float64(va.lBlur[ia]), float64(vb.lBlur[ib])
+							cLa += la
+							cLb += lb
+							cLa2 += la * la
+							cLb2 += lb * lb
+							cLab += la * lb
+							ra1, rb1 := float64(va.aRaw[ia]), float64(va.bRaw[ia])
+							ra2, rb2 := float64(vb.aRaw[ib]), float64(vb.bRaw[ib])
 							ccd += ra1*ra2 + rb1*rb2
 							cca2 += ra1*ra1 + rb1*rb1
 							ccb2 += ra2*ra2 + rb2*rb2
 						}
 					}
-				}
-				if n == 0 || cn == 0 {
-					continue
 				}
 				cL := pearsonStats(n, sLa, sLb, sLa2, sLb2, sLab, 1e-5)
 				cLc := pearsonStats(cn, cLa, cLb, cLa2, cLb2, cLab, 1e-5)

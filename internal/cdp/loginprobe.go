@@ -20,6 +20,7 @@ import (
 const loginProbeJS = `(async function () {
   var host = String(location.hostname || '').toLowerCase();
   var qwenIntl = /(^|\.)qwen\.ai$/.test(host);
+  var gemini = /(^|\.)gemini\.google\.com$/.test(host);
   function visible(el) {
     if (!el) return false;
     var r = el.getBoundingClientRect();
@@ -67,6 +68,13 @@ const loginProbeJS = `(async function () {
   function toLoginButton() {
     // 千问国际登录后可能同时显示账号菜单和页头登录入口。
     if (qwenIntl && signedIn()) return false;
+    if (gemini) {
+      // 侧边栏网络故障也会显示同一个操作链接，文案为「重试」。
+      if (anyVisible('[data-test-id="sign-out-banner"]')) return true;
+      return Array.from(document.querySelectorAll('[data-test-id="sidenav-error-action-link"]')).some(function (el) {
+        return visible(el) && /^(?:登录|登入|立即登录|Sign in|Log in)$/i.test(String(el.innerText || '').trim());
+      }) && !signedIn();
+    }
     return anyVisible('[data-testid="to_login_button"],.header-right-auth-button,[data-test-id="sidenav-error-action-link"],[data-test-id="sign-out-banner"],[class*="login-button-wrapper-"],[class*="login-action-shell-"],[class*="project-login-prompt-"]');
   }
   function passwordField() {
@@ -102,10 +110,11 @@ const loginProbeJS = `(async function () {
       if (credit && visible(credit) && /\d+/.test(String(credit.innerText || ''))) return true;
       return false;
     }
-    if (/(^|\.)gemini\.google\.com$/.test(host)) {
-      if (document.querySelector('[gem-open-account-menu],a[href*="accounts.google.com/SignOutOptions"],[aria-label*="Google Account"],[aria-label*="Google 账号"],[aria-label*="Google 账户"],[aria-label*="Google 帳戶"],[aria-label*="Google 帳號"],a.gb_B[aria-label],a.gb_A[aria-label],[data-ogsr-up] a[aria-label]')) return true;
-      var pic = document.querySelector('user-profile-picture img[src]');
-      if (pic && visible(pic)) return true;
+    if (gemini) {
+      // 游客页也会渲染 Google 顶栏、隐藏头像和编辑器。仅信任可见的账号控件。
+      if (Array.from(document.querySelectorAll('[gem-open-account-menu],a[href*="accounts.google.com/SignOutOptions"],user-profile-picture img[src]')).some(function (el) {
+        return visible(el) && !el.closest?.('[aria-hidden="true"],[hidden]');
+      })) return true;
       try {
         if (window.WIZ_global_data && typeof window.WIZ_global_data.oPEP7c === 'string' && window.WIZ_global_data.oPEP7c.indexOf('@') > 0) return true;
       } catch (e) {}
@@ -132,7 +141,7 @@ const loginProbeJS = `(async function () {
   }
   if (challenge()) return {state:'challenge', evidence:'challenge'};
   if (generating()) return {state:'unknown', evidence:'generating'};
-  var hasComposer = !qwenIntl && composer();
+  var hasComposer = !qwenIntl && !gemini && composer();
   // 退出必须有正面证据：登录层、密码框，或明确的登录按钮且页面上没有已登录痕迹。
   // 生成中途闪一下「登录」不能把正在出图的账号打成未登录。
   if (loginDialog() || passwordField()) return {state:'out', evidence:'login_dialog'};

@@ -309,6 +309,42 @@ async function runCase(cfg) {
         'button': [makeEl({ text: 'Sign in' })],
       },
     }),
+    guestBoot: await runCase({
+      readyState: 'interactive',
+      selectors: {
+        '[data-ogsr-up] a[aria-label]': [makeEl({ w: 0, h: 0, text: '登录' })],
+        'user-profile-picture img[src]': [makeEl({ disp: 'none' })],
+        '[contenteditable="true"]': [makeEl()],
+      },
+    }),
+    guestEditor: await runCase({
+      selectors: {
+        'a.gb_B[aria-label]': [makeEl({ text: 'Sign in' })],
+        'a': [makeEl({ text: 'Sign in' })],
+        '[contenteditable="true"]': [makeEl()],
+      },
+    }),
+    editorOnly: await runCase({
+      selectors: { '[contenteditable="true"]': [makeEl()] },
+    }),
+    hiddenAccount: await runCase({
+      selectors: {
+        '[gem-open-account-menu]': [makeEl({ opacity: '0' })],
+        'button': [makeEl({ text: '登录' })],
+      },
+    }),
+    accountMenu: await runCase({
+      selectors: { '[gem-open-account-menu]': [makeEl()] },
+    }),
+    sidebarRetry: await runCase({
+      selectors: {
+        '[gem-open-account-menu]': [makeEl()],
+        '[data-test-id="sidenav-error-action-link"]': [makeEl({ text: '重试' })],
+      },
+    }),
+    sidebarLogin: await runCase({
+      selectors: { '[data-test-id="sidenav-error-action-link"]': [makeEl({ text: '登录' })] },
+    }),
     qwenGuest: await runCase({
       hostname: 'chat.qwen.ai', href: 'https://chat.qwen.ai/',
       selectors: { 'textarea': [makeEl()], '[class*="avatar"]': [makeEl()] },
@@ -358,6 +394,15 @@ async function runCase(cfg) {
 	}
 	if got["loggedOutStillLoading"].State != "unknown" {
 		t.Fatalf("logged-out interactive Gemini got %+v, want unknown", got["loggedOutStillLoading"])
+	}
+	for name, want := range map[string]string{
+		"guestBoot": "unknown", "guestEditor": "out", "editorOnly": "unknown",
+		"hiddenAccount": "out", "accountMenu": "in",
+		"sidebarRetry": "in", "sidebarLogin": "out",
+	} {
+		if state := got[name].State; state != want {
+			t.Errorf("Gemini %s = %q, want %q", name, state, want)
+		}
 	}
 	for name, want := range map[string]string{"qwenGuest": "unknown", "qwenSignedIn": "in", "qwenLoggedOut": "out", "qwenLoginDialog": "out"} {
 		if state := got[name].State; state != want {

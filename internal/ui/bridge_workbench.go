@@ -45,7 +45,6 @@ type ResultTileDTO struct {
 	Platform    string `json:"platform"`
 	AccountID   int64  `json:"accountId"`
 	AccountName string `json:"accountName"`
-	Engine      string `json:"engine"`
 	Elapsed     string `json:"elapsed"`
 	Prompt      string `json:"prompt"`
 	Rewritten   bool   `json:"rewritten"`
@@ -101,7 +100,6 @@ type AccountLaneDTO struct {
 	IsLoggedIn         bool       `json:"isLoggedIn"`
 	Pending            bool       `json:"pending"`
 	PendingOp          string     `json:"pendingOp"`
-	Engine             string     `json:"engine"`
 	LastError          string     `json:"lastError"`
 	CreditsSynced      bool       `json:"creditsSynced"`
 	CreditsRemain      int        `json:"creditsRemain"`
@@ -145,6 +143,7 @@ type WorkbenchStateDTO struct {
 	PromptChoice          string            `json:"promptChoice"`
 	PromptOptions         []string          `json:"promptOptions"`
 	PromptTemplates       []PromptOptionDTO `json:"promptTemplates"`
+	PromptIsDefault       bool              `json:"promptIsDefault"`
 	PromptSuffix          string            `json:"promptSuffix"`
 	UseSuffix             bool              `json:"useSuffix"`
 	WashStyle             string            `json:"washStyle"`
@@ -389,13 +388,7 @@ func (s *WorkbenchService) SetWorkbenchField(ctx context.Context, field, value s
 			on := value == "true" || value == "1"
 			a.skipImages = on
 			if a.statePage == pageFission {
-				if on && prompts.SameText(a.prompts, DefaultFissionPrompt) {
-					a.prompts = ""
-					a.fissionPromptChoice = choosePromptLabel
-				} else if !on && strings.TrimSpace(a.prompts) == "" {
-					a.prompts = DefaultFissionPrompt
-					a.fissionPromptChoice = choosePromptLabel
-				}
+				a.syncFissionPrompt()
 				if a.store != nil {
 					a.store.SetInt(platformSettingKey(a.selectedPlatform(), "fission_skip_images"), boolInt(on))
 				}

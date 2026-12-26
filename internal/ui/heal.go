@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/xxww0098/tulai/fingerprint/kernel"
 	"github.com/xxww0098/tulai/internal/browser"
 	"github.com/xxww0098/tulai/internal/captcha"
 	"github.com/xxww0098/tulai/internal/cdp"
@@ -107,7 +108,7 @@ func (a *App) openBrowserStandalone(row store.Browser) {
 		a.engine.ReleaseAwaitingVerify(row.ID)
 	}
 
-	backend, dataRoot := a.browserBackend, a.dataRoot
+	dataRoot := a.dataRoot
 	rowCopy := row
 	go func() {
 		var opErr error
@@ -151,7 +152,7 @@ func (a *App) openBrowserStandalone(row store.Browser) {
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 		defer cancel()
 		page := accountHomeURL(rowCopy)
-		ws, err := a.manager.Start(rowCopy, dataRoot, backend, page, false)
+		ws, err := a.manager.Start(rowCopy, dataRoot, page, false)
 		if errors.Is(err, browser.ErrDebugPort) {
 			if a.store != nil {
 				a.store.SetRunning(rowCopy.ID, true)
@@ -164,7 +165,7 @@ func (a *App) openBrowserStandalone(row store.Browser) {
 				a.postUI(func() { _ = a.noteClosedLoginBrowser(rowCopy, false) })
 				return
 			}
-			logging.Log.Errorf("%s 打开独立窗口失败：%s", accountLabel(rowCopy), fingerprint.DiagnosticError(err))
+			logging.Log.Errorf("%s 打开独立窗口失败：%s", accountLabel(rowCopy), kernel.DiagnosticError(err))
 			opErr = err
 			a.postUI(func() {
 				a.pushToast("error", "打开独立窗口失败："+formatDrawerLaunchError(err))

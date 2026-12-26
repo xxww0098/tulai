@@ -1,12 +1,12 @@
 import { create } from "zustand";
 import { pushToast, type ToastLevel } from "@/components/ui/Toaster";
+import { readViewOption, writeViewOption } from "@/lib/viewOptions";
 import { setMediaOrigin } from "@/lib/assets";
 import { useDotMatrixStore } from "@/lib/dotmatrix/config";
 import {
   Browser,
   Core,
   Dedup,
-  Download,
   ImageEdit,
   Prompts,
   Rename,
@@ -23,8 +23,8 @@ import {
   DEFAULT_WIZARD,
   TAB_BROWSER,
   TAB_DEDUP,
-  TAB_DOWNLOAD,
   TAB_FISSION,
+  TAB_GEN,
   TAB_IMAGE_EDIT,
   TAB_PROMPTS,
   TAB_RENAME,
@@ -33,7 +33,6 @@ import {
   type BrowserDrawerDTO,
   type BrowserStateDTO,
   type DedupStateDTO,
-  type DownloadStateDTO,
   type ImageEditStateDTO,
   type LogsStateDTO,
   type PageSliceKey,
@@ -57,7 +56,6 @@ export interface AppStoreState {
   browser: BrowserStateDTO | null;
   prompts: PromptsStateDTO | null;
   dedup: DedupStateDTO | null;
-  download: DownloadStateDTO | null;
   rename: RenameStateDTO | null;
   imageEdit: ImageEditStateDTO | null;
   settings: SettingsStateDTO | null;
@@ -78,7 +76,6 @@ const initialAppState = (): AppStoreState => ({
   browser: null,
   prompts: null,
   dedup: null,
-  download: null,
   rename: null,
   imageEdit: null,
   settings: null,
@@ -219,8 +216,6 @@ export const refreshPrompts = () =>
   fetchPageSlice("prompts", () => Prompts.getPromptsState());
 export const refreshDedup = () =>
   fetchPageSlice("dedup", () => Dedup.getDedupState());
-export const refreshDownload = () =>
-  fetchPageSlice("download", () => Download.getDownloadState());
 export const refreshRename = () =>
   fetchPageSlice("rename", () => Rename.getRenameState());
 export const refreshImageEdit = () =>
@@ -290,7 +285,6 @@ const KNOWN_TOPICS = new Set([
   "browserDrawer",
   "prompts",
   "dedup",
-  "download",
   "rename",
   "imageedit",
   "settings",
@@ -321,8 +315,6 @@ function startTabRefreshes(
     start("prompts", refreshPrompts);
   } else if (tab === TAB_DEDUP) {
     start("dedup", refreshDedup);
-  } else if (tab === TAB_DOWNLOAD) {
-    start("download", refreshDownload);
   } else if (tab === TAB_RENAME) {
     start("rename", refreshRename);
   } else if (tab === TAB_IMAGE_EDIT) {
@@ -405,7 +397,7 @@ export function refreshTopic(topic: string): Promise<void> {
 const TOPIC_COALESCE_MS = 16;
 
 let started = false;
-let unsubscribeTopics: (() => void) | null = null;
+let unsubscribeStoreEvents: (() => void) | null = null;
 const pendingTopicBatch = new Set<string>();
 let topicFlushTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -425,12 +417,31 @@ function scheduleTopicRefresh(topicsCsv: string): void {
   }, TOPIC_COALESCE_MS);
 }
 
+// The desktop shell owns its active page. Standalone previews have no host to restore it.
+const previewPages: Record<string, number> = {
+  wash: TAB_WASH,
+  generate: TAB_GEN,
+  fission: TAB_FISSION,
+  accounts: TAB_BROWSER,
+  prompts: TAB_PROMPTS,
+  dedup: TAB_DEDUP,
+  rename: TAB_RENAME,
+  batch: TAB_IMAGE_EDIT,
+  settings: TAB_SETTINGS,
+};
+
 export function initStore(): () => void {
   if (!started) {
     started = true;
     if (isMyGoRuntime()) {
-      unsubscribeTopics = subscribeTopics((topicsCsv) => {
-        scheduleTopicRefresh(topicsCsv);
+      unsubscribeStoreEvents = subscribeTopics(scheduleTopicRefresh);
+    } else {
+      const page = readViewOption("page", Object.keys(previewPages));
+      if (page) void goTab(previewPages[page]);
+      unsubscribeStoreEvents = useAppStore.subscribe((next, prev) => {
+        if (next.shell.tab === prev.shell.tab) return;
+        const key = Object.keys(previewPages).find((name) => previewPages[name] === next.shell.tab);
+        writeViewOption("page", key);
       });
     }
 
@@ -453,8 +464,8 @@ export function initStore(): () => void {
 }
 
 export function resetStoreForTests(): void {
-  unsubscribeTopics?.();
-  unsubscribeTopics = null;
+  unsubscribeStoreEvents?.();
+  unsubscribeStoreEvents = null;
   if (topicFlushTimer !== null) {
     clearTimeout(topicFlushTimer);
     topicFlushTimer = null;
@@ -655,7 +666,6 @@ export const usePromptParts = () => useAppStore((s) => s.promptParts);
 export const useBrowser = () => useAppStore((s) => s.browser);
 export const usePrompts = () => useAppStore((s) => s.prompts);
 export const useDedup = () => useAppStore((s) => s.dedup);
-export const useDownload = () => useAppStore((s) => s.download);
 export const useRename = () => useAppStore((s) => s.rename);
 export const useImageEdit = () => useAppStore((s) => s.imageEdit);
 export const useSettings = () => useAppStore((s) => s.settings);

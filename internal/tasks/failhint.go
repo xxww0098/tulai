@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/xxww0098/tulai/internal/cdp"
 	"github.com/xxww0098/tulai/internal/logging"
 	"github.com/xxww0098/tulai/internal/strategy"
 )
@@ -148,6 +149,9 @@ func ClassifyFailure(status Status, raw string) FailHint {
 	}
 	if strings.Contains(text, "需登录") {
 		return FailHint{FailAuth, "需登录，请重试", "去重登"}
+	}
+	if strings.Contains(text, cdp.ErrDoubaoWorkMode.Error()) {
+		return FailHint{FailUnknown, cdp.ErrDoubaoWorkMode.Error(), "重试"}
 	}
 	if text == "" {
 		return FailHint{FailUnknown, "出图失败，请重试", "重试"}

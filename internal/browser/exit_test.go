@@ -22,7 +22,7 @@ func fixtureManager(t *testing.T) (*Manager, string) {
 
 func fixtureAccount(t *testing.T, dataRoot string, id int64, port int) store.Browser {
 	t.Helper()
-	return store.Browser{ID: id, Port: port, Name: "fixture", UserDataDir: ProfileDir(dataRoot, KindFingerprint, "fixture-"+strconv.FormatInt(id, 10))}
+	return store.Browser{ID: id, Port: port, Name: "fixture", UserDataDir: ProfileDir(dataRoot, "fixture-"+strconv.FormatInt(id, 10))}
 }
 
 // 用户关掉窗口时启动器进程随之退出，界面必须收到这个退出，才能把「停止」换回「打开」。
@@ -31,14 +31,14 @@ func TestClosedBrowserIsReportedAndForgotten(t *testing.T) {
 	exited := make(chan int64, 4)
 	manager.SetExitHandler(func(id int64) { exited <- id })
 	account := fixtureAccount(t, root, 11, 49982)
-	if _, err := manager.StartTask(context.Background(), account, root, KindFingerprint, "about:blank"); err != nil {
+	if _, err := manager.StartTask(context.Background(), account, root, "about:blank"); err != nil {
 		t.Fatal(err)
 	}
 	if !manager.IsRunning(account.ID) {
 		t.Fatal("fixture browser did not start")
 	}
-	proc, ok := manager.instances.Get(account.ID)
-	if !ok || proc.Process == nil {
+	proc := manager.instance(account.ID)
+	if proc.Process == nil {
 		t.Fatal("missing process record")
 	}
 	handle, err := os.FindProcess(proc.PID())
@@ -59,7 +59,7 @@ func TestClosedBrowserIsReportedAndForgotten(t *testing.T) {
 	if manager.IsRunning(account.ID) {
 		t.Fatal("a closed browser is still reported as running")
 	}
-	if _, kept := manager.instances.Get(account.ID); kept {
+	if manager.instance(account.ID).Process != nil {
 		t.Fatal("a closed browser left its process record behind")
 	}
 }
@@ -70,11 +70,11 @@ func TestStoppedBrowserKeepsTheExitHandlerQuiet(t *testing.T) {
 	exited := make(chan int64, 4)
 	manager.SetExitHandler(func(id int64) { exited <- id })
 	account := fixtureAccount(t, root, 12, 49983)
-	if _, err := manager.StartTask(context.Background(), account, root, KindFingerprint, "about:blank"); err != nil {
+	if _, err := manager.StartTask(context.Background(), account, root, "about:blank"); err != nil {
 		t.Fatal(err)
 	}
-	proc, ok := manager.instances.Get(account.ID)
-	if !ok || proc.Process == nil {
+	proc := manager.instance(account.ID)
+	if proc.Process == nil {
 		t.Fatal("missing process record")
 	}
 	manager.Stop(account.ID)
@@ -96,10 +96,10 @@ func TestReopenedBrowserIsNotReportedAsClosed(t *testing.T) {
 	exited := make(chan int64, 4)
 	manager.SetExitHandler(func(id int64) { exited <- id })
 	account := fixtureAccount(t, root, 13, 49984)
-	if _, err := manager.Start(account, root, KindFingerprint, "about:blank", false); err != nil {
+	if _, err := manager.Start(account, root, "about:blank", false); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := manager.StartTask(context.Background(), account, root, KindFingerprint, "about:blank"); err != nil {
+	if _, err := manager.StartTask(context.Background(), account, root, "about:blank"); err != nil {
 		t.Fatal(err)
 	}
 	select {

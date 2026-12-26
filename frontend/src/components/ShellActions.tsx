@@ -1,4 +1,3 @@
-import { Badge } from "@/components/ui";
 import { cn } from "@/lib/cn";
 import {
   getLastWorkbenchTab,
@@ -22,7 +21,7 @@ export function ShellActions({ className }: { className?: string }) {
   }
 
   return (
-    <div className={cn("flex shrink-0 items-center gap-2", className)}>
+    <div className={cn("flex min-w-0 items-center gap-2", className)}>
       <button
         type="button"
         data-testid="topbar-running-badge"
@@ -30,14 +29,11 @@ export function ShellActions({ className }: { className?: string }) {
           clearHoverPreview();
           void goTab(getLastWorkbenchTab());
         }}
-        className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-accent-soft px-2.5 py-1 transition-colors duration-150 hover:bg-accent-border/40"
+        title={s.progText || undefined}
+        className="tnum max-w-full truncate cursor-pointer items-center gap-1.5 rounded-[8px] bg-accent-soft px-2.5 py-1 text-xs font-medium text-accent transition-colors hover:bg-accent-border/40"
+        aria-label={`查看运行中的任务 ${s.progText || Math.round(s.progress * 100) + "%"}`}
       >
-        <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-accent" />
-        <Badge
-          text={s.progText || `${Math.round(s.progress * 100)}%`}
-          variant="accent"
-          className="border-0 bg-transparent px-0 py-0"
-        />
+        {s.progText || `${Math.round(s.progress * 100)}%`}
       </button>
     </div>
   );

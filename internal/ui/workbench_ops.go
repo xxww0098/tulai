@@ -15,6 +15,7 @@ import (
 	"golang.org/x/text/encoding/simplifiedchinese"
 	"golang.org/x/text/encoding/unicode"
 
+	"github.com/xxww0098/tulai/fingerprint/kernel"
 	"github.com/xxww0098/tulai/internal/browser"
 	"github.com/xxww0098/tulai/internal/captcha"
 	"github.com/xxww0098/tulai/internal/images"
@@ -1019,8 +1020,10 @@ func (a *App) runQueue(platforms, promptList, paths []string, retry []tasks.Task
 			return
 		}
 	}
+	needsBrowser := false
 	for _, platform := range platforms {
 		if _, ok := provider.ByName(platform); ok {
+			needsBrowser = true
 			if err := a.outputSizeFor(platform).ValidateFor(platform); err != nil {
 				a.progText = platform + "输出尺寸：" + err.Error()
 				logging.Log.Errorf("%s", a.progText)
@@ -1028,22 +1031,11 @@ func (a *App) runQueue(platforms, promptList, paths []string, retry []tasks.Task
 			}
 		}
 	}
-	rows := a.configuredBrowsers()
-	for _, platform := range platforms {
-		if _, ok := provider.ByName(platform); !ok {
-			continue
-		}
-		kinds := browser.AccountEngines(rows, platform, a.browserBackend)
-		ready := false
-		for _, kind := range kinds {
-			if _, ready = browser.InstalledRuntime(browser.ConfigDir(), kind); ready {
-				break
-			}
-		}
-		if !ready {
+	if needsBrowser {
+		if _, ready := kernel.Installed(browser.ConfigDir()); !ready {
 			a.refreshDetected()
-			if !a.runtimeBusy && browser.RuntimeSupported(runtime.GOOS, runtime.GOARCH, a.browserBackend) {
-				a.runtimeStatus = "请先安装 " + browser.CanonicalBackend(a.browserBackend) + "，再返回任务页重试"
+			if !a.runtimeBusy && kernel.Supported(runtime.GOOS, runtime.GOARCH) {
+				a.runtimeStatus = "请先安装 Chromium，再返回任务页重试"
 			}
 			a.tab = pageBrowser
 			a.emit("shell", "browsers")

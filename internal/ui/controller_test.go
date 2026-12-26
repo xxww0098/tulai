@@ -13,14 +13,34 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo"
+
+	"github.com/xxww0098/tulai/fingerprint/kernel"
 	"github.com/xxww0098/tulai/internal/browser"
 	"github.com/xxww0098/tulai/internal/cdp"
-	"github.com/xxww0098/tulai/internal/fingerprint"
 	"github.com/xxww0098/tulai/internal/logging"
 	"github.com/xxww0098/tulai/internal/provider"
 	"github.com/xxww0098/tulai/internal/store"
 	"github.com/xxww0098/tulai/internal/tasks"
 )
+
+func TestMainWindowTitleBar(t *testing.T) {
+	win := mainWindowOptions("windows")
+	if win.Frameless || win.TitleBarStyle != mygo.TitleBarDefault || win.TitleBarHeight != 0 || win.TrafficLightPosition != nil {
+		t.Fatal("Windows must keep the native title bar outside the web content")
+	}
+
+	mac := mainWindowOptions("darwin")
+	if mac.Frameless || mac.TitleBarStyle != mygo.TitleBarHiddenInset || mac.TitleBarHeight != 38 ||
+		mac.TrafficLightPosition == nil || *mac.TrafficLightPosition != (mygo.Point{X: 14, Y: 14}) {
+		t.Fatal("macOS must preserve the inset traffic lights without a separate title bar")
+	}
+
+	linux := mainWindowOptions("linux")
+	if linux.TitleBarStyle != mygo.TitleBarHiddenInset || linux.TitleBarHeight != 38 {
+		t.Fatal("Linux must keep the existing integrated title bar")
+	}
+}
 
 func TestFocusedBrowserDrawerKeyboard(t *testing.T) {
 	drawer := &browserDrawerState{inputs: make(chan cdp.PageInput, 4)}
@@ -1223,10 +1243,10 @@ func TestSetSettingFieldEmitsBrowsersForAllProviders(t *testing.T) {
 }
 
 func TestIsClosedBrowserErrorAndDrawerLaunchFormatting(t *testing.T) {
-	if isClosedBrowserError(&fingerprint.ProfileInUseError{Summary: "该账号资料正在被占用"}) {
+	if isClosedBrowserError(&kernel.ProfileInUseError{Summary: "该账号资料正在被占用"}) {
 		t.Fatal("ErrProfileInUse must not be classified as user-closed browser window")
 	}
-	rawExit21 := fmt.Errorf("启动 Fingerprint: browserType.launchPersistentContext: Target page, context or browser has been closed Browser logs: <launching> chrome.exe --user-data-dir=C:\\p [pid=1] <process did exit: exitCode=21, signal=null>")
+	rawExit21 := fmt.Errorf("启动 Chromium: browserType.launchPersistentContext: Target page, context or browser has been closed Browser logs: <launching> chrome.exe --user-data-dir=C:\\p [pid=1] <process did exit: exitCode=21, signal=null>")
 	if isClosedBrowserError(rawExit21) {
 		t.Fatal("launchPersistentContext exitCode=21 must not be classified as user-closed browser window")
 	}
@@ -1234,11 +1254,11 @@ func TestIsClosedBrowserErrorAndDrawerLaunchFormatting(t *testing.T) {
 		t.Fatal("ordinary closed-browser error should match isClosedBrowserError")
 	}
 
-	gotProfileErr := formatDrawerLaunchError(&fingerprint.ProfileInUseError{Summary: "该账号资料正被占用", Detail: "raw detail"})
+	gotProfileErr := formatDrawerLaunchError(&kernel.ProfileInUseError{Summary: "该账号资料正被占用", Detail: "raw detail"})
 	if gotProfileErr != "该账号资料正被占用" {
 		t.Fatalf("formatDrawerLaunchError(ProfileInUseError) = %q", gotProfileErr)
 	}
-	rawCrash := fmt.Errorf("启动 Fingerprint: browserType.launchPersistentContext: Target page, context or browser has been closed\nBrowser logs:\n<launching> C:\\chrome.exe --flag\n<process did exit: exitCode=127, signal=null>")
+	rawCrash := fmt.Errorf("启动 Chromium: browserType.launchPersistentContext: Target page, context or browser has been closed\nBrowser logs:\n<launching> C:\\chrome.exe --flag\n<process did exit: exitCode=127, signal=null>")
 	gotCrash := formatDrawerLaunchError(rawCrash)
 	if strings.Contains(gotCrash, "--flag") || !strings.Contains(gotCrash, "exitCode=127") || !strings.Contains(gotCrash, "详情见运行日志") {
 		t.Fatalf("formatDrawerLaunchError(crash) = %q", gotCrash)
@@ -1276,7 +1296,7 @@ func TestBrowserDrawerManualReloadAndStandaloneRouting(t *testing.T) {
 	}
 	defer st.Close()
 
-	row, err := st.AddManagedBrowser("豆包", "豆包测试号", filepath.Join(t.TempDir(), "p1"), browser.KindFingerprint)
+	row, err := st.AddBrowser("豆包", "豆包测试号", filepath.Join(t.TempDir(), "p1"))
 	if err != nil {
 		t.Fatal(err)
 	}

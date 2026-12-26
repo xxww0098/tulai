@@ -6,10 +6,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"time"
 
+	"github.com/xxww0098/tulai/fingerprint/kernel"
 	"github.com/xxww0098/tulai/internal/browser"
 	"github.com/xxww0098/tulai/internal/captcha"
 	"github.com/xxww0098/tulai/internal/logging"
@@ -56,7 +56,7 @@ func (a *App) mcpService() *mcpserver.Service {
 	if a.mcp.svc == nil {
 		inbox := a.mcpInboxDir()
 		_ = os.RemoveAll(inbox)
-		a.mcp.svc = mcpserver.New(mcpRunner{app: a}, inbox, currentVersion())
+		a.mcp.svc = mcpserver.New(mcpRunner{app: a, area: mcpOutputDir}, inbox, currentVersion())
 	}
 	return a.mcp.svc
 }
@@ -195,7 +195,8 @@ func (a *App) mcpRunning() bool {
 
 // mcpRunner adapts the desktop controller to mcpserver.Runner.
 type mcpRunner struct {
-	app *App
+	area string // Output subdirectory and progress label, set by the desktop, never by the request.
+	app  *App
 }
 
 func (r mcpRunner) Providers(ctx context.Context) ([]mcpserver.ProviderInfo, error) {
@@ -219,7 +220,7 @@ func (r mcpRunner) Prepare(ctx context.Context, req mcpserver.Request) (mcpserve
 
 func (r mcpRunner) Run(ctx context.Context, req mcpserver.Request, hooks mcpserver.RunHooks) ([]mcpserver.TaskResult, error) {
 	a := r.app
-	claim, err := a.waitMCPClaim(ctx, req)
+	claim, err := a.waitMCPClaim(ctx, req, r.area)
 	if err != nil {
 		return nil, err
 	}
@@ -244,7 +245,7 @@ func (r mcpRunner) Run(ctx context.Context, req mcpserver.Request, hooks mcpserv
 			if p.Total > 0 {
 				a.mcp.progress = float64(p.Done) / float64(p.Total)
 			}
-			a.mcp.progText = fmt.Sprintf("MCP %d / %d", p.Done, p.Total)
+			a.mcp.progText = fmt.Sprintf("%s %d / %d", r.area, p.Done, p.Total)
 			a.emit("shell", "workbench")
 		})
 	}
@@ -268,14 +269,14 @@ type mcpClaim struct {
 }
 
 // waitMCPClaim polls until the workbench is idle, then takes the engine for req.
-func (a *App) waitMCPClaim(ctx context.Context, req mcpserver.Request) (mcpClaim, error) {
+func (a *App) waitMCPClaim(ctx context.Context, req mcpserver.Request, area string) (mcpClaim, error) {
 	for {
 		if err := ctx.Err(); err != nil {
 			return mcpClaim{}, err
 		}
 		// Background context: once fn is queued it must report back, otherwise a
 		// claim that succeeded on the actor would leave a.running stuck.
-		claim, err := callValue(a, context.Background(), func() mcpClaim { return a.claimMCPRun(ctx, req) })
+		claim, err := callValue(a, context.Background(), func() mcpClaim { return a.claimGeneration(ctx, req, area) })
 		if err != nil {
 			return mcpClaim{}, err
 		}
@@ -293,8 +294,8 @@ func (a *App) waitMCPClaim(ctx context.Context, req mcpserver.Request) (mcpClaim
 	}
 }
 
-// claimMCPRun takes the engine when nothing else runs. Runs on the actor.
-func (a *App) claimMCPRun(ctx context.Context, req mcpserver.Request) mcpClaim {
+// claimGeneration takes the engine when nothing else runs. Runs on the actor.
+func (a *App) claimGeneration(ctx context.Context, req mcpserver.Request, area string) mcpClaim {
 	if ctx.Err() != nil {
 		return mcpClaim{err: ctx.Err()}
 	}
@@ -308,7 +309,7 @@ func (a *App) claimMCPRun(ctx context.Context, req mcpserver.Request) mcpClaim {
 	if err != nil {
 		return mcpClaim{err: err}
 	}
-	dir, err := EnsureOutputDir(filepath.Join(DefaultOutputDir(a.outputPath, mustWd()), mcpOutputDir))
+	dir, err := EnsureOutputDir(filepath.Join(DefaultOutputDir(a.outputPath, mustWd()), area))
 	if err != nil {
 		return mcpClaim{err: errors.New(HumanReason(err.Error()))}
 	}
@@ -326,9 +327,9 @@ func (a *App) claimMCPRun(ctx context.Context, req mcpserver.Request) mcpClaim {
 	a.runPlatform = ""
 	a.useRunView = false
 	a.mcp.progress = 0
-	a.mcp.progText = "MCP 生成中"
+	a.mcp.progText = area + " 生成中"
 	a.engine.SetSolver(captcha.Build(a.captchaConfig()))
-	logging.Log.Info("MCP 请求开始执行：%s，%d 张参考图，生成 %d 次", req.Provider, len(req.Images), req.Count)
+	logging.Log.Info("%s 请求开始执行：%s，%d 张参考图，生成 %d 次", area, req.Provider, len(req.Images), req.Count)
 	a.emit("workbench", "shell", "browsers", "settings")
 	return claim
 }
@@ -426,15 +427,8 @@ func (a *App) mcpRuntimeReady(rows []store.Browser, platform string) bool {
 	if a.mcp.runtimeReady != nil {
 		return a.mcp.runtimeReady(rows, platform)
 	}
-	if !browser.RuntimeSupported(runtime.GOOS, runtime.GOARCH, a.browserBackend) {
-		return false
-	}
-	for _, kind := range browser.AccountEngines(rows, platform, a.browserBackend) {
-		if _, ok := browser.InstalledRuntime(browser.ConfigDir(), kind); ok {
-			return true
-		}
-	}
-	return false
+	_, ready := kernel.Installed(browser.ConfigDir())
+	return ready
 }
 
 // mcpOutputSize starts from the workbench output preference and applies the

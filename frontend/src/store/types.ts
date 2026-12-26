@@ -18,12 +18,6 @@ export type {
   DedupGroupDTO,
   DedupSigDTO,
   DedupStateDTO,
-  DownloadGuideEntryDTO,
-  DownloadGuideGroupDTO,
-  DownloadImportColDTO,
-  DownloadImportDTO,
-  DownloadStateDTO,
-  DownloadTaskDTO,
   EditChipDTO,
   EditCropBoxDTO,
   EditFileDTO,
@@ -64,10 +58,9 @@ export const TAB_FISSION = 2;
 export const TAB_DEDUP = 3;
 export const TAB_BROWSER = 4;
 export const TAB_PROMPTS = 5;
-export const TAB_DOWNLOAD = 6;
-export const TAB_RENAME = 7;
-export const TAB_IMAGE_EDIT = 8;
-export const TAB_SETTINGS = 9;
+export const TAB_RENAME = 6;
+export const TAB_IMAGE_EDIT = 7;
+export const TAB_SETTINGS = 8;
 
 export interface NavItem {
   id: string;
@@ -84,7 +77,6 @@ export type PageSliceKey =
   | "browser"
   | "prompts"
   | "dedup"
-  | "download"
   | "rename"
   | "imageEdit"
   | "settings";
@@ -132,7 +124,12 @@ export const DEFAULT_SHELL: ShellStateDTO = {
   toastText: "",
   toastLevel: "",
   version: "",
-  os: typeof navigator !== "undefined" && /mac/i.test(navigator.platform) ? "darwin" : "windows",
+  os:
+    typeof navigator === "undefined" || /^win/i.test(navigator.platform)
+      ? "windows"
+      : /mac|darwin/i.test(navigator.platform)
+        ? "darwin"
+        : "linux",
   mediaOrigin: "tulaimedia://localhost",
   dotMatrixEffect: "grain",
 };
@@ -190,8 +187,6 @@ export const DEFAULT_WIZARD: WizardStateDTO = {
   navFailed: false,
   accountId: 0,
   accountName: "",
-  planBackend: "Fingerprint",
-  planKind: "",
   planTitle: "",
   planDetail: "",
   planCanNext: false,

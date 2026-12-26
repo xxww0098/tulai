@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/xxww0098/tulai/internal/browser"
 	"github.com/xxww0098/tulai/internal/logging"
 	"github.com/xxww0098/tulai/internal/store"
+	"github.com/xxww0098/tulai/internal/strategy"
 )
 
 // prepareAccount 在派发前把任务放到一个还能用的账号上。
@@ -100,8 +100,28 @@ func (e *Engine) prepareAccountRows(rows []store.Browser, task *Task, now time.T
 	return until, false
 }
 
-// maybeRotate 在额度、限流、登录或验证码打到当前账号时改派。
-// 已经发出去的任务保留原账号，只更新账号状态，不换号重发。
+// 只接受结果等待直接返回的本轮拒绝信号。合并错误、账号提示条或已出现任何候选结果都不能授权整批重发。
+func (t *Task) quotaRejectedWithoutResults(err error) bool {
+	if t.Platform != "豆包" || err != strategy.ErrDoubaoQuotaRejected {
+		return false
+	}
+	hasResults := func(item *Task) bool {
+		return len(item.Results) > 0 || item.matchedSavedResult || len(item.savedHashes) > 0 ||
+			item.washUnmapped || item.washWaitTimedOut
+	}
+	if hasResults(t) {
+		return false
+	}
+	for i := range t.batch {
+		if hasResults(&t.batch[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+// maybeRotate 在额度、限流、登录、验证或工作版缺少入口时改派。
+// 已发出的任务只更新账号状态，唯一例外是豆包明确拒绝本轮且未出图。
 func (e *Engine) maybeRotate(task *Task, err error, now time.Time) bool {
 	kind := classifyFault(err)
 	switch kind {
@@ -111,7 +131,13 @@ func (e *Engine) maybeRotate(task *Task, err error, now time.Time) bool {
 	if task == nil {
 		return false
 	}
-	if task.submitted {
+	if kind == faultWorkMode {
+		if task.Platform != "豆包" || task.submitted || task.everSent {
+			return false
+		}
+		task.noUse = true
+	}
+	if task.submitted && !task.quotaRejectedWithoutResults(err) {
 		id := task.ranOnOr(task.BrowserID)
 		e.noteFault(id, kind, err, now)
 		e.announceAccount(id, kind)
@@ -134,9 +160,14 @@ func (e *Engine) maybeRotate(task *Task, err error, now time.Time) bool {
 	task.avoidBrowser = 0
 	task.submitted = false
 	task.sendSeq++
+	task.sentAt = time.Time{}
 	task.sentURL, task.sentWrap = "", ""
 	task.rotated = true
 	task.pauseNote = ""
+	if task.Platform == "豆包" && (kind == faultQuota || kind == faultWorkMode) {
+		task.pauseNote = "account"
+		task.Reassigned, task.ReassignWhy = name, label
+	}
 	if task.Attempts > 0 {
 		task.Attempts--
 	}
@@ -199,12 +230,11 @@ func (e *Engine) accountsFromRows(all []store.Browser, platform string, now time
 		if b.Platform != platform {
 			continue
 		}
-		if _, unavailable := e.unavailableEngines.Load(browser.CanonicalBackend(b.Engine)); unavailable {
-			continue
-		}
 		if manual[b.ID] {
 			// 只改调度快照，用户账号的健康状态和登录信息仍保留在库里。
 			b.Health, b.CoolUntil = store.HealthCooling, coolUntil
+		} else if _, blocked := e.workModeAccounts.Load(b.ID); blocked && b.Usable(now) {
+			b.Health, b.CoolUntil, b.LastError = store.HealthCooling, 0, faultLabel(faultWorkMode)
 		}
 		out = append(out, b)
 	}
@@ -234,12 +264,12 @@ func (e *Engine) allDoubaoAccountsFullRows(rows []store.Browser, now time.Time, 
 	return true
 }
 
-// doubaoAccountsStoppedReason 判断豆包所有非禁用/非人工接管账号是否均已当日停用（日上限、额度耗尽或生图降级）。
+// doubaoAccountsStoppedReason 判断所有账号是否已达上限、被限制生图或本轮缺少生图入口。
 func (e *Engine) doubaoAccountsStoppedReason(rows []store.Browser, now time.Time, limit int) (logMsg, taskReason string, stop bool) {
 	if len(rows) == 0 {
 		return "", "", false
 	}
-	var sawQuota, sawDegraded bool
+	var sawQuota, sawDegraded, sawWorkMode bool
 	for _, b := range rows {
 		if b.Disabled || e.AccountManual(b.ID) {
 			return "", "", false
@@ -254,11 +284,15 @@ func (e *Engine) doubaoAccountsStoppedReason(rows []store.Browser, now time.Time
 			sawQuota = true
 		case kind == faultDegraded:
 			sawDegraded = true
+		case b.Health == store.HealthCooling && b.LastError == faultLabel(faultWorkMode):
+			sawWorkMode = true
 		default:
 			return "", "", false
 		}
 	}
 	switch {
+	case sawWorkMode:
+		return "豆包工作未找到生图入口，其他账号均不可用，停止本轮剩余任务", "豆包工作未找到生图入口，请切换到支持生图的个人账号", true
 	case sawDegraded && sawQuota:
 		return "豆包所有账号均已用完额度或被限制生图，自动停止剩余任务", "账号额度已用完或生图能力受限，已停止", true
 	case sawDegraded:

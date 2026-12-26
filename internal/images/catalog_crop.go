@@ -20,10 +20,15 @@ func CatalogTileCrop(img image.Image) image.Rectangle {
 	// A blank sentinel around the grid keeps the four-neighbour flood fill within bounds.
 	stride := w + 2
 	ink := make([]bool, (h+2)*stride)
+	at := makeRGBAAccessor(img)
+	bw, bh := b.Dx(), b.Dy()
 	for y := range h {
+		sy := b.Min.Y + (2*y+1)*bh/(2*h)
+		rowOff := (y+1)*stride + 1
 		for x := range w {
-			r, g, blue, a := img.At(b.Min.X+(2*x+1)*b.Dx()/(2*w), b.Min.Y+(2*y+1)*b.Dy()/(2*h)).RGBA()
-			ink[(y+1)*stride+x+1] = a == 65535 && min(r, g, blue) < 223*257
+			sx := b.Min.X + (2*x+1)*bw/(2*w)
+			r, g, blue, a := at(sx, sy)
+			ink[rowOff+x] = a == 65535 && min(r, g, blue) < 223*257
 		}
 	}
 	var tiles []image.Rectangle

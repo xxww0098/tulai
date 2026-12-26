@@ -1,3 +1,4 @@
+import { DeleteAccountDialog } from "./DeleteAccountDialog";
 import { useEffect, useRef } from "react";
 import { FingerprintDialog } from "@/components/browser/FingerprintDialog";
 import { Button, Dialog, Icon, Input, Switch } from "@/components/ui";
@@ -255,7 +256,7 @@ export function BrowserAccountDialogs({
   onCloseRenameDialog,
   onCommitRename,
   onSyncRenameUsername,
-  fingerprintTarget,
+  fingerprintTargets,
   onCloseFingerprint,
   proxyTarget,
   proxyOpenSeq,
@@ -294,7 +295,7 @@ export function BrowserAccountDialogs({
   onCloseRenameDialog: () => void;
   onCommitRename: (id: number, value: string) => void;
   onSyncRenameUsername: (row: BrowserRowDTO) => void;
-  fingerprintTarget: BrowserRowDTO | null;
+  fingerprintTargets: BrowserRowDTO[];
   onCloseFingerprint: () => void;
   proxyTarget: BrowserRowDTO | null;
   proxyOpenSeq: number;
@@ -417,11 +418,10 @@ export function BrowserAccountDialogs({
         onSyncUsername={onSyncRenameUsername}
       />
 
-      {fingerprintTarget ? (
+      {fingerprintTargets.length > 0 ? (
         <FingerprintDialog
-          key={fingerprintTarget.id}
-          id={fingerprintTarget.id}
-          name={fingerprintTarget.name || fingerprintTarget.platform}
+          key={fingerprintTargets.map(row => row.id).join(",")}
+          targets={fingerprintTargets}
           onClose={onCloseFingerprint}
         />
       ) : null}
@@ -436,57 +436,9 @@ export function BrowserAccountDialogs({
         onSave={onSaveProxy}
       />
 
-      {/* 删除账号警告确认弹窗 */}
-      <Dialog
-        open={Boolean(deleteTarget)}
-        onOpenChange={(open) => {
-          if (!open) onCloseDeleteDialog();
-        }}
-        title="删除账号"
-        description="此操作不可撤销，请确认是否继续"
-        width={440}
-        closeOnBackdrop
-        closeOnEscape
-        data-testid="browser-delete-dialog"
-        footer={
-          <>
-            <Button text="取消" size="small" variant="ghost" onClick={onCloseDeleteDialog} />
-            <Button
-              data-testid="browser-delete-confirm-btn"
-              text="确认删除"
-              size="small"
-              icon="trash-2"
-              variant="danger"
-              onClick={onConfirmDelete}
-            />
-          </>
-        }
-      >
-        {deleteTarget ? (
-          <div className="flex w-full min-w-0 flex-col gap-2.5">
-            <div className="flex items-start gap-2.5 rounded-[12px] border border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] p-3 text-xs text-status-danger">
-              <Icon name="alert-triangle" size={16} className="mt-0.5 shrink-0" />
-              <div className="flex min-w-0 flex-1 flex-col gap-1">
-                <span className="font-semibold">
-                  {`即将永久删除 ${deleteTarget.platform} 账号「${deleteTarget.name || `账号 #${deleteTarget.id}`}」`}
-                </span>
-                <span className="text-[11px] leading-relaxed">
-                  删除后将移除该账号，并清理本地浏览器数据与登录状态，无法恢复。
-                </span>
-              </div>
-            </div>
-
-            {deleteTarget.isRunning || deleteTarget.active ? (
-              <div className="flex items-center gap-2 rounded-[10px] border border-[var(--status-warn-border)] bg-[var(--status-warn-bg)] px-3 py-2 text-[11px] text-status-warn">
-                <Icon name="info" size={13} className="shrink-0" />
-                <span>
-                  {`该账号当前${deleteTarget.active ? "正在执行任务" : "浏览器窗口运行中"}，确认删除将立即停止窗口。`}
-                </span>
-              </div>
-            ) : null}
-          </div>
-        ) : null}
-      </Dialog>
+      {deleteTarget && (
+        <DeleteAccountDialog target={deleteTarget} onClose={onCloseDeleteDialog} onConfirm={onConfirmDelete} />
+      )}
 
       {/* 清理平台聊天历史确认弹窗 */}
       <Dialog
@@ -511,7 +463,7 @@ export function BrowserAccountDialogs({
             />
             <Button
               data-testid="browser-clear-history-confirm-btn"
-              text={clearSubmitting ? "启动中..." : "开始清理"}
+              text={clearSubmitting ? "启动中…" : "开始清理"}
               size="small"
               icon="trash-2"
               variant="danger"
@@ -622,9 +574,9 @@ export function BrowserAccountDialogs({
             />
             <Button
               data-testid="browser-probe-image-confirm-btn"
-              text={probeImageSubmitting ? "启动中..." : "开始检测"}
+              text={probeImageSubmitting ? "启动中…" : "开始检测"}
               size="small"
-              icon="wand-sparkles"
+              icon="file-image"
               variant="primary"
               disabled={probeImageSubmitting}
               busy={probeImageSubmitting}

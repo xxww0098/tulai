@@ -375,15 +375,21 @@ function makeEnv(initialHref, fetchHandler, xhrHandler) {
 }
 
 function extractGoBacktickConst(filePath, constName) {
-  const src = fs.readFileSync(filePath, 'utf8').replace(/` \+ (?:cdp\.)?(JimengSelectJS|JimengToolbarControlJS) \+ `/g, (_, name) =>
-    extractGoBacktickConst(path.join(__dirname, '..', '..', 'cdp', 'jimeng_select.go'), name))
+  const src = fs.readFileSync(filePath, 'utf8')
   const marker = 'const ' + constName + ' = `'
   const start = src.indexOf(marker)
   assert.ok(start >= 0, 'missing const ' + constName)
-  const from = start + marker.length
-  const end = src.indexOf('`', from)
-  assert.ok(end > from, 'unterminated const ' + constName)
-  return src.slice(from, end)
+  let from = start + marker.length, result = ''
+  for (;;) {
+    const end = src.indexOf('`', from)
+    assert.ok(end >= from, 'unterminated const ' + constName)
+    result += src.slice(from, end)
+    const part = /^` \+ (?:cdp\.)?(JimengSelectJS|JimengToolbarControlJS|jimengConfigControlsJS) \+ `/.exec(src.slice(end))
+    if (!part) return result
+    const source = part[1] === 'jimengConfigControlsJS' ? filePath : path.join(__dirname, '..', '..', 'cdp', 'jimeng_select.go')
+    result += extractGoBacktickConst(source, part[1])
+    from = end + part[0].length
+  }
 }
 
 async function testComposerIgnoresSizerAndHandlesSixRefs() {
@@ -462,6 +468,14 @@ async function testComposerIgnoresSizerAndHandlesSixRefs() {
   })
   gen.appendChild(hiddenSubmit)
   gen.appendChild(visibleSubmit)
+  // An inactive copy of the toolbar can follow the real editor during hydration.
+  const preview = body.appendChild(el('div', { attrs: { 'data-testid': 'dreamina.generator', 'data-interactive': 'false' } }))
+  preview.appendChild(el('div', { attrs: { role: 'textbox', 'aria-label': '提示词', contenteditable: 'true' } }))
+  preview.appendChild(el('button', { attrs: { 'data-testid': 'dreamina.generator.submit', 'aria-busy': 'true' } }))
+  const other = body.appendChild(el('div', { attrs: { 'data-testid': 'dreamina.generator' } }))
+  let otherClicks = 0
+  other.appendChild(el('button', { attrs: { 'data-testid': 'dreamina.generator.submit' }, onClick: () => otherClicks++ }))
+  sandbox.document.elementFromPoint = () => visibleSubmit
 
   // 1. Composer finds realBox (not hidden sizer)
   assert.strictEqual(sandbox.tulaiMarkComposer(), true, 'tulaiMarkComposer must locate realBox')
@@ -484,8 +498,18 @@ async function testComposerIgnoresSizerAndHandlesSixRefs() {
 
   // 4. Send picks visible submit button & accepts via workspace change
   realBox.innerText = '保持构图重绘'
+  assert.strictEqual(sandbox.tulaiSendAccepted(location.href, realBox.innerText, 0), false, 'inactive toolbar must not confirm a send')
   const sendRes = JSON.parse(await sandbox.tulaiSendPrompt())
   assert.strictEqual(sendRes.sent, true, 'tulaiSendPrompt must succeed: ' + JSON.stringify(sendRes))
+  assert.strictEqual(submitClicks, 1)
+  assert.strictEqual(otherClicks, 0)
+  sandbox.document.elementFromPoint = () => other
+  let enters = 0
+  sandbox.tulaiPressEnter = () => enters++
+  const blocked = JSON.parse(await sandbox.tulaiSendPrompt())
+  assert.strictEqual(blocked.attempted, false)
+  assert.match(blocked.error, /遮挡/)
+  assert.strictEqual(enters, 0)
   assert.strictEqual(submitClicks, 1)
 }
 
@@ -837,6 +861,109 @@ async function testEnsureConfigSelectsToolbarParamsAndSkipsWhenMatched() {
   assert.deepStrictEqual(Array.from(capsRes.resolutions), ['1.5K', '2K', '4K'])
   assert.strictEqual(capsRes.currentResolution, '4K')
   assert.strictEqual(activePopup, null, 'probe must close popover after reading options')
+}
+
+async function testGroupedSeedreamMenu() {
+  const { sandbox, body } = makeEnv('https://jimeng.jianying.com/ai-tool/generate/?type=image')
+  const goPath = path.join(__dirname, '..', 'jimeng.go')
+  const ensure = vm.runInContext(extractGoBacktickConst(goPath, 'jimengEnsureConfigJS'), sandbox)
+  const active = vm.runInContext(extractGoBacktickConst(goPath, 'jimengConfigActiveJS'), sandbox)
+  const cfg = { mode: '图片生成', model: 'Seedream 4.7', ratio: '3:4', resolution: '2k', count: 6, timeoutMs: 900 }
+  const preview = body.appendChild(el('div', { attrs: { 'data-testid': 'dreamina.generator', 'data-interactive': 'false' } }))
+  preview.appendChild(el('button', { attrs: { 'aria-label': '模型' }, text: 'Seedream 5.5' }))
+  const gen = body.appendChild(el('div', { attrs: { 'data-testid': 'dreamina.generator', 'data-interactive': 'true', 'data-generator-type': 'image' } }))
+  const mode = gen.appendChild(el('div', { attrs: { role: 'combobox', 'aria-label': '创作类型' }, text: cfg.mode }))
+  const clicks = []
+  let root, group, sub, now = 0, readyAt, disabled = false
+  function close() {
+    if (root) body.removeChild(root)
+    if (sub) body.removeChild(sub)
+    root = group = sub = null
+    model.setAttribute('aria-expanded', 'false')
+  }
+  const model = gen.appendChild(el('button', {
+    attrs: { 'aria-label': '模型', 'aria-expanded': 'false' }, text: 'Seedream 5.5',
+    onClick() {
+      if (root) return close()
+      model.setAttribute('aria-expanded', 'true')
+      model.setAttribute('aria-controls', ':rd:')
+      root = body.appendChild(el('section', { id: ':rd:', attrs: { 'data-selector-panel': 'true' } }))
+      const list = root.appendChild(el('div', { className: 'scroll-abc' }))
+      list.appendChild(el('button', { attrs: { 'data-selector-option': 'model', 'aria-label': 'Seedream 4.70 · 2K～4K' }, onClick: () => clicks.push('4.70') }))
+      list.appendChild(el('button', { attrs: { 'data-selector-option': 'group', 'data-selector-group': 'gpt_image_group' }, text: 'GPT', onClick: () => clicks.push('GPT') }))
+      group = list.appendChild(el('button', {
+        attrs: { 'data-selector-option': 'group', 'data-selector-group': 'seed_image_group', 'aria-expanded': 'false' },
+        text: '即梦 Seedream\n9个模型',
+        onClick() {
+          clicks.push('Seedream')
+          group.setAttribute('aria-expanded', 'true')
+          group.setAttribute('aria-controls', ':rd:-seed_image_group')
+          readyAt = now + 160
+        },
+      }))
+    },
+  }))
+  gen.appendChild(el('button', { text: '3:4\n2K' }))
+  const count = gen.appendChild(el('button', { attrs: { 'aria-label': '选择生成数量: 6' }, text: '6张' }))
+  sandbox.Date = { now: () => now }
+  sandbox.setTimeout = (fn, ms) => {
+    now += ms
+    if (group && group.getAttribute('aria-expanded') === 'true' && !sub && now >= readyAt) {
+      // The second panel is a sibling portal, not a child of the primary list.
+      sub = body.appendChild(el('section', { id: ':rd:-seed_image_group', attrs: { 'data-selector-submenu': 'seed_image_group' } }))
+      sub.appendChild(el('button', { attrs: { 'data-selector-pin': 'true', 'aria-label': '置顶 · Seedream 4.7' }, onClick: () => clicks.push('pin') }))
+      sub.appendChild(el('button', {
+        attrs: { 'data-selector-option': 'model', 'aria-label': 'Seedream 4.7 · 2K～4K' }, disabled,
+        onClick() { clicks.push(cfg.model); model.innerText = cfg.model; close() },
+      }))
+    }
+    queueMicrotask(fn)
+  }
+  const result = JSON.parse(await ensure(cfg))
+  assert.strictEqual(result.ok, true, result.error)
+  assert.deepStrictEqual(clicks, ['Seedream', cfg.model])
+  assert.ok(active(cfg))
+  assert.strictEqual(sub, null)
+
+  // React can reset the count after the post-insert guard, while the button settles.
+  const editor = gen.appendChild(el('div', { attrs: { role: 'textbox', 'aria-label': '提示词', contenteditable: 'true' }, text: '画一只猫' }))
+  const submit = gen.appendChild(el('button', { attrs: { 'data-testid': 'dreamina.generator.submit' }, onClick: () => clicks.push('submit') }))
+  sandbox.__tulaiComposer = editor
+  sandbox.document.elementFromPoint = () => submit
+  const tick = sandbox.setTimeout
+  sandbox.setTimeout = (fn, ms) => {
+    count.setAttribute('aria-label', '选择生成数量: 4')
+    count.innerText = '4张'
+    tick(fn, ms)
+  }
+  const reset = JSON.parse(await sandbox.tulaiSendPrompt())
+  assert.strictEqual(reset.attempted, false)
+  assert.match(reset.error, /参数|张数/)
+  assert.deepStrictEqual(clicks, ['Seedream', cfg.model])
+  sandbox.setTimeout = tick
+  count.setAttribute('aria-label', '选择生成数量: 6')
+  count.innerText = '6张'
+
+  // No acceptance signal after clicking must stay uncertain, with no second action.
+  sandbox.tulaiPressEnter = () => clicks.push('enter')
+  const noAck = JSON.parse(await sandbox.tulaiSendPrompt())
+  assert.strictEqual(noAck.attempted, true)
+  assert.ok(!noAck.sent)
+  assert.deepStrictEqual(clicks, ['Seedream', cfg.model, 'submit'])
+
+  gen.removeChild(mode)
+  assert.ok(active(cfg), 'image toolbar without a mode switch should pass the pre-send check')
+  gen.setAttribute('data-generator-type', 'video')
+  assert.ok(!active(cfg))
+  gen.setAttribute('data-generator-type', 'image')
+  model.innerText = 'Seedream 5.5'
+  disabled = true
+  const failure = JSON.parse(await ensure(cfg))
+  assert.strictEqual(failure.ok, false)
+  assert.match(failure.error, /不可选/)
+  assert.deepStrictEqual(clicks, ['Seedream', cfg.model, 'submit', 'Seedream'])
+  assert.strictEqual(root, null)
+  assert.strictEqual(sub, null)
 }
 
 async function testSlowScrollableModelMenu() {
@@ -1434,6 +1561,7 @@ async function testHookInterceptsJimengXHRWithImageQueryParam() {
   fGen.appendChild(fBox)
   fGen.appendChild(fSubmit)
   failEnv.body.appendChild(fGen)
+  failEnv.doc.elementFromPoint = () => fSubmit
   failEnv.sandbox.__tulaiMarkTask()
   assert.strictEqual(failEnv.sandbox.tulaiMarkComposer(), true)
   const tStart = Date.now()
@@ -1545,6 +1673,7 @@ async function testJimengDOMFallbackInsidePromptTriggerWrapper() {
   await testHookInterceptsJimengXHRWithImageQueryParam()
   await testJimengDOMFallbackInsidePromptTriggerWrapper()
   await testEnsureConfigSelectsToolbarParamsAndSkipsWhenMatched()
+  await testGroupedSeedreamMenu()
   await testSlowScrollableModelMenu()
   await testEnsureConfigAndCapsFromAgentModeWithPromoAndOutsideClick()
   await testUploadDismissesPromoModalAndBypassesShowOpenFilePicker()

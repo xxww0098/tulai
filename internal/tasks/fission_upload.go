@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	xdraw "golang.org/x/image/draw"
 
@@ -33,6 +34,52 @@ type fissionUploadResult struct {
 	origSize     int64
 	origW, origH int
 	newW, newH   int
+}
+
+// 同一轮的各个方向独立发送，但可以共用一份只读的母图压缩文件。
+// 源图被替换时保留旧文件到所有上传结束，避免删掉其他账号仍在读取的文件。
+type fissionUploadCache struct {
+	mu       sync.Mutex
+	source   string
+	info     os.FileInfo
+	jpeg     string
+	cleanups []func()
+}
+
+func (c *fissionUploadCache) prepare(t *Task) ([]string, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var info os.FileInfo
+	if len(t.Images) == 1 {
+		src := t.Images[0]
+		info, _ = os.Stat(src)
+		if src == c.source && info != nil && c.info != nil && os.SameFile(info, c.info) &&
+			info.Size() == c.info.Size() && info.ModTime().Equal(c.info.ModTime()) {
+			if tmp, err := os.Stat(c.jpeg); err == nil && tmp.Mode().IsRegular() && tmp.Size() > 0 {
+				return []string{c.jpeg}, nil
+			}
+		}
+	}
+	files, cleanup, err := prepareFissionUploads(t)
+	if err != nil {
+		return nil, err
+	}
+	if !slices.Equal(files, t.Images) {
+		c.cleanups = append(c.cleanups, cleanup)
+		if info != nil {
+			c.source, c.info, c.jpeg = t.Images[0], info, files[0]
+		}
+	}
+	return files, nil
+}
+
+func (c *fissionUploadCache) clear() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, cleanup := range c.cleanups {
+		cleanup()
+	}
+	c.source, c.info, c.jpeg, c.cleanups = "", nil, "", nil
 }
 
 // prepareFissionUploads 把过大的裂变母图缩放到不超过 2048px 并转成 JPEG 临时文件供上传；

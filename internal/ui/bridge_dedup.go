@@ -73,7 +73,7 @@ func (a *App) toDedupSigDTO(s dedup.Signature) DedupSigDTO {
 	return DedupSigDTO{
 		Path:    s.Path,
 		Name:    filepath.Base(s.Path),
-		FileURL: a.mediaURL(s.Path),
+		FileURL: a.ensureMedia().FileURLCached(s.Path),
 		Width:   s.Width,
 		Height:  s.Height,
 		Size:    humanSize(s.Bytes),
@@ -93,7 +93,7 @@ func (s *DedupService) GetDedupState(ctx context.Context) DedupStateDTO {
 			items = append(items, DedupFileItemDTO{
 				Path:    p,
 				Name:    filepath.Base(p),
-				FileURL: a.mediaURL(p),
+				FileURL: a.ensureMedia().FileURLCached(p),
 			})
 		}
 		rep := a.dedup.report

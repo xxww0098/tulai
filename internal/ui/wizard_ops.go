@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/xxww0098/tulai/fingerprint/kernel"
 	"github.com/xxww0098/tulai/internal/browser"
 	"github.com/xxww0098/tulai/internal/cdp"
 	"github.com/xxww0098/tulai/internal/logging"
@@ -95,8 +96,12 @@ func (a *App) refreshWizardPlan() {
 		a.wizardPlan = a.wizardPlanFn()
 		return
 	}
-	_, ready := browser.InstalledRuntime(browser.ConfigDir(), a.browserBackend)
-	a.wizardPlan = planAccountBrowser(a.browserBackend, ready, browser.RuntimeSupported(runtime.GOOS, runtime.GOARCH, a.browserBackend))
+	rt, ready := kernel.Installed(browser.ConfigDir())
+	version := kernel.Version()
+	if ready {
+		version = rt.Version
+	}
+	a.wizardPlan = planAccountBrowser(version, ready, kernel.Supported(runtime.GOOS, runtime.GOARCH))
 }
 
 func wizardAccounts(st *store.Store) []wizardAccount {
@@ -109,7 +114,6 @@ func wizardAccounts(st *store.Store) []wizardAccount {
 		out = append(out, wizardAccount{
 			Platform:  row.Platform,
 			Name:      row.Name,
-			Engine:    row.Engine,
 			LoggedIn:  row.IsLoggedIn,
 			Health:    row.Health,
 			CoolUntil: row.CoolUntil,
@@ -216,7 +220,7 @@ func (a *App) wizardEnterWebAccount(extra bool) {
 func (a *App) platformNeedsLogin(platform string) bool {
 	now := time.Now()
 	for _, account := range wizardAccounts(a.store) {
-		if account.Platform == platform && browser.CanonicalBackend(account.Engine) == browser.CanonicalBackend(a.browserBackend) && wizardKeepsClosed(account, now) {
+		if account.Platform == platform && wizardKeepsClosed(account, now) {
 			return false
 		}
 	}
@@ -488,7 +492,7 @@ func (a *App) launchWizardBrowser(account store.Browser) (string, error) {
 	if a.manager == nil {
 		return "", errors.New("没有浏览器管理器")
 	}
-	return a.manager.Start(account, a.dataRoot, a.browserBackend, accountHomeURL(account), false)
+	return a.manager.Start(account, a.dataRoot, accountHomeURL(account), false)
 }
 
 func (a *App) openWizardPage(ws, rawURL string) error {
@@ -557,7 +561,7 @@ func (a *App) ensureWizardAccount() (store.Browser, error) {
 	if !a.wizardExtra {
 		now := time.Now()
 		for _, row := range a.store.Browsers() {
-			if row.Platform != platform || browser.CanonicalBackend(row.Engine) != browser.CanonicalBackend(a.browserBackend) {
+			if row.Platform != platform {
 				continue
 			}
 			snap := wizardAccount{
@@ -575,11 +579,10 @@ func (a *App) ensureWizardAccount() (store.Browser, error) {
 	}
 	name := nextInstanceName(platform, names)
 	dir := ""
-	kind := browser.CanonicalBackend(a.browserBackend)
 	if strings.TrimSpace(a.dataRoot) != "" {
-		dir = browser.ProfileDir(a.dataRoot, kind, "account-"+rand.Text())
+		dir = browser.ProfileDir(a.dataRoot, "account-"+rand.Text())
 	}
-	row, err := a.store.AddManagedBrowser(platform, name, dir, kind)
+	row, err := a.store.AddBrowser(platform, name, dir)
 	if err == nil {
 		a.markFreshLogin(row.ID)
 		a.markAutoName(row.ID, row.Name)

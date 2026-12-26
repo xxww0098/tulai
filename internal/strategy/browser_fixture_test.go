@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/xxww0098/tulai/fingerprint/kernel"
 	"github.com/xxww0098/tulai/internal/cdp"
 	"github.com/xxww0098/tulai/internal/fingerprint"
 	"github.com/xxww0098/tulai/internal/fingerprinttest"
@@ -20,7 +21,7 @@ const fixtureBrowserPort = 40001
 var fixtureBrowser struct {
 	sync.Mutex
 	root    string
-	process *fingerprint.Process
+	process *kernel.Process
 }
 
 func TestMain(tests *testing.M) {
@@ -53,7 +54,7 @@ func newFixtureClient(t *testing.T) *cdp.Client {
 		}
 		ctx, cancel := context.WithTimeout(t.Context(), fingerprinttest.StartTimeout)
 		defer cancel()
-		process, err := fingerprint.Start(ctx, dataDir, fingerprint.Options{
+		process, err := kernel.Start(ctx, dataDir, kernel.Options{
 			Profile: filepath.Join(fixtureBrowser.root, "profile"), Headless: true, DirectNetwork: true,
 		}, os.Stderr)
 		if err != nil {

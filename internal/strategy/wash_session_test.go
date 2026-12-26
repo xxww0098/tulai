@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/xxww0098/tulai/fingerprint/kernel"
 	"github.com/xxww0098/tulai/internal/cdp"
 	"github.com/xxww0098/tulai/internal/fingerprint"
 	"github.com/xxww0098/tulai/internal/fingerprinttest"
@@ -52,7 +53,7 @@ func newWashSessionFixture(t *testing.T) *cdp.Session {
 	t.Cleanup(proxy.Close)
 	ctx, cancel := context.WithTimeout(context.Background(), fingerprinttest.StartTimeout)
 	t.Cleanup(cancel)
-	process, err := fingerprint.Start(ctx, fingerprinttest.ConfigDir(t), fingerprint.Options{Profile: t.TempDir(), Headless: true, Proxy: proxy.URL, IgnoreHTTPSErrors: true}, os.Stderr)
+	process, err := kernel.Start(ctx, fingerprinttest.ConfigDir(t), kernel.Options{Profile: t.TempDir(), Headless: true, Proxy: proxy.URL, IgnoreHTTPSErrors: true}, os.Stderr)
 	if err != nil {
 		t.Fatal(err)
 	}

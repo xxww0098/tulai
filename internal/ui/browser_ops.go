@@ -13,18 +13,15 @@ import (
 	"sync/atomic"
 	"time"
 
-	fpengine "github.com/xxww0098/realbrowser/fingerprintkernel/engine"
+	"github.com/xxww0098/tulai/fingerprint/kernel"
 	"github.com/xxww0098/tulai/internal/browser"
 	"github.com/xxww0098/tulai/internal/cdp"
-	"github.com/xxww0098/tulai/internal/fingerprint"
 	"github.com/xxww0098/tulai/internal/logging"
 	"github.com/xxww0098/tulai/internal/store"
 	"github.com/xxww0098/tulai/internal/strategy"
 )
 
 type browserMgrState struct {
-	browserBackend           string
-	browserChoice            string
 	accountProxyID           int64
 	accountProxy             string
 	accountProxyNote         string
@@ -192,19 +189,17 @@ func (a *App) refreshDetected() {
 	if a == nil {
 		return
 	}
-	kind := browser.CanonicalBackend(a.browserBackend)
-	rt, ok := browser.InstalledRuntime(browser.ConfigDir(), kind)
-	a.runtimeReady = ok
-	a.detectedDetail = rt.Path
+	rt, ok := kernel.Installed(browser.ConfigDir())
+	a.runtimeChecked, a.runtimeReady = true, ok
+	a.detectedDetail = rt.Executable
+	a.kernelVersion = kernel.Version()
 	if ok {
-		a.detectedNote = kind + " 已安装"
-		a.runtimeStatus = strings.TrimSpace(kind+" "+rt.Version) + " 就绪"
-	} else if !browser.RuntimeSupported(runtime.GOOS, runtime.GOARCH, kind) {
-		a.detectedNote = "当前架构不支持 " + kind
-		a.runtimeStatus = planAccountBrowser(kind, false, false).Blocked
+		a.kernelVersion = rt.Version
+		a.runtimeStatus = "Chromium " + rt.Version + " 已就绪"
+	} else if !kernel.Supported(runtime.GOOS, runtime.GOARCH) {
+		a.runtimeStatus = planAccountBrowser("", false, false).Blocked
 	} else {
-		a.detectedNote = kind + " 未安装"
-		a.runtimeStatus = "安装后即可添加服务商账号"
+		a.runtimeStatus = "安装 Chromium 后即可添加服务商账号"
 	}
 }
 
@@ -215,7 +210,7 @@ func (a *App) runtimeBadge() (string, string) {
 	if a.runtimeReady {
 		return "已安装", "success"
 	}
-	if !browser.RuntimeSupported(runtime.GOOS, runtime.GOARCH, a.browserBackend) {
+	if !kernel.Supported(runtime.GOOS, runtime.GOARCH) {
 		return "暂不支持", "neutral"
 	}
 	if strings.HasPrefix(a.runtimeStatus, "安装失败") {
@@ -224,11 +219,11 @@ func (a *App) runtimeBadge() (string, string) {
 	return "未安装", "warning"
 }
 
-func (a *App) applyRuntimeProgress(p fingerprint.Progress) {
+func (a *App) applyRuntimeProgress(p kernel.Progress) {
 	a.applyRuntimeProgressAt(time.Now(), p)
 }
 
-func (a *App) applyRuntimeProgressAt(now time.Time, p fingerprint.Progress) {
+func (a *App) applyRuntimeProgressAt(now time.Time, p kernel.Progress) {
 	if p.Text != "" {
 		a.runtimeStatus = p.Text
 	}
@@ -300,37 +295,36 @@ func (a *App) runtimeTick(done <-chan struct{}) {
 
 func (a *App) installBrowserRuntime() { a.prepareBrowserRuntime(false, nil) }
 
-func (a *App) prepareBrowserRuntime(update bool, selected *fpengine.ReleaseInfo) {
+func (a *App) prepareBrowserRuntime(update bool, selected *kernel.Release) {
 	if a.runtimeBusy || a.running || a.renameUpdateActive() {
 		return
 	}
 	a.runtimeBusy = true
-	kind := browser.ChoiceLabel(a.browserBackend)
-	a.runtimeStatus = "正在准备 " + kind + "…"
+	a.runtimeStatus = "正在准备 Chromium…"
 	a.runtimePercent = -1
 	a.runtimeDone, a.runtimeTotal, a.runtimeSpeed, a.runtimeLast = 0, 0, 0, 0
 	a.runtimeAt = time.Time{}
 	a.runtimeStage = ""
 	a.pushProxy()
-	a.emit("browsers", "wizard", "download")
+	a.emit("browsers", "wizard")
 	go func() {
 		done := make(chan struct{})
 		go a.runtimeTick(done)
 		defer close(done)
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Minute)
 		defer cancel()
-		report := func(p fingerprint.Progress) {
+		report := func(p kernel.Progress) {
 			a.syncUI(func() {
 				a.applyRuntimeProgress(p)
 				a.emit("browsers", "wizard")
 			})
 		}
-		var rt browser.Runtime
+		var rt kernel.Runtime
 		var err error
 		if update {
 			rt, err = browser.UpdateRuntime(ctx, browser.ConfigDir(), selected, report)
 		} else {
-			rt, err = browser.EnsureRuntime(ctx, browser.ConfigDir(), kind, report)
+			rt, err = browser.EnsureRuntime(ctx, browser.ConfigDir(), report)
 		}
 		a.syncUI(func() {
 			a.runtimeBusy = false
@@ -344,10 +338,10 @@ func (a *App) prepareBrowserRuntime(update bool, selected *fpengine.ReleaseInfo)
 				a.refreshDetected()
 				a.refreshWizardPlan()
 				if update {
-					a.runtimeStatus = "当前内核版本 " + rt.Version
+					a.runtimeStatus = "当前内核版本 Chromium " + rt.Version
 				}
 			}
-			a.emit("browsers", "wizard", "workbench", "download")
+			a.emit("browsers", "wizard", "workbench")
 		})
 	}()
 }
@@ -414,12 +408,11 @@ func (a *App) createBrowser(platform, name string) {
 		}
 		name = nextInstanceName(platform, existing)
 	}
-	kind := browser.CanonicalBackend(a.browserBackend)
 	dir := ""
 	if strings.TrimSpace(a.dataRoot) != "" {
-		dir = browser.ProfileDir(a.dataRoot, kind, "account-"+rand.Text())
+		dir = browser.ProfileDir(a.dataRoot, "account-"+rand.Text())
 	}
-	row, err := a.store.AddManagedBrowser(platform, name, dir, kind)
+	row, err := a.store.AddBrowser(platform, name, dir)
 	if err != nil {
 		logging.Log.Errorf("添加账号失败: %v", err)
 		return
@@ -1186,13 +1179,13 @@ func (a *App) launchBrowserInstance(b store.Browser, batch *browserBatchRun) {
 				a.finishBrowserOperation(b.ID, operationErr)
 			})
 		}()
-		ws, err := a.manager.Start(b, a.dataRoot, a.browserBackend, platform.HomeURL(), false)
+		ws, err := a.manager.Start(b, a.dataRoot, platform.HomeURL(), false)
 		if err != nil && !errors.Is(err, browser.ErrDebugPort) {
 			if isClosedBrowserError(err) {
 				cleanupFresh = a.noteClosedLoginBrowser(b, fresh)
 				return
 			}
-			logging.Log.Errorf("启动失败: %s", fingerprint.DiagnosticError(err))
+			logging.Log.Errorf("启动失败: %s", kernel.DiagnosticError(err))
 			operationErr, cleanupFresh = err, true
 			return
 		}
@@ -1242,7 +1235,7 @@ func (a *App) noteClosedLoginBrowser(b store.Browser, fresh bool) bool {
 }
 
 func isClosedBrowserError(err error) bool {
-	if err == nil || errors.Is(err, fingerprint.ErrProfileInUse) || fingerprint.IsProfileInUseError(err) {
+	if err == nil || errors.Is(err, kernel.ErrProfileInUse) || kernel.IsProfileInUseError(err) {
 		return false
 	}
 	lower := strings.ToLower(err.Error())
@@ -1341,7 +1334,7 @@ func (a *App) deleteBrowserByRow(b store.Browser) {
 	if a.store != nil {
 		a.store.DeleteBrowser(b.ID)
 	}
-	if err := browser.RemoveProfile(a.dataRoot, a.browserBackend, b); err != nil {
+	if err := browser.RemoveProfile(a.dataRoot, b); err != nil {
 		logging.Log.Warning("删除账号 %s 的配置目录失败：%v", accountLabel(b), err)
 	}
 	logging.Log.Info("浏览器[%s] 已删除", b.Name)

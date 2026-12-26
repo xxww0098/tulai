@@ -33,6 +33,9 @@ var ErrSubmissionUncertain = errors.New("发送状态未确认，请检查网页
 // ErrAccountQuota 表示当前登录账号的免费额度用完了。
 var ErrAccountQuota = errors.New("账号额度已用尽")
 
+// ErrDoubaoQuotaRejected 仅用于本轮明确回复额度不足且没有产生图片。账号提示条本身不证明已提交的任务被拒绝。
+var ErrDoubaoQuotaRejected = fmt.Errorf("%w，豆包本轮未生成图片", ErrAccountQuota)
+
 // ErrAccountRate 表示当前登录账号被限流。
 var ErrAccountRate = errors.New("账号请求过于频繁")
 
@@ -450,6 +453,9 @@ type liveShot struct {
 	HasCode    bool     `json:"hasCode,omitempty"`
 	TextLen    int      `json:"textLen,omitempty"`
 	Images     []Result `json:"images"`
+
+	GeminiQuery   bool `json:"geminiQuery"`
+	GeminiRecheck bool `json:"geminiRecheck"`
 }
 
 // ErrPlatformReply 是平台回了一行报错、没有图卡。等到超时也不会出图，换新对话或换号。
@@ -458,7 +464,10 @@ var ErrPlatformReply = errors.New("平台回复异常")
 // geminiTextOnlyCheck 跟踪 Gemini 回复已完成却没有图的时长。since 为零表示尚未进入这种状态；
 // 持续 geminiTextOnlyAfter 后返回 ErrPlatformReply，让任务换新对话重试，而不是等满出图超时。
 func geminiTextOnlyCheck(platform string, live liveShot, since, now time.Time) (time.Time, error) {
-	if platform != provider.NameGemini || live.Reason != "no-new-image" || !live.Bar || live.Busy || len(live.Images) > 0 {
+	// 图片可能晚于回复操作栏加载，空操作栏不能触发换对话重发。
+	preview := strings.TrimSpace(live.Fault)
+	if platform != provider.NameGemini || live.Reason != "no-new-image" || !live.Bar || live.Busy || live.Pending ||
+		live.Replies == 0 || preview == "" || len(live.Images) > 0 {
 		return time.Time{}, nil
 	}
 	if since.IsZero() {
@@ -466,10 +475,6 @@ func geminiTextOnlyCheck(platform string, live liveShot, since, now time.Time) (
 	}
 	if now.Sub(since) < geminiTextOnlyAfter {
 		return since, nil
-	}
-	preview := strings.TrimSpace(live.Fault)
-	if preview == "" {
-		preview = "无回复文字"
 	}
 	return since, fmt.Errorf("%w：Gemini 只回复了文字，没有生成图片（%s）", ErrPlatformReply, preview)
 }
@@ -555,6 +560,27 @@ func waitForResult(s *cdp.Session, timeout time.Duration, washAttachments []stri
 
 type washResultOptions struct{ doubaoReferences []string }
 
+// 豆包页面的账号提示可能和最后一批成功出图同时出现。只有已结束的新回复明确拒绝，
+// 且本轮从未出现图卡时，才允许调度器把这一单重新交给其他账号。
+func resultQuotaFault(platform string, quota bool, live liveShot, mostSeen int) error {
+	if platform == provider.NameGemini && (len(live.Images) > 0 || mostSeen > 0 || live.Pending) {
+		// 最后一张可用额度的结果与额度提示可能同时出现，先收取本轮结果。
+		return nil
+	}
+	if platform == provider.NameDoubao {
+		if mostSeen > 0 || len(live.Images) > 0 || live.Busy || live.Pending {
+			return nil
+		}
+		if live.Reason == "quota-reply" && live.Replies > 0 {
+			return ErrDoubaoQuotaRejected
+		}
+	}
+	if quota {
+		return ErrAccountQuota
+	}
+	return nil
+}
+
 func waitForResultFor(s *cdp.Session, platform string, timeout time.Duration, wash *washResultOptions) ([]Result, error) {
 	var washAttachments []string
 	if wash != nil {
@@ -569,9 +595,10 @@ func waitForResultFor(s *cdp.Session, platform string, timeout time.Duration, wa
 	var short doubaoShortReply
 	var mostSeen int
 	var lastDetect, lastFail string
-	var offSince, faultSince, degradedSince, textOnlySince, nextRouteProbe, geminiTextSince time.Time
+	var offSince, faultSince, quotaSince, degradedSince, textOnlySince, nextRouteProbe, geminiTextSince time.Time
 	routeCheckedCreation := false
 	reopened := false
+	var geminiEmptySince time.Time
 	tick := 0
 	for {
 		if err := s.Ctx().Err(); err != nil {
@@ -605,10 +632,24 @@ func waitForResultFor(s *cdp.Session, platform string, timeout time.Duration, wa
 			if snapshot.Fault.RateLimit {
 				return nil, ErrAccountRate
 			}
-			if snapshot.Fault.Quota {
-				return nil, ErrAccountQuota
-			}
 			live := snapshot.Live
+			if platform == provider.NameGemini && urlID == "" && live.GeminiQuery && live.Here != "" {
+				urlID = live.Here
+				s.BindChat(urlID, "")
+			}
+			if quotaErr := resultQuotaFault(platform, snapshot.Fault.Quota, live, mostSeen); quotaErr == ErrDoubaoQuotaRejected {
+				if quotaSince.IsZero() {
+					quotaSince = time.Now()
+				}
+				if time.Since(quotaSince) >= replyFaultFor {
+					logging.Log.Debugf("%s", detectLine(live, 0))
+					return nil, quotaErr
+				}
+			} else if quotaErr != nil {
+				return nil, quotaErr
+			} else {
+				quotaSince = time.Time{}
+			}
 			if live.Reason == "degraded-reply" && len(live.Images) == 0 {
 				if degradedSince.IsZero() {
 					degradedSince = time.Now()
@@ -712,6 +753,17 @@ func waitForResultFor(s *cdp.Session, platform string, timeout time.Duration, wa
 				logging.Log.Debugf("%s", detectLine(live, 0))
 				return nil, textErr
 			}
+			if platform == provider.NameGemini && !reopened && mostSeen == 0 {
+				var due bool
+				geminiEmptySince, due = geminiRecheckDue(live, urlID, geminiEmptySince, time.Now(), deadline)
+				if due {
+					reopened = true
+					if reloadGeminiReply(s, urlID) {
+						logging.Log.Info("Gemini 回复已结束但图片仍未加载，重新读取原对话")
+						continue
+					}
+				}
+			}
 			if len(live.Images) > 0 {
 				held = live.Images
 				mostSeen = max(mostSeen, len(held))
@@ -764,6 +816,8 @@ func waitForResultFor(s *cdp.Session, platform string, timeout time.Duration, wa
 				}
 			}
 		} else {
+			quotaSince = time.Time{}
+			geminiEmptySince = time.Time{}
 			short = doubaoShortReply{}
 			if err != nil && err.Error() != lastFail {
 				msg := err.Error()

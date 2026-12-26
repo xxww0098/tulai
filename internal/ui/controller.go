@@ -27,7 +27,6 @@ import (
 
 	"github.com/xxww0098/tulai/internal/browser"
 	"github.com/xxww0098/tulai/internal/captcha"
-	"github.com/xxww0098/tulai/internal/download"
 	"github.com/xxww0098/tulai/internal/imageedit"
 	"github.com/xxww0098/tulai/internal/images"
 	"github.com/xxww0098/tulai/internal/logging"
@@ -151,7 +150,8 @@ type platformWorkspace struct {
 }
 
 type runtimeState struct {
-	detectedNote   string
+	runtimeChecked bool
+	kernelVersion  string
 	detectedDetail string
 	runtimeStatus  string
 	runtimeBusy    bool
@@ -196,7 +196,6 @@ type App struct {
 	flushEmitted atomic.Bool
 
 	runtimeState
-	downloadState
 	promptState
 	browserMgrState
 	updateState
@@ -224,9 +223,6 @@ type App struct {
 	outputCapsSyncing map[string]bool
 	washStyle         string
 	autoDeleteHistory bool
-	downloadConc      float64
-	downloadRetries   float64
-	downloadRateKB    float64
 
 	batchMode        int
 	textRepeat       int
@@ -309,8 +305,7 @@ type App struct {
 	darkTheme       bool
 	dotMatrixEffect string
 
-	downloadsRunning int
-	quitting         bool
+	quitting bool
 
 	// Optional toast notification sent to TSX
 	toastSeq   int
@@ -361,6 +356,35 @@ func NewApp(st *store.Store, bm *browser.Manager, eng *tasks.Engine, dataRoot st
 		a.applyWizardGate()
 	}
 	return a
+}
+
+func mainWindowOptions(goos string) mygo.WindowOptions {
+	opts := mygo.WindowOptions{
+		Title:           appTitle,
+		URL:             "/",
+		Width:           1160,
+		Height:          740,
+		MinWidth:        900,
+		MinHeight:       620,
+		StateKey:        "main",
+		Hidden:          true,
+		BackgroundColor: "light-dark(#F2F4F7, #0C1017)",
+		Page: mygo.PageOptions{
+			DevTools:             mygo.DevToolsAuto,
+			BackgroundThrottling: mygo.ThrottlingOff,
+		},
+	}
+	if goos == "windows" {
+		// Keep the native caption buttons outside the WebView at every DPI.
+		opts.TitleBarStyle = mygo.TitleBarDefault
+	} else {
+		opts.TitleBarStyle = mygo.TitleBarHiddenInset
+		opts.TitleBarHeight = 38
+		if goos == "darwin" {
+			opts.TrafficLightPosition = &mygo.Point{X: 14, Y: 14}
+		}
+	}
+	return opts
 }
 
 // Run launches the MyGo desktop application hosting tulai's Web Frontend.
@@ -425,24 +449,7 @@ func Run(st *store.Store, bm *browser.Manager, eng *tasks.Engine, dataRoot strin
 	})
 
 	mygo.App.WhenReady(func() {
-		win := mygo.NewWindow(mygo.WindowOptions{
-			Title:                appTitle,
-			URL:                  "/",
-			Width:                1160,
-			Height:               740,
-			MinWidth:             900,
-			MinHeight:            620,
-			StateKey:             "main",
-			Hidden:               true,
-			BackgroundColor:      "light-dark(#F2F4F7, #0C1017)",
-			TitleBarStyle:        mygo.TitleBarHiddenInset,
-			TrafficLightPosition: &mygo.Point{X: 14, Y: 14},
-			TitleBarHeight:       38,
-			Page: mygo.PageOptions{
-				DevTools:             mygo.DevToolsAuto,
-				BackgroundThrottling: mygo.ThrottlingOff,
-			},
-		})
+		win := mygo.NewWindow(mainWindowOptions(runtime.GOOS))
 		host.setWindow(win)
 		win.OnReadyToShow(func() {
 			win.Show()
@@ -531,6 +538,7 @@ func (a *App) shutdown(loginStop context.CancelFunc, loginWG *sync.WaitGroup) {
 	if a == nil {
 		return
 	}
+	a.stopEditForShutdown()
 	a.stopMCPForShutdown()
 	a.StopActor()
 	a.mu.Lock()
@@ -556,17 +564,6 @@ func (a *App) shutdown(loginStop context.CancelFunc, loginWG *sync.WaitGroup) {
 	}
 	if loginWG != nil {
 		loginWG.Wait()
-	}
-	for _, task := range a.dlTasks {
-		if task.cancel != nil {
-			task.cancel()
-		}
-	}
-	if a.dlBrowserCancel != nil {
-		a.dlBrowserCancel()
-	}
-	if a.dlBrowser != nil {
-		a.dlBrowser.Close()
 	}
 	if a.engine != nil {
 		a.engine.StopAndWait()
@@ -864,9 +861,6 @@ func (a *App) loadSettings() {
 	if s == nil {
 		return
 	}
-	a.browserBackend = browser.NormalizeStoredBackend(runtime.GOOS, s.Get("browser_backend"))
-	s.Set("browser_backend", a.browserBackend)
-	a.browserChoice = browser.ChoiceLabel(a.browserBackend)
 	chosenPlatform := provider.NameDoubao
 	for _, p := range s.Platforms() {
 		if spec, ok := provider.ByName(p); ok {
@@ -921,27 +915,6 @@ func (a *App) loadSettings() {
 	}
 	a.loadOutputSize()
 	a.loadWashStyle()
-	a.dlURLs = s.Get("download_urls")
-	a.dlDir = strings.TrimSpace(s.Get("download_dir"))
-	a.dlDepth = float64(clampInt(s.GetInt("download_depth"), 1, 32767))
-	a.dlMinKB = float64(clampInt(s.GetInt("download_min_kb"), 0, 10000000))
-	a.dlMaxKB = float64(clampInt(s.GetInt("download_max_kb"), 0, 10000000))
-	a.dlMinWidth = float64(clampInt(s.GetInt("download_min_width"), 0, 10000000))
-	a.dlMaxWidth = float64(clampInt(s.GetInt("download_max_width"), 0, 10000000))
-	a.dlMinHeight = float64(clampInt(s.GetInt("download_min_height"), 0, 10000000))
-	a.dlMaxHeight = float64(clampInt(s.GetInt("download_max_height"), 0, 10000000))
-	a.dlBrowserMode = s.GetBool("download_browser_mode")
-	if raw := s.Get("download_concurrency"); raw == "" {
-		a.downloadConc = 4
-	} else {
-		a.downloadConc = float64(clampInt(s.GetInt("download_concurrency"), 1, 8))
-	}
-	if raw := s.Get("download_retries"); raw == "" {
-		a.downloadRetries = 1
-	} else {
-		a.downloadRetries = float64(clampInt(s.GetInt("download_retries"), 0, 10))
-	}
-	a.downloadRateKB = float64(clampInt(s.GetInt("download_rate_kbps"), 0, 102400))
 	a.autoDeleteHistory = s.GetBool("auto_delete_history")
 	a.prompts = s.Get("prompts")
 	a.freeformPrompts = s.Get("prompts_freeform")
@@ -995,7 +968,6 @@ func (a *App) loadSettings() {
 		a.tab = pageWash
 		a.workspacePage = store.PageWash
 	}
-	a.loadDownloadRecords()
 	a.syncPage()
 	if n := len(a.unreadableWorkspaces); n > 0 {
 		a.pushToast("error", fmt.Sprintf("%d 个工作区读取失败，原会话已保留。请查看日志。", n))
@@ -1093,9 +1065,7 @@ func (a *App) loadPlatformWorkspaceFromStore(platform string, s *store.Store) {
 		a.stageTab = s.GetInt(platformSettingKey(platform, "fission_stage"))
 		a.stagePicked = s.Get(platformSettingKey(platform, "fission_stage_picked")) == "1"
 		a.skipImages = s.Get(platformSettingKey(platform, "fission_skip_images")) == "1"
-		if a.skipImages && prompts.SameText(a.prompts, DefaultFissionPrompt) {
-			a.prompts = ""
-		}
+		a.syncFissionPrompt()
 	})
 	a.platformSpaces[platform] = a.capturePlatformWorkspace()
 }
@@ -1106,7 +1076,6 @@ func (a *App) saveSettings() {
 		return
 	}
 	s := a.store
-	s.Set("browser_backend", a.browserBackend)
 	s.SetPlatforms(a.selectedPlatforms())
 	s.SetInt("platform_auto", boolInt(a.platformAuto))
 	s.Set("send_strategy", a.sendStrategy)
@@ -1138,19 +1107,6 @@ func (a *App) saveSettings() {
 	s.SetInt("number_width", clampInt(int(a.numWidth), 0, 16))
 	a.saveOutputSize()
 	a.saveWashStyle()
-	s.Set("download_urls", redactQzoneURLs(a.dlURLs))
-	s.Set("download_dir", strings.TrimSpace(a.dlDir))
-	s.SetInt("download_depth", clampInt(int(a.dlDepth), 1, 32767))
-	s.SetInt("download_min_kb", clampInt(int(a.dlMinKB), 0, 10000000))
-	s.SetInt("download_max_kb", clampInt(int(a.dlMaxKB), 0, 10000000))
-	s.SetInt("download_min_width", clampInt(int(a.dlMinWidth), 0, 10000000))
-	s.SetInt("download_max_width", clampInt(int(a.dlMaxWidth), 0, 10000000))
-	s.SetInt("download_min_height", clampInt(int(a.dlMinHeight), 0, 10000000))
-	s.SetInt("download_max_height", clampInt(int(a.dlMaxHeight), 0, 10000000))
-	s.SetInt("download_browser_mode", boolInt(a.dlBrowserMode))
-	s.SetInt("download_concurrency", clampInt(int(a.downloadConc), 1, 8))
-	s.SetInt("download_retries", clampInt(int(a.downloadRetries), 0, 10))
-	s.SetInt("download_rate_kbps", clampInt(int(a.downloadRateKB), 0, 102400))
 	s.SetInt("auto_delete_history", boolInt(a.autoDeleteHistory))
 	a.saveDedupSettings(s)
 	a.persistUpdatePrefs()
@@ -1235,7 +1191,6 @@ func (a *App) saveSettings() {
 		a.persistWorkspaceFor(spec.Name, pageWash)
 		a.persistWorkspaceFor(spec.Name, pageFission)
 	}
-	a.saveDownloadRecords()
 }
 
 func (a *App) resolvedDotMatrixEffect() string {
@@ -1292,9 +1247,6 @@ func (a *App) configuredBrowsers() []store.Browser {
 }
 
 func (a *App) missingBrowserNames(rows []store.Browser) []string {
-	if browser.CanonicalBackend(a.browserBackend) != browser.KindFingerprint {
-		return nil
-	}
 	have := map[string]bool{}
 	for _, b := range rows {
 		have[b.Platform] = true
@@ -1368,9 +1320,7 @@ func (a *App) baseTaskOptions(platform string) tasks.Options {
 		OutputPath:          a.outputPath,
 		OutputSize:          a.outputSizeFor(platform),
 		AutoDeleteHistory:   a.autoDeleteHistory,
-		DownloadConcurrency: int(a.downloadConc),
-		DownloadRetries:     int(a.downloadRetries),
-		DownloadRateKBps:    int(a.downloadRateKB),
+		DirectFetchFallback: true,
 		DailyCap:            a.shownDailyCap(),
 		DailyCaps:           a.dailyCaps(),
 		RiskyWords:          tasks.ParseWords(a.riskyWords),
@@ -1641,8 +1591,12 @@ func expandWorkbenchImagePaths(paths []string) []string {
 			continue
 		}
 		walkRoot := p
-		if resolved, err := filepath.EvalSymlinks(p); err == nil {
-			walkRoot = resolved
+		// WalkDir 不会跟随根目录自身的符号链接。普通目录保留用户所选路径，
+		// 避免 macOS /var 等父级别名被展开后与逐个选文件得到不同的源图键。
+		if entry, err := os.Lstat(filepath.Clean(p)); err == nil && entry.Mode()&os.ModeSymlink != 0 {
+			if resolved, err := filepath.EvalSymlinks(p); err == nil {
+				walkRoot = resolved
+			}
 		}
 		_ = filepath.WalkDir(walkRoot, func(path string, entry fs.DirEntry, walkErr error) error {
 			if walkErr != nil {
@@ -1887,23 +1841,6 @@ func trimRunes(s string, n int) string {
 		return s
 	}
 	return shortLine(s, n)
-}
-
-func hasQzoneCredentials(raw string) bool {
-	for _, line := range strings.Split(raw, "\n") {
-		if download.QzoneURLHasCredentials(strings.TrimSpace(line)) {
-			return true
-		}
-	}
-	return false
-}
-
-func redactQzoneURLs(raw string) string {
-	lines := strings.Split(raw, "\n")
-	for i, line := range lines {
-		lines[i] = download.RedactQzoneCredentials(strings.TrimSpace(line))
-	}
-	return strings.Join(lines, "\n")
 }
 
 // suppress unused import if strconv isn't referenced yet

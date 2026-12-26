@@ -52,6 +52,20 @@ func TestExpandWorkbenchImagePathsIncludesNestedFolders(t *testing.T) {
 	}
 }
 
+func TestWorkbenchFolderAndFileUnderSameParentSymlinkDeduplicate(t *testing.T) {
+	target := t.TempDir()
+	writeImportPNG(t, filepath.Join(target, "album", "sail.png"), color.NRGBA{R: 10, A: 255})
+	link := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("directory symlink unavailable: %v", err)
+	}
+	folder := filepath.Join(link, "album")
+	file := filepath.Join(folder, "sail.png")
+	if got := expandWorkbenchImagePaths([]string{folder, file}); len(got) != 1 || got[0] != file {
+		t.Fatalf("folder and file via same alias = %v, want [%s]", got, file)
+	}
+}
+
 func TestExpandWorkbenchImagePathsFollowsSelectedDirectorySymlink(t *testing.T) {
 	target := t.TempDir()
 	img := filepath.Join(target, "album", "linked.png")

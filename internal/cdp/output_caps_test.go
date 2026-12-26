@@ -36,6 +36,13 @@ func TestPickPlatformTargetCoversAllProviders(t *testing.T) {
 
 func TestNormalizeRawOutputCapsValidation(t *testing.T) {
 	now := time.Unix(1795781000, 0)
+	work := rawOutputCapsProbe{Code: "E_DOUBAO_WORK_MODE", Error: "未找到入口"}
+	if _, err := normalizeRawOutputCaps("豆包", work, now); err != ErrDoubaoWorkMode {
+		t.Fatalf("工作版提示丢失: %v", err)
+	}
+	if _, err := normalizeRawOutputCaps("千问", work, now); err == nil || err == ErrDoubaoWorkMode {
+		t.Fatalf("其他平台错误被误判为豆包工作: %v", err)
+	}
 	if _, err := normalizeRawOutputCaps("千问", rawOutputCapsProbe{OK: false, Error: "未找到千问比例入口"}, now); err == nil {
 		t.Fatal("expected error for OK=false probe")
 	}

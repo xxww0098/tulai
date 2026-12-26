@@ -317,8 +317,12 @@ func (s *flowStrategy) PageState(*cdp.Session) map[string]any { return map[strin
 func TestTaskBudgetIncludesOneHumanWait(t *testing.T) {
 	e := &Engine{}
 	e.opts.WaitResultSeconds = 30
-	if e.taskBudget() < 30*time.Second+5*time.Minute {
-		t.Fatalf("budget = %s", e.taskBudget())
+	if e.taskBudget("千问") < 30*time.Second+5*time.Minute {
+		t.Fatalf("budget = %s", e.taskBudget("千问"))
+	}
+	e.opts.WaitResultSeconds = 1800
+	if got := e.taskBudget("Gemini"); got < 30*time.Minute+humanVerifyLimit {
+		t.Fatalf("Gemini budget = %s", got)
 	}
 }
 

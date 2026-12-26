@@ -2,8 +2,10 @@ package tasks
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"image"
 	"image/color"
 	"image/jpeg"
@@ -13,7 +15,10 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+
+	"github.com/xxww0098/tulai/internal/prompts"
 )
 
 func writeNoisyPNG(t *testing.T, dir, name string, w, h int, seed uint64) (string, []byte) {
@@ -66,6 +71,101 @@ func makeExifOrientationAPP1(orientation uint16, bigEndian bool) []byte {
 	binary.BigEndian.PutUint16(seg[2:4], uint16(2+len(payload)))
 	copy(seg[4:], payload)
 	return seg
+}
+
+func TestFissionUploadCacheConcurrentDirectionsAndReplacement(t *testing.T) {
+	dir := t.TempDir()
+	src, _ := writeNoisyPNG(t, dir, "mother.png", 2100, 80, 1)
+	var cache fissionUploadCache
+	t.Cleanup(cache.clear)
+	var paths [4]string
+	var wg sync.WaitGroup
+	for i := range paths {
+		wg.Go(func() {
+			task := &Task{Index: i + 1, Images: []string{src}}
+			files, err := cache.prepare(task)
+			if err != nil || len(files) != 1 || files[0] == src || task.Images[0] != src {
+				t.Errorf("prepared = %v, task = %v, err = %v", files, task.Images, err)
+				return
+			}
+			paths[i] = files[0]
+			files[0] = "changed-by-caller"
+		})
+	}
+	wg.Wait()
+	if t.Failed() {
+		return
+	}
+	for _, path := range paths[1:] {
+		if path != paths[0] {
+			t.Fatalf("concurrent directions prepared different files: %v", paths)
+		}
+	}
+	// 源图被替换或临时文件丢失时不能复用之前的上传路径。
+	writeNoisyPNG(t, dir, "mother.png", 2200, 100, 2)
+	task := &Task{Images: []string{src}}
+	second, err := cache.prepare(task)
+	if err != nil || second[0] == paths[0] || second[0] == src {
+		t.Fatalf("replacement returned %v, err=%v", second, err)
+	}
+	if _, err := os.Stat(paths[0]); err != nil {
+		t.Fatalf("removed an in-flight upload: %v", err)
+	}
+	if err := os.Remove(second[0]); err != nil {
+		t.Fatal(err)
+	}
+	third, err := cache.prepare(task)
+	if err != nil || third[0] == second[0] || third[0] == src {
+		t.Fatalf("missing upload returned %v, err=%v", third, err)
+	}
+	cache.clear()
+	for _, path := range []string{paths[0], second[0], third[0]} {
+		if _, err := os.Stat(filepath.Dir(path)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("temporary directory not removed: %v", err)
+		}
+	}
+}
+
+func TestFissionUploadLifetimeEndsWithRun(t *testing.T) {
+	st := openRotateStore(t)
+	addNamed(t, st, "豆包", "甲")
+	e := NewEngine(st, nil, nil, "")
+	defer e.CloseSessions()
+	src, orig := writeNoisyPNG(t, t.TempDir(), "mother.png", 2100, 100, 3)
+	opts := Options{Fission: true, Platforms: []string{"豆包"}, Images: []string{src},
+		Prompts: prompts.FissionPrompts("", 2, false), Concurrency: 1, WaitResult: true}
+	var previous string
+	for _, stop := range []bool{true, false} {
+		ctx, cancel := context.WithCancel(t.Context())
+		var upload string
+		err := e.RunObserved(ctx, opts, nil, nil, func(_ context.Context, task *Task) error {
+			files, err := e.fissionUploads.prepare(task)
+			if err != nil {
+				return err
+			}
+			if upload != "" && files[0] != upload {
+				t.Errorf("changed upload between directions")
+			}
+			upload = files[0]
+			if stop {
+				cancel()
+				return context.Canceled
+			}
+			task.Results = []string{fmt.Sprintf("result-%d.png", task.Index)}
+			return nil
+		})
+		cancel()
+		if !stop && err != nil || upload == "" || upload == previous || upload == src {
+			t.Fatalf("stop=%v, prepared=%q, err=%v", stop, upload, err)
+		}
+		if _, err := os.Stat(filepath.Dir(upload)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("after stop=%v upload was not released: %v", stop, err)
+		}
+		previous = upload
+	}
+	if data, err := os.ReadFile(src); err != nil || !bytes.Equal(data, orig) {
+		t.Fatalf("source modified: %v", err)
+	}
 }
 
 func TestPrepareFissionUploadsCompressesOversizedAndPreservesOriginal(t *testing.T) {

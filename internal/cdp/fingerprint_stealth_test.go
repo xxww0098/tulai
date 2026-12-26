@@ -19,24 +19,24 @@ import (
 	"time"
 
 	"github.com/chromedp/cdproto/page"
+	"github.com/xxww0098/tulai/fingerprint/kernel"
 	"github.com/xxww0098/tulai/internal/fingerprint"
 )
 
-// These tests need the managed Fingerprint kernel: the properties they check
-// come from its patches and switches, not from Chromium.
+// These tests exercise the app-managed Chromium build and its profile settings.
 
 // startFingerprintProfile launches one account profile. The returned stop
 // function closes it early; otherwise it closes when the test ends.
 func startFingerprintProfile(t *testing.T, headless bool, profile string) (*Client, func()) {
 	t.Helper()
 	config := os.Getenv("TULAI_FINGERPRINT_TEST_DATA")
-	if _, ok := fingerprint.Installed(config); !ok || testing.Short() {
-		t.Skip("requires a tulai-managed Fingerprint test runtime")
+	if _, ok := kernel.Installed(config); !ok || testing.Short() {
+		t.Skip("requires a tulai-managed Chromium test runtime")
 	}
 	for _, name := range []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"} {
 		t.Setenv(name, "")
 	}
-	proc, err := fingerprint.Start(t.Context(), config, fingerprint.Options{
+	proc, err := kernel.Start(t.Context(), config, kernel.Options{
 		Headless:      headless,
 		Profile:       profile,
 		DirectNetwork: true,
@@ -224,6 +224,46 @@ func readFPDisplay(t *testing.T, s *Session) fpDisplay {
 	return display
 }
 
+func TestFingerprintAccountDisplayIsolation(t *testing.T) {
+	page := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`<!doctype html><title>account displays</title>`))
+	}))
+	defer page.Close()
+	accounts := t.TempDir()
+	record := func(account string, width, height int) string {
+		dir := filepath.Join(accounts, account)
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		data := fmt.Sprintf(`{"width":%d,"height":%d,"availLeft":0,"availTop":0,"availRight":0,"availBottom":40,`+
+			`"dpr":1,"colorDepth":24,"p3":false,"hdr":false,"extended":false}`, width, height)
+		if err := os.WriteFile(filepath.Join(dir, ".tulai-host-display.json"), []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+	record(".", 2560, 1440) // An old shared record must have no effect.
+	a := record("account-1", 1440, 900)
+	b := record("account-2", 1920, 1080)
+	check := func(dir string, width, height int) {
+		t.Helper()
+		client, stop := startFingerprintProfile(t, true, dir)
+		defer stop()
+		session, err := client.NewSession(page.URL, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer session.Close()
+		want := fpDisplay{Width: width, Height: height, AvailHeight: height - 40, DPR: 1, ColorDepth: 24}
+		if got := readFPDisplay(t, session); got != want {
+			t.Fatalf("%s display = %+v, want %+v", filepath.Base(dir), got, want)
+		}
+	}
+	check(a, 1440, 900)
+	check(b, 1920, 1080)
+	check(a, 1440, 900)
+}
+
 func TestFingerprintHeadedDisplayIsReplayedHeadless(t *testing.T) {
 	accounts := filepath.Join(t.TempDir(), "Fingerprint")
 	page := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -240,7 +280,7 @@ func TestFingerprintHeadedDisplayIsReplayedHeadless(t *testing.T) {
 	want := readFPDisplay(t, headed)
 	stopHeaded()
 
-	recorded, err := os.ReadFile(filepath.Join(accounts, ".tulai-host-display.json"))
+	recorded, err := os.ReadFile(filepath.Join(accounts, "account-1", ".tulai-host-display.json"))
 	if err != nil {
 		t.Fatalf("a headed session did not record the host display: %v", err)
 	}
@@ -263,8 +303,11 @@ func TestFingerprintHeadedDisplayIsReplayedHeadless(t *testing.T) {
 		t.Fatalf("host display record %+v differs from what the headed page reports %+v", record, want)
 	}
 
-	// Another account of the same host, without a window, shows the same display.
-	headlessClient, _ := startFingerprintProfile(t, true, filepath.Join(accounts, "account-2"))
+	// Reopening this account without a window must reproduce its own display.
+	if _, err := os.Stat(filepath.Join(accounts, ".tulai-host-display.json")); !os.IsNotExist(err) {
+		t.Fatalf("unexpected shared display record: %v", err)
+	}
+	headlessClient, _ := startFingerprintProfile(t, true, filepath.Join(accounts, "account-1"))
 	headless, err := headlessClient.NewSession(page.URL, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -276,7 +319,7 @@ func TestFingerprintHeadedDisplayIsReplayedHeadless(t *testing.T) {
 		!near(float64(got.AvailTop), float64(want.AvailTop)) || !near(float64(got.AvailHeight), float64(want.AvailHeight)) || !near(got.DPR, want.DPR) {
 		t.Fatalf("headless display %+v differs from the headed one %+v (record %+v)", got, want, record)
 	}
-	if raw, _ := os.ReadFile(filepath.Join(accounts, ".tulai-host-display.json")); string(raw) != string(recorded) {
+	if raw, _ := os.ReadFile(filepath.Join(accounts, "account-1", ".tulai-host-display.json")); string(raw) != string(recorded) {
 		t.Fatalf("a headless session rewrote the host display record: %q -> %q", recorded, raw)
 	}
 }
@@ -288,8 +331,8 @@ func TestFingerprintHeadedDisplayIsReplayedHeadless(t *testing.T) {
 // drive. It has to report the same browser chrome as every other tab.
 func TestFingerprintHeadedWindowOpensWithoutStartupInfobar(t *testing.T) {
 	config := os.Getenv("TULAI_FINGERPRINT_TEST_DATA")
-	if _, ok := fingerprint.Installed(config); !ok || testing.Short() {
-		t.Skip("requires a tulai-managed Fingerprint test runtime")
+	if _, ok := kernel.Installed(config); !ok || testing.Short() {
+		t.Skip("requires a tulai-managed Chromium test runtime")
 	}
 	for _, name := range []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"} {
 		t.Setenv(name, "")
@@ -299,7 +342,7 @@ func TestFingerprintHeadedWindowOpensWithoutStartupInfobar(t *testing.T) {
 		_, _ = w.Write([]byte(`<!doctype html><title>tabs</title><body>tabs</body>`))
 	}))
 	defer server.Close()
-	proc, err := fingerprint.Start(t.Context(), config, fingerprint.Options{
+	proc, err := kernel.Start(t.Context(), config, kernel.Options{
 		Profile:       filepath.Join(t.TempDir(), "fp-profile"),
 		DirectNetwork: true,
 	}, os.Stderr)
@@ -436,12 +479,12 @@ func TestFingerprintHeadlessReplaysWideGamutDisplaysWithoutRecoloringCaptures(t 
 	}{{name: "hdr", hdr: true}, {name: "p3"}} {
 		t.Run(display.name, func(t *testing.T) {
 			accounts := filepath.Join(t.TempDir(), "Fingerprint")
-			if err := os.MkdirAll(accounts, 0o700); err != nil {
+			if err := os.MkdirAll(filepath.Join(accounts, "account-1"), 0o700); err != nil {
 				t.Fatal(err)
 			}
 			record := fmt.Sprintf(`{"width":1512,"height":982,"availLeft":0,"availTop":37,"availRight":0,"availBottom":70,"dpr":2,`+
 				`"colorDepth":30,"p3":true,"hdr":%t,"extended":true}`, display.hdr)
-			if err := os.WriteFile(filepath.Join(accounts, ".tulai-host-display.json"), []byte(record), 0o600); err != nil {
+			if err := os.WriteFile(filepath.Join(accounts, "account-1", ".tulai-host-display.json"), []byte(record), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			client, _ := startFingerprintProfile(t, true, filepath.Join(accounts, "account-1"))

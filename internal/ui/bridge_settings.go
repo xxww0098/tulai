@@ -32,11 +32,6 @@ type SettingsStateDTO struct {
 	NumPrefix          string                        `json:"numPrefix"`
 	NumStart           int                           `json:"numStart"`
 	NumWidth           int                           `json:"numWidth"`
-	DlDir              string                        `json:"dlDir"`
-	ResolvedDlDir      string                        `json:"resolvedDlDir"`
-	DownloadConc       int                           `json:"downloadConc"`
-	DownloadRetries    int                           `json:"downloadRetries"`
-	DownloadRateKB     int                           `json:"downloadRateKb"`
 	AutoDeleteHistory  bool                          `json:"autoDeleteHistory"`
 	Providers          map[string]ProviderSettingDTO `json:"providers"`
 	SendStrategy       string                        `json:"sendStrategy"`
@@ -112,11 +107,6 @@ func (s *SettingsService) GetSettingsState(ctx context.Context) SettingsStateDTO
 			NumPrefix:          a.numPrefix,
 			NumStart:           int(a.numStart),
 			NumWidth:           int(a.numWidth),
-			DlDir:              a.dlDir,
-			ResolvedDlDir:      a.downloadDir(),
-			DownloadConc:       int(a.downloadConc),
-			DownloadRetries:    int(a.downloadRetries),
-			DownloadRateKB:     int(a.downloadRateKB),
 			AutoDeleteHistory:  a.autoDeleteHistory,
 			Providers:          a.buildProviderSettingsDTO(),
 			SendStrategy:       a.sendStrategy,
@@ -205,14 +195,6 @@ func (a *App) setSettingFieldInternal(field, value string) {
 		a.numStart = float64(clampInt(parseIntDefault(value, 1), 0, 9_000_000_000_000_000))
 	case "numWidth":
 		a.numWidth = float64(clampInt(parseIntDefault(value, 0), 0, 16))
-	case "dlDir":
-		a.dlDir = strings.TrimSpace(value)
-	case "downloadConc":
-		a.downloadConc = float64(clampInt(parseIntDefault(value, 4), 1, 8))
-	case "downloadRetries":
-		a.downloadRetries = float64(clampInt(parseIntDefault(value, 1), 0, 10))
-	case "downloadRateKb":
-		a.downloadRateKB = float64(clampInt(parseIntDefault(value, 0), 0, 102400))
 	case "autoDeleteHistory":
 		a.autoDeleteHistory = value == "true" || value == "1"
 	case "sendStrategy":
@@ -326,8 +308,6 @@ func (s *SettingsService) PickSettingDir(ctx context.Context, field string) erro
 	switch field {
 	case "outputPath":
 		title = "选择输出目录"
-	case "dlDir":
-		title = "选择下载目录"
 	}
 	paths, err := s.app.pickDirsAsync(ctx, title, false)
 	if err != nil {

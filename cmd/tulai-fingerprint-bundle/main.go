@@ -7,16 +7,16 @@ import (
 	"os"
 	"time"
 
-	"github.com/xxww0098/tulai/internal/fingerprint"
+	"github.com/xxww0098/tulai/fingerprint/kernel"
 )
 
 func main() {
-	output := flag.String("out", "internal/fingerprint/bundled/windows-amd64.zip", "output bundle path")
+	output := flag.String("out", "fingerprint/kernel/bundled/windows-amd64.zip", "output bundle path")
 	flag.Parse()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
 	last := ""
-	err := fingerprint.PrepareWindowsRuntimeBundle(ctx, *output, func(progress fingerprint.Progress) {
+	err := kernel.PrepareWindowsRuntimeBundle(ctx, *output, func(progress kernel.Progress) {
 		if progress.Text != "" && progress.Text != last {
 			last = progress.Text
 			fmt.Println(progress.Text)

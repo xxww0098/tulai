@@ -372,24 +372,25 @@ globalThis.TULAIPage = (function () {
   }
 
   function imageModeControl(doc, trace) {
-    const scope = skillToolbarScope(doc) || imageModeScope(doc)
+    const scope = skillToolbarScope(doc)
+    const named = el => enabled(el) && imageSkillName(el) &&
+      !closest(el, USER_Q + ',' + ASSISTANT_Q + ',nav,aside,[aria-hidden="true"],[inert]')
     const buttonSel = '[data-testid="skill_bar_button_3"],[data-skill-id="skill_bar_button_3"]'
     const direct = findControl(scope, buttonSel, enabled, trace, '工具栏图像生成入口')
     if (direct) return direct
     const bars = all(scope, '[data-testid="guidance-skill-bar"]', trace, '技能栏')
+    // 新版首页的快捷卡片与输入区分属两条分支，只在当前输入区所属的首页内查找。
+    const home = closest(scope, '[data-testid="flow_chat_guidance_page"]')
+    if (home) bars.push(...all(home, '[data-testid="work-home-scene-suggestions"]', trace, '首页快捷卡片'))
     for (let i = 0; i < bars.length; i++) {
-      const btn = findControl(bars[i], 'button', function (el) {
-        return enabled(el) && imageSkillName(el)
-      }, trace, '技能栏文字' + IMAGE_SKILL_LABELS)
+      const btn = findControl(bars[i], 'button,[role="button"]', named, trace, '技能栏文字' + IMAGE_SKILL_LABELS)
       if (btn) return btn
     }
-    const item = findControl(scope, '[data-component-type="skill-item"]', function (el) {
-      return enabled(el) && imageSkillName(el)
-    }, trace, '技能项文字' + IMAGE_SKILL_LABELS)
+    const item = findControl(scope, '[data-component-type="skill-item"]', named, trace, '技能项文字' + IMAGE_SKILL_LABELS)
     if (item) return item
     if (scope && hasSiblingSkillButton(scope, null)) {
       const btn = findControl(scope, 'button,[role="button"]', function (el) {
-        return enabled(el) && imageSkillName(el) && !closest(el, '[data-testid="skill_input_exit_button"]')
+        return named(el) && !closest(el, '[data-testid="skill_input_exit_button"]')
       }, trace, '同组按钮文字' + IMAGE_SKILL_LABELS)
       if (btn) return btn
     } else if (trace && scope) {
@@ -538,6 +539,14 @@ globalThis.TULAIPage = (function () {
     }
     if (!clicks && !all(doc, '[data-testid="chat_header_avatar_button"]').some(visible) && hasVisibleLoginButton(doc)) {
       return { error: '请先登录平台账号', code: 'E_NOT_LOGGED_IN' }
+    }
+    // 工作版也能登录并上传，首页的「视觉创作」仅切换推荐内容。等正常入口探测结束再提示切换身份。
+    if (!clicks) {
+      const home = closest(imageModeScope(doc), '[data-testid="flow_chat_guidance_page"]')
+      if (home && all(home, '[data-testid="work-home-scene-tabs"]').some(visible) &&
+          all(doc, '[data-testid="workspace-switch-chip"]').some(el => visible(el) && exactText(el, '豆包工作'))) {
+        return { error: '「豆包工作」未找到生图入口，请切换到支持生图的个人账号，未开始任务', code: 'E_DOUBAO_WORK_MODE' }
+      }
     }
     return { error: clicks ? '点击' + clickedLabel + '后模式未生效，未开始任务' : '未找到「图像生成」入口，未开始任务', code: 'E_SELECTOR_MISS' }
   }
@@ -869,7 +878,7 @@ globalThis.TULAIPage = (function () {
     if (!imageModeActive(doc)) {
       const modeRes = await ensureImageMode(doc, null, Math.max(1500, deadline - Date.now()))
       if (!modeRes || !modeRes.ok) {
-        return { ok: false, error: (modeRes && modeRes.error) || '未进入豆包图像生成模式' }
+        return { ok: false, code: modeRes && modeRes.code, error: (modeRes && modeRes.error) || '未进入豆包图像生成模式' }
       }
     }
     let control = null
@@ -1712,16 +1721,19 @@ globalThis.TULAIPage = (function () {
 
   // SPA 页内点「新对话」，省去整页重载。只点非消息区、非新标签的显式新对话入口。
   function clickNewChat(doc) {
-    const direct = all(doc, '[data-testid="create_conversation_button"],[data-testid*="new_chat"]').find(function (el) {
-      return enabled(el) && !closest(el, USER_Q + ',' + ASSISTANT_Q) && el.getAttribute('target') !== '_blank'
-    })
-    if (direct) return activate(direct)
-    const btn = all(doc, 'button,[role="button"],a').find(function (el) {
-      if (!enabled(el) || closest(el, USER_Q + ',' + ASSISTANT_Q)) return false
-      if (el.tagName === 'A' && el.getAttribute && el.getAttribute('target') === '_blank') return false
-      const text = normalize(el.innerText || (el.getAttribute && el.getAttribute('aria-label')) || '')
-      return text === '新对话'
-    })
+    const controls = 'button,[role="button"],a'
+    const usable = el => enabled(el) && !closest(el, USER_Q + ',' + ASSISTANT_Q +
+      ',[target="_blank"],[aria-disabled="true"],[aria-hidden="true"],[inert]')
+    const label = el => el.innerText || el.getAttribute('aria-label') || ''
+    for (const entry of all(doc, '[data-testid="create_conversation_button"],[data-testid*="new_chat"]')) {
+      if (!usable(entry)) continue
+      // 新侧栏只给外层容器加了 testid，事件在带快捷键文本的内部按钮上。
+      const children = entry.matches(controls) ? [] : all(entry, controls)
+      if (!children.length) return activate(entry)
+      const button = children.find(el => usable(el) && normalize(label(el).trim().split('\n')[0]) === '新对话')
+      if (button) return activate(button)
+    }
+    const btn = all(doc, controls).find(el => usable(el) && normalize(label(el)) === '新对话')
     return btn ? activate(btn) : false
   }
 

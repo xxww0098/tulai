@@ -7,8 +7,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/xxww0098/tulai/fingerprint/kernel"
 	"github.com/xxww0098/tulai/internal/cdp"
-	"github.com/xxww0098/tulai/internal/fingerprint"
 	"github.com/xxww0098/tulai/internal/logging"
 	"github.com/xxww0098/tulai/internal/store"
 	"github.com/xxww0098/tulai/internal/tasks"
@@ -86,7 +86,7 @@ func (a *App) openBrowserDrawer(row store.Browser) {
 			return
 		}
 		if err != nil {
-			logging.Log.Errorf("打开账号[%s]内置页面失败：%s", accountLabel(row), fingerprint.DiagnosticError(err))
+			logging.Log.Errorf("打开账号[%s]内置页面失败：%s", accountLabel(row), kernel.DiagnosticError(err))
 			a.browserDrawerUpdate(s, func() {
 				s.loading = false
 				s.err = "无法打开内置页面：" + formatDrawerLaunchError(err)
@@ -119,7 +119,7 @@ func formatDrawerLaunchError(err error) string {
 	if err == nil {
 		return ""
 	}
-	if errors.Is(err, fingerprint.ErrProfileInUse) {
+	if errors.Is(err, kernel.ErrProfileInUse) {
 		return err.Error()
 	}
 	msg := strings.TrimSpace(err.Error())

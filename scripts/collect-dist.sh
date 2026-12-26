@@ -84,7 +84,7 @@ esac
   fi
 )
 
-if find dist \( -iname '*chrome-for-testing*' -o -iname '*ungoogled-chromium*' -o -iname '*fingerprint-chromium*' -o -name 'chrome-linux64.zip' -o -name 'chrome-linux-arm64.zip' -o -name 'chrome-mac-arm64.zip' -o -name 'chrome-mac-x64.zip' -o -name 'chrome-win64.zip' \) | grep -q .; then
+if find dist \( -iname '*chrome-for-testing*' -o -iname '*ungoogled-chromium*' -o -iname '*fingerprint-chromium*' -o -iname '*moltskin-kernel*' -o -iname 'Moltskin Browser.app' -o -iname 'chrome.exe' -o -iname 'chrome' -o -name 'chrome-linux64.zip' -o -name 'chrome-linux-arm64.zip' -o -name 'chrome-mac-arm64.zip' -o -name 'chrome-mac-x64.zip' -o -name 'chrome-win64.zip' \) | grep -q .; then
   echo "Managed browser binaries must not be bundled in the installer" >&2
   exit 1
 fi

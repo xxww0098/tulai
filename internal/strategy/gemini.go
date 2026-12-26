@@ -141,6 +141,7 @@ func ensureGeminiImageModeWithTimeout(s *cdp.Session, timeoutMs int) error {
 		}
 		async function press(el) {
 			if (!el || !el.isConnected) return false;
+			if (window.tulaiGeminiClick && window.tulaiClick) return window.tulaiGeminiClick(el);
 			if (typeof window.tulaiClick === 'function') {
 				try { if (await window.tulaiClick(el)) return true; } catch (e) {}
 			}
@@ -204,8 +205,10 @@ func ensureGeminiImageModeWithTimeout(s *cdp.Session, timeoutMs int) error {
 			});
 		}
 		async function closeOpenMenus() {
-			if (!openMenus().length) return;
-			try { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); } catch (e) {}
+			var menu = openMenus().at(-1);
+			if (!menu) return;
+			var target = menu.contains(document.activeElement) ? document.activeElement : menu;
+			target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true, cancelable: true }));
 			for (var i = 0; i < 6 && openMenus().length; i++) {
 				await new Promise(function (r) { setTimeout(r, 25); });
 			}
@@ -299,27 +302,19 @@ func ensureGeminiImageModeWithTimeout(s *cdp.Session, timeoutMs int) error {
 			}
 			await closeOpenMenus();
 		}
-		function hasLoginWall() {
-			if (Array.from(document.querySelectorAll('[gem-open-account-menu],a[href*="accounts.google.com/SignOutOptions"],user-profile-picture img[src]')).some(visible)) return false;
-			if (Array.from(document.querySelectorAll('[data-test-id="sidenav-error-action-link"],[data-test-id="sign-out-banner"]')).some(visible)) return true;
-			return Array.from(document.querySelectorAll('button,[role="button"],a')).some(function (el) {
-				return visible(el) && /^(Sign in|Log in|登录|立即登录)$/i.test(cleanText(el));
-			});
-		}
 		var deadline = Date.now() + timeoutMs;
-		if (isImageModeActive()) {
-			await ensureStillImageFormat(deadline);
-			return JSON.stringify({ ok: true, already: true });
-		}
 		var clicks = 0, lastClick = 0;
 		var opens = 0, lastOpen = 0;
 		var moreOpens = 0, lastMoreOpen = 0;
 		var exits = 0, lastExit = 0;
 		while (Date.now() < deadline) {
+			if (document.readyState === 'complete' && window.tulaiGeminiNeedsLogin?.()) {
+				return JSON.stringify({ ok: false, error: 'Gemini 未登录，请在图来的「打开登录」中完成 Google 账号验证' });
+			}
 			if (isImageModeActive()) {
 				await closeOpenMenus();
 				await ensureStillImageFormat(deadline);
-				return JSON.stringify({ ok: true });
+				return JSON.stringify({ ok: true, already: clicks === 0 && opens === 0 && exits === 0 });
 			}
 			var item = findMenuCreateImageItem();
 			if (item) {
@@ -358,9 +353,6 @@ func ensureGeminiImageModeWithTimeout(s *cdp.Session, timeoutMs int) error {
 			return JSON.stringify({ ok: true });
 		}
 		await closeOpenMenus();
-		if (clicks === 0 && opens === 0 && hasLoginWall()) {
-			return JSON.stringify({ ok: false, error: '请先登录 Gemini 账号' });
-		}
 		return JSON.stringify({ ok: false, error: clicks ? '点击 Gemini「制作图片」后模式未生效' : '未找到 Gemini「制作图片」入口' });
 	})()`)
 }
@@ -373,15 +365,6 @@ func (Gemini) EnsureImageMode(s *cdp.Session) error {
 // CleanComposer 清理输入区后自动切入 Gemini「制作图片 / Create image」模式。
 func (g Gemini) CleanComposer(s *cdp.Session) error {
 	return g.base.cleanComposerWithMode(s, ensureGeminiImageMode)
-}
-
-// CleanWashComposer distinguishes Gemini's guest editor from a missing image tool.
-func (g Gemini) CleanWashComposer(s *cdp.Session) error {
-	err := g.CleanComposer(s)
-	if err != nil && s != nil && s.EvaluateBool(`window.tulaiGeminiWashNeedsLogin?.() === true`) {
-		return fmt.Errorf("Gemini 洗图未登录，请在图来的「打开登录」中完成 Google 账号验证")
-	}
-	return err
 }
 
 // SetOutputRatio 在 Gemini「制作图片」模式下切换原生「宽高比」下拉菜单。
@@ -450,7 +433,8 @@ func (Gemini) SetOutputRatio(s *cdp.Session, ratio string) (bool, string) {
 			var m = /\b(\d+:\d+)\b/.exec(txt) || /\b(\d+:\d+)\b/.exec(lbl);
 			if (m) return m[1];
 			var ic = iconNameOf(el);
-			if (ic === 'aspect_ratio' || /^(?:宽高比|Aspect ratio|自动|默认|Auto|Default)$/i.test(txt) || /(?:宽高比|Aspect ratio)/i.test(lbl)) return 'default';
+			// “自动”也可能是模型选择器，只有比例菜单里的“自动”才代表默认比例。
+			if (ic === 'aspect_ratio' || /^(?:宽高比|Aspect ratio)$/i.test(txt) || /(?:宽高比|Aspect ratio)/i.test(lbl)) return 'default';
 			return '';
 		}
 		function matchesWant(el) {
@@ -478,36 +462,29 @@ func (Gemini) SetOutputRatio(s *cdp.Session, ratio string) (bool, string) {
 			if (!all.length) return null;
 			return all.find(function (el) { return iconNameOf(el) === 'aspect_ratio' || el.getAttribute('aria-haspopup'); }) || all[0];
 		}
+		var itemSelector = '[role="menuitem"],[role="menuitemradio"],[role="menuitemcheckbox"],[role="option"],button,.mat-mdc-menu-item';
 		function findMenu() {
 			return trace.find('比例菜单', document, '.cdk-overlay-container [role="menu"],.cdk-overlay-container [role="listbox"],.cdk-overlay-container .mat-mdc-menu-panel,[role="menu"],[role="listbox"]', function (m) {
 				if (m.getAttribute('data-state') === 'closed') return false;
 				if (!visible(m)) return false;
-				var txt = norm(m.innerText || m.textContent);
-				var pairs = txt.match(/\b\d+:\d+\b/g) || [];
-				return pairs.length >= 2;
+				var ratios = Array.from(m.querySelectorAll(itemSelector)).filter(visible).map(ratioOf);
+				return new Set(ratios.filter(function (r) { return r && r !== 'default'; })).size >= 2;
 			}) || null;
 		}
 		function findOption(menu) {
 			if (!menu) return null;
-			var selector = '[role="menuitem"],[role="menuitemradio"],[role="menuitemcheckbox"],[role="option"],button,.mat-mdc-menu-item';
-			var items = Array.from(menu.querySelectorAll(selector));
-			var hit;
-			if (wantAuto) {
-				hit = items.find(function (el) {
-					return visible(el) && /^(?:自动|默认|默认比例|Auto|Default)$/i.test(cleanText(el));
-				});
-			} else {
-				hit = items.find(function (el) { return visible(el) && cleanText(el) === want; }) || items.find(function (el) {
-					if (!visible(el)) return false;
-					var m = /\b(\d+:\d+)\b/.exec(cleanText(el));
-					return !!(m && m[1] === want);
-				});
-			}
-			trace.match('目标比例', selector, items.length, hit);
+			var items = Array.from(menu.querySelectorAll(itemSelector));
+			var hit = items.find(function (el) {
+				if (!visible(el)) return false;
+				if (wantAuto) return /^(?:自动|默认|默认比例|Auto|Default)$/i.test(cleanText(el) || el.getAttribute('aria-label'));
+				return matchesWant(el);
+			});
+			trace.match('目标比例', itemSelector, items.length, hit);
 			return hit || null;
 		}
 		async function press(el) {
 			if (!el || !el.isConnected) return false;
+			if (window.tulaiGeminiClick && window.tulaiClick) return window.tulaiGeminiClick(el);
 			if (typeof window.tulaiClick === 'function') {
 				try { if (await window.tulaiClick(el)) return true; } catch (e) {}
 			}
@@ -535,8 +512,10 @@ func (Gemini) SetOutputRatio(s *cdp.Session, ratio string) (bool, string) {
 				}
 				if (!findMenu()) return;
 			}
-			if (!findMenu()) return;
-			try { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); } catch (e) {}
+			var menu = findMenu();
+			if (!menu) return;
+			var target = menu.contains(document.activeElement) ? document.activeElement : menu;
+			target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true, cancelable: true }));
 			for (var i = 0; i < 6 && findMenu(); i++) {
 				await new Promise(function (r) { setTimeout(r, 25); });
 			}
@@ -545,12 +524,17 @@ func (Gemini) SetOutputRatio(s *cdp.Session, ratio string) (bool, string) {
 				await new Promise(function (r) { setTimeout(r, 40); });
 			}
 		}
-		var ctrl = findShownControl();
-		if (!ctrl && fastMiss) {
-			return JSON.stringify({ ok: false, lostMode: true, error: '未找到 Gemini 宽高比入口' });
+		// Gemini 空白输入框失焦时，已挂载的 input-companion 工具条也会被折叠。
+		function focusEditor() {
+			var ed = composerScope().querySelector('rich-textarea .ql-editor[contenteditable="true"],textarea');
+			if (ed && document.activeElement !== ed && shown(ed)) ed.focus({ preventScroll: true });
 		}
+		focusEditor();
+		var ctrl = findShownControl();
 		var deadline = Date.now() + 8000;
-		while (!ctrl && Date.now() < deadline) {
+		var controlUntil = fastMiss ? Date.now() + 500 : deadline;
+		while (!ctrl && Date.now() < controlUntil) {
+			focusEditor();
 			ctrl = findShownControl();
 			if (ctrl) break;
 			await new Promise(function (r) { setTimeout(r, 30); });
@@ -596,8 +580,15 @@ func (Gemini) SetOutputRatio(s *cdp.Session, ratio string) (bool, string) {
 				lastError = 'Gemini 宽高比菜单未出现';
 				continue;
 			}
-			await new Promise(function (r) { setTimeout(r, 25); });
-			var item = findOption(menu);
+			var item = null;
+			var itemUntil = Math.min(deadline, Date.now() + 1000);
+			while (!item && Date.now() < itemUntil) {
+				await new Promise(function (r) { setTimeout(r, 30); });
+				menu = findMenu();
+				if (!menu) break;
+				item = findOption(menu);
+			}
+			if (!menu) continue;
 			if (!item) {
 				await closeMenu(ctrl, false);
 				return JSON.stringify({ ok: false, error: 'Gemini 宽高比菜单没有 ' + want });
@@ -609,6 +600,7 @@ func (Gemini) SetOutputRatio(s *cdp.Session, ratio string) (bool, string) {
 			}
 			var confirmUntil = Math.min(deadline, Date.now() + 1800);
 			while (Date.now() < confirmUntil) {
+				if (!findMenu()) focusEditor();
 				var again = findShownControl();
 				if (again && matchesWant(again)) {
 					await closeMenu(again, true);
@@ -639,6 +631,27 @@ func (g Gemini) SendPrompt(s *cdp.Session, prompt string) error {
 // WaitForResult 等待 Gemini 生成结果，断页重开时始终回到 https://gemini.google.com/app/<id>。
 func (Gemini) WaitForResult(s *cdp.Session, timeout time.Duration) ([]Result, error) {
 	return waitForResultFor(s, provider.NameGemini, timeout, nil)
+}
+
+// 已确认本轮用户消息且回复持续空白才重读原页，预留重新加载时间，不延长用户设置的时限。
+func geminiRecheckDue(live liveShot, urlID string, since, now, deadline time.Time) (time.Time, bool) {
+	if !live.GeminiRecheck || urlID == "" || live.Here != urlID || len(live.Images) > 0 || deadline.Sub(now) < 12*time.Second {
+		return time.Time{}, false
+	}
+	if since.IsZero() {
+		return now, false
+	}
+	return since, now.Sub(since) >= 25*time.Second
+}
+
+func reloadGeminiReply(s *cdp.Session, urlID string) bool {
+	// 同一次页面求值内再次确认对话和空图状态，避免刷新刚刚出图的页面。这里不触发发送。
+	return s.EvaluateBool(fmt.Sprintf(`(() => {
+		const live = window.__tulaiLiveImages?.();
+		if (!live?.geminiRecheck || live.here !== %q) return false;
+		location.reload();
+		return true;
+	})()`, urlID))
 }
 
 // FetchResultBytes Gemini 优先尝试将 lh3.googleusercontent.com 尺寸后缀升级为 =s0 拉取全分辨率原图，签名拒绝时回退原始地址。

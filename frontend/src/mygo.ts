@@ -28,7 +28,6 @@ export interface AccountLaneDTO {
   isLoggedIn: boolean;
   pending: boolean;
   pendingOp: string;
-  engine: string;
   lastError: string;
   creditsSynced: boolean;
   creditsRemain: number;
@@ -49,6 +48,40 @@ export interface AccountLaneDTO {
   resetCardCount: number;
   creditsSyncedAt: number;
   creditsSyncedLabel: string;
+}
+
+/**
+ * BatchTools travels with a recipe. Coordinates are fractions of the final
+ * canvas, so one placement works on images of different sizes and orientations.
+ * Callers publish a fresh value on each edit and never mutate a running job.
+ */
+export interface BatchTools {
+  tuning: Record<string, number>;
+  filter?: string;
+  strength?: number;
+  enhance?: string;
+  background?: string;
+  backdrop?: string;
+  tolerance?: number;
+  padColor?: string;
+  layers: Layer[];
+  autoErase: string[];
+  erase: Region[];
+  compress?: string;
+  targetKb?: number;
+  rename?: boolean;
+  prefix?: string;
+  start?: number;
+  digits?: number;
+}
+
+export interface BrowserDeviceDTO {
+  hardwareConcurrency: number;
+  deviceMemory: number;
+  screenWidth: number;
+  screenHeight: number;
+  devicePixelRatio: number;
+  gpu?: string;
 }
 
 /** BrowserDrawerDTO represents the floating interactive CDP preview drawer state. */
@@ -75,13 +108,38 @@ export interface BrowserDrawerDTO {
   frameUrl: string;
 }
 
-/** BrowserFingerprintDTO contains settings applied by the managed desktop driver. */
+/** The editable type deliberately excludes the generated identifier. */
 export interface BrowserFingerprintDTO {
-  lang: string;
-  timezone: string;
-  windowWidth: number;
-  windowHeight: number;
-  colorScheme: string;
+  lang?: string;
+  timezone?: string;
+  windowWidth?: number;
+  windowHeight?: number;
+  colorScheme?: string;
+  platform?: string;
+  cores?: number;
+  memory?: number;
+  display?: string;
+  gpu?: string;
+  canvas?: string;
+  audio?: string;
+  clientRects?: string;
+  webgl?: string;
+  fonts?: string;
+  speech?: string;
+  mediaCapture?: string;
+  geolocation?: string;
+  latitude?: number;
+  longitude?: number;
+  accuracy?: number;
+  webRtc?: string;
+  kernelVersion?: string;
+  followExit?: boolean;
+}
+
+export interface BrowserFingerprintInfoDTO {
+  preferences: BrowserFingerprintDTO;
+  device?: BrowserDeviceDTO;
+  report?: Report;
 }
 
 /**
@@ -112,7 +170,6 @@ export interface BrowserRowDTO {
   platform: string;
   name: string;
   email: string;
-  engine: string;
   isRunning: boolean;
   isLoggedIn: boolean;
   active: boolean;
@@ -156,9 +213,7 @@ export interface BrowserRuntimeUpdateDTO {
 
 /** BrowserStateDTO represents the full account browser management page snapshot. */
 export interface BrowserStateDTO {
-  backend: string;
-  backendLabel: string;
-  engines: string[];
+  kernelVersion: string;
   ready: boolean;
   busy: boolean;
   badgeLabel: string;
@@ -179,10 +234,14 @@ export interface BrowserStateDTO {
   batchText: string;
   missingHint: string;
   sharedExitHints: SharedExitHintDTO[];
-  dlBrowserBusy: boolean;
-  dlBrowserOpen: boolean;
-  dlBrowserUrl: string;
   providers: Record<string, ProviderSettingDTO>;
+}
+
+export interface Check {
+  name: string;
+  expected: string;
+  actual: string;
+  status: string;
 }
 
 /** DedupFileItemDTO represents one queued input image for deduplication. */
@@ -235,114 +294,38 @@ export interface DedupStateDTO {
   groups: DedupGroupDTO[];
 }
 
-/** DownloadGuideEntryDTO describes one supported website in the download guide. */
-export interface DownloadGuideEntryDTO {
-  site: string;
-  pages: string;
-  icons: string;
-}
-
-/** DownloadGuideGroupDTO groups supported websites by category. */
-export interface DownloadGuideGroupDTO {
-  title: string;
-  entries: DownloadGuideEntryDTO[];
-}
-
-/** DownloadImportColDTO describes one previewed spreadsheet column during import. */
-export interface DownloadImportColDTO {
-  index: number;
+/**
+ * DeviceOptions is the same compatibility matrix used for the editor, imports
+ * and launches. Each CPU/memory pair lists only compatible graphics adapters.
+ */
+export interface DeviceOptions {
+  platform: string;
   name: string;
-  sample: string;
-  isUrl: boolean;
-  isName: boolean;
+  family: string;
+  mobile: boolean;
+  hardware: HardwareOption[];
+  displays: string[];
 }
 
-/** DownloadImportDTO describes the CSV/XLSX sheet import dialog state. */
-export interface DownloadImportDTO {
-  open: boolean;
-  fileName: string;
-  sheets: string[];
-  sheet: string;
-  columns: DownloadImportColDTO[];
-  folders: boolean;
-  imageCount: number;
-  invalid: number;
-  err: string;
-}
-
-/** DownloadStateDTO represents the complete downloads module snapshot. */
-export interface DownloadStateDTO {
-  filter: number;
-  search: string;
-  searchOn: boolean;
-  groupBySite: boolean;
-  selectedId: number;
-  composerOn: boolean;
-  composerErr: string;
-  urls: string;
-  dir: string;
-  resolvedDir: string;
-  browserMode: boolean;
-  browserBusy: boolean;
-  browserOpen: boolean;
-  browserUrl: string;
-  browserErr: string;
-  browserReady: boolean;
-  browserInstallBusy: boolean;
-  browserSupported: boolean;
-  guideOn: boolean;
-  guideSearch: string;
-  guideGroups: DownloadGuideGroupDTO[];
-  import: DownloadImportDTO;
-  importNotice: string;
-  depth: number;
-  minKb: number;
-  maxKb: number;
-  minW: number;
-  maxW: number;
-  minH: number;
-  maxH: number;
-  tasks: DownloadTaskDTO[];
-  countAll: number;
-  countOpen: number;
-  countDone: number;
-  countCanceled: number;
-  totalSpeed: number;
-  activeCount: number;
-  queuedCount: number;
-  pausedCount: number;
-  failedCount: number;
-}
-
-/** DownloadTaskDTO represents one active, completed, or canceled download item. */
-export interface DownloadTaskDTO {
-  id: number;
-  url: string;
+export interface EditAssetDTO {
   name: string;
-  site: string;
-  dir: string;
-  phase: string;
-  tone: string;
-  written: number;
-  total: number;
-  speed: number;
-  progressText: string;
-  fraction: number;
-  err: string;
   path: string;
-  checked: boolean;
-  isPage: boolean;
-  imagesDone: number;
-  imagesTotal: number;
-  imagesFiltered: number;
-  rendered: boolean;
-  terminal: boolean;
+  fileUrl: string;
+  folder: string;
 }
 
 /** EditChipDTO represents an active parameter summary pill. */
 export interface EditChipDTO {
   id: string;
   label: string;
+}
+
+export interface EditCommerceDTO {
+  running: boolean;
+  done: number;
+  total: number;
+  message: string;
+  records: EditGenerationRecordDTO[];
 }
 
 /** EditCropBoxDTO represents a crop rectangle in source-image pixel coordinates. */
@@ -367,6 +350,29 @@ export interface EditFileDTO {
   hasCustomCrop: boolean;
 }
 
+export interface EditGenerationDTO {
+  mode: string;
+  provider: string;
+  prompt: string;
+  reference: string;
+  count: number;
+  products: EditProductDTO[];
+}
+
+export interface EditGenerationRecordDTO {
+  name: string;
+  provider: string;
+  time: string;
+  status: string;
+  detail: string;
+  files: EditAssetDTO[];
+}
+
+export interface EditProductDTO {
+  name: string;
+  images: string[];
+}
+
 /** EditRatioPresetDTO represents an aspect-ratio crop preset. */
 export interface EditRatioPresetDTO {
   ratio: string;
@@ -379,11 +385,33 @@ export interface EditRecipeDTO {
   name: string;
 }
 
+export interface EditSaveDTO {
+  mode: string;
+  subfolder: boolean;
+}
+
 /** EditSizePresetDTO represents a width×height preset. */
 export interface EditSizePresetDTO {
   label: string;
   w: number;
   h: number;
+}
+
+export interface Edition {
+  version: string;
+  active: boolean;
+  capabilities: string[];
+  problem?: string;
+}
+
+export interface Exit {
+  ip: string;
+  countryCode: string;
+  city: string;
+  language: string;
+  timezone: string;
+  latencyMs: number;
+  proxied: boolean;
 }
 
 /** FileDropEvent carries native OS absolute file/folder paths dropped onto the window. */
@@ -393,8 +421,29 @@ export interface FileDropEvent {
   y: number;
 }
 
+export interface FingerprintCatalogDTO {
+  systems: DeviceOptions[];
+  kernels: Edition[];
+  templates: Template[];
+  templateProblem?: string;
+}
+
+export interface HardwareOption {
+  cores: number;
+  memory: number;
+  gpus: string[];
+}
+
 /** ImageEditStateDTO represents the complete image editor snapshot. */
 export interface ImageEditStateDTO {
+  layerAspects: number[];
+  tools: BatchTools;
+  save: EditSaveDTO;
+  lastDir: string;
+  canUndo: boolean;
+  canRedo: boolean;
+  previewError: string;
+  commerce: EditCommerceDTO;
   files: EditFileDTO[];
   selected: number;
   pickedCount: number;
@@ -472,6 +521,27 @@ export interface LaneJobDTO {
   elapsed: string;
 }
 
+/**
+ * Layer is either an imported picture, a rasterized library sticker or text.
+ * X and Y locate its center. Size is a percentage of the canvas width.
+ */
+export interface Layer {
+  kind: string;
+  text?: string;
+  path?: string;
+  sticker?: string;
+  font?: string;
+  color?: string;
+  stroke?: string;
+  fill?: string;
+  x: number;
+  y: number;
+  size: number;
+  opacity: number;
+  angle: number;
+  tile?: boolean;
+}
+
 /** LogEntryDTO represents a single entry in the log drawer. */
 export interface LogEntryDTO {
   seq: number;
@@ -520,6 +590,38 @@ export interface PoolSummaryDTO {
   issue: number;
   total: number;
   summary: string;
+}
+
+/** Preferences contains account settings that can change between launches. */
+export interface Preferences {
+  lang?: string;
+  timezone?: string;
+  windowWidth?: number;
+  windowHeight?: number;
+  colorScheme?: string;
+  /**
+   * Only allow preset IDs in profiles. Native flags and API values are
+   * resolved together, never accepted from an imported template.
+   */
+  platform?: string;
+  cores?: number;
+  memory?: number;
+  display?: string;
+  gpu?: string;
+  canvas?: string;
+  audio?: string;
+  clientRects?: string;
+  webgl?: string;
+  fonts?: string;
+  speech?: string;
+  mediaCapture?: string;
+  geolocation?: string;
+  latitude?: number;
+  longitude?: number;
+  accuracy?: number;
+  webRtc?: string;
+  kernelVersion?: string;
+  followExit?: boolean;
 }
 
 /** PromptOptionDTO describes a selectable prompt template in the workbench template menu. */
@@ -578,6 +680,13 @@ export interface ProviderSettingDTO {
   dailyCap: number;
 }
 
+export interface Region {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
 /** RenameRowDTO represents one file row and its live planned target name. */
 export interface RenameRowDTO {
   index: number;
@@ -631,6 +740,19 @@ export interface RenameStateDTO {
   templateNames: string[];
 }
 
+/**
+ * A report contains displayable measurements only. In particular, never write
+ * seeds, proxy details, coordinates or page content into the exported result.
+ */
+export interface Report {
+  measuredAt: number;
+  version: string;
+  live: boolean;
+  headless: boolean;
+  stale: boolean;
+  checks: Check[];
+}
+
 /** ResultRowDTO groups result tiles under a section row. */
 export interface ResultRowDTO {
   key: string;
@@ -654,7 +776,6 @@ export interface ResultTileDTO {
   platform: string;
   accountId: number;
   accountName: string;
-  engine: string;
   elapsed: string;
   prompt: string;
   rewritten: boolean;
@@ -678,11 +799,6 @@ export interface SettingsStateDTO {
   numPrefix: string;
   numStart: number;
   numWidth: number;
-  dlDir: string;
-  resolvedDlDir: string;
-  downloadConc: number;
-  downloadRetries: number;
-  downloadRateKb: number;
   autoDeleteHistory: boolean;
   providers: Record<string, ProviderSettingDTO>;
   sendStrategy: string;
@@ -768,6 +884,13 @@ export interface SourceItemDTO {
   selected: boolean;
 }
 
+/** Template deliberately excludes identity, proxy, account ID and browser data. */
+export interface Template {
+  name: string;
+  preferences: Preferences;
+  builtIn?: boolean;
+}
+
 /** TopicsEvent notifies the frontend which state domains changed (comma-separated, coalesced). */
 export interface TopicsEvent {
   topics: string;
@@ -810,8 +933,6 @@ export interface WizardStateDTO {
   navFailed: boolean;
   accountId: number;
   accountName: string;
-  planBackend: string;
-  planKind: string;
   planTitle: string;
   planDetail: string;
   planCanNext: boolean;
@@ -844,6 +965,7 @@ export interface WorkbenchStateDTO {
   promptChoice: string;
   promptOptions: string[];
   promptTemplates: PromptOptionDTO[];
+  promptIsDefault: boolean;
   promptSuffix: string;
   useSuffix: boolean;
   washStyle: string;
@@ -1061,10 +1183,12 @@ export const Workbench = {
  * and interactive CDP browser drawer IPCs.
  */
 export const Browser = {
+  applyAccountFingerprints: bind<[number[], BrowserFingerprintDTO], void>("Browser.ApplyAccountFingerprints", (ids: number[], prefs: BrowserFingerprintDTO) => [ids, prefs]),
   /** ApplyBrowserRuntimeUpdate installs the release from the matching preview. */
   applyBrowserRuntimeUpdate: bind<[string], void>("Browser.ApplyBrowserRuntimeUpdate", (id: string) => [id]),
   /** BrowserRowAction executes an action on one account row (launch, stop, drawer, restore, toggleDisabled, delete). */
   browserRowAction: bind<[number, string], void>("Browser.BrowserRowAction", (id: number, action: string) => [id, action]),
+  checkAccountExit: bind<[number], Exit>("Browser.CheckAccountExit", (id: number) => [id]),
   /** CheckBrowserRuntimeUpdate returns a newer compatible version when one is available. */
   checkBrowserRuntimeUpdate: bind<[], string>("Browser.CheckBrowserRuntimeUpdate", () => []),
   /** ClearBrowserDrawerCopy clears the captured copy notification banner in the drawer. */
@@ -1080,14 +1204,20 @@ export const Browser = {
   commitBrowserRename: bind<[number, string], void>("Browser.CommitBrowserRename", (id: number, newName: string) => [id, newName]),
   /** CreateBrowser creates a new isolated provider account profile. */
   createBrowser: bind<[string, string], void>("Browser.CreateBrowser", (platform: string, name: string) => [platform, name]),
+  deleteFingerprintTemplate: bind<[string], Template[]>("Browser.DeleteFingerprintTemplate", (name: string) => [name]),
   /** DismissSharedExitHints dismisses the current shared-exit warnings for the specified platforms. */
   dismissSharedExitHints: bind<[string[]], void>("Browser.DismissSharedExitHints", (platforms: string[]) => [platforms]),
-  getAccountFingerprint: bind<[number], BrowserFingerprintDTO>("Browser.GetAccountFingerprint", (id: number) => [id]),
+  exportFingerprint: bind<[BrowserFingerprintDTO], boolean>("Browser.ExportFingerprint", (prefs: BrowserFingerprintDTO) => [prefs]),
+  getAccountFingerprint: bind<[number], BrowserFingerprintInfoDTO>("Browser.GetAccountFingerprint", (id: number) => [id]),
   /** GetBrowserDrawerState returns the floating CDP preview drawer state and live frame URL. */
   getBrowserDrawerState: bind<[], BrowserDrawerDTO>("Browser.GetBrowserDrawerState", () => []),
   /** GetBrowserState returns the managed accounts and browser runtime status snapshot. */
   getBrowserState: bind<[], BrowserStateDTO>("Browser.GetBrowserState", () => []),
-  /** InstallBrowserRuntime triggers installation of the project-managed Fingerprint browser runtime. */
+  getFingerprintCatalog: bind<[], FingerprintCatalogDTO>("Browser.GetFingerprintCatalog", () => []),
+  /** Import returns a draft. Only explicit Save/Apply may change an account. */
+  importFingerprint: bind<[], BrowserFingerprintDTO | null>("Browser.ImportFingerprint", () => []),
+  inspectAccountFingerprint: bind<[number], BrowserFingerprintInfoDTO>("Browser.InspectAccountFingerprint", (id: number) => [id]),
+  /** InstallBrowserRuntime triggers installation of the project-managed Chromium runtime. */
   installBrowserRuntime: bind<[], void>("Browser.InstallBrowserRuntime", () => []),
   /**
    * OpenBrowserDrawer opens the floating interactive CDP preview drawer for an account,
@@ -1118,6 +1248,7 @@ export const Browser = {
   saveAccountFingerprint: bind<[number, BrowserFingerprintDTO], void>("Browser.SaveAccountFingerprint", (id: number, prefs: BrowserFingerprintDTO) => [id, prefs]),
   /** SaveAccountProxy validates and persists a per-account proxy URL. */
   saveAccountProxy: bind<[number, string], void>("Browser.SaveAccountProxy", (id: number, proxyURL: string) => [id, proxyURL]),
+  saveFingerprintTemplate: bind<[string, BrowserFingerprintDTO], Template[]>("Browser.SaveFingerprintTemplate", (name: string, prefs: BrowserFingerprintDTO) => [name, prefs]),
   /**
    * SendBrowserDrawerInput forwards mouse, wheel, and keyboard inputs from the frontend
    * BrowserStage component to the active CDP PageView.
@@ -1189,43 +1320,6 @@ export const Prompts = {
   setPromptFilter: bind<[string], void>("Prompts.SetPromptFilter", (q: string) => [q]),
   /** SetPromptSuffix updates and persists the global prompt suffix and enable flag. */
   setPromptSuffix: bind<[string, boolean], void>("Prompts.SetPromptSuffix", (suffix: string, use: boolean) => [suffix, use]),
-} as const;
-
-/**
- * DownloadService exposes batch image/page download, CSV/XLSX import, and
- * managed Fingerprint download browser IPCs.
- */
-export const Download = {
-  /** DownloadClearTrash prunes completed records or clears canceled/trash downloads. */
-  downloadClearTrash: bind<[string], void>("Download.DownloadClearTrash", (mode: string) => [mode]),
-  /** DownloadImportAction updates or submits the CSV/XLSX sheet import dialog. */
-  downloadImportAction: bind<[string, string, number], void>("Download.DownloadImportAction", (action: string, value: string, index: number) => [action, value, index]),
-  /** DownloadOpenDir opens the resolved download output directory in the OS file manager. */
-  downloadOpenDir: bind<[], void>("Download.DownloadOpenDir", () => []),
-  /** DownloadPauseResumeAll pauses or resumes all active download tasks. */
-  downloadPauseResumeAll: bind<[boolean], void>("Download.DownloadPauseResumeAll", (pause: boolean) => [pause]),
-  /** DownloadPickDir opens a native folder picker for the download output directory. */
-  downloadPickDir: bind<[], void>("Download.DownloadPickDir", () => []),
-  /** DownloadRowAction performs pause, resume, cancel, retry, remove, open, or reveal on one task. */
-  downloadRowAction: bind<[number, string], void>("Download.DownloadRowAction", (id: number, action: string) => [id, action]),
-  /** GetDownloadState returns the current download task queue, filter, guide, and import state. */
-  getDownloadState: bind<[], DownloadStateDTO>("Download.GetDownloadState", () => []),
-  /** ImportDownloadSheet loads a local CSV or XLSX spreadsheet path into the import preview dialog. */
-  importDownloadSheet: bind<[string], void>("Download.ImportDownloadSheet", (path: string) => [path]),
-  /** OpenDownloadBrowser launches, focuses, or navigates the project-managed Fingerprint download browser. */
-  openDownloadBrowser: bind<[string], void>("Download.OpenDownloadBrowser", (target: string) => [target]),
-  /** OpenDownloadGuide opens or closes the supported-sites guide modal. */
-  openDownloadGuide: bind<[boolean], void>("Download.OpenDownloadGuide", (open: boolean) => [open]),
-  /** PickDownloadSheet opens a file picker to load a CSV or XLSX spreadsheet of image URLs. */
-  pickDownloadSheet: bind<[], void>("Download.PickDownloadSheet", () => []),
-  /** SetDownloadField updates a download page field or filter threshold. */
-  setDownloadField: bind<[string, string], void>("Download.SetDownloadField", (field: string, value: string) => [field, value]),
-  /** SetDownloadFilter switches the active download status filter tab. */
-  setDownloadFilter: bind<[number], void>("Download.SetDownloadFilter", (filter: number) => [filter]),
-  /** SubmitDownloadURLs submits newline-separated URLs into the download queue. */
-  submitDownloadURLs: bind<[string], void>("Download.SubmitDownloadURLs", (urls: string) => [urls]),
-  /** ToggleDownloadCheck toggles row selection checkbox state for a download task. */
-  toggleDownloadCheck: bind<[number, boolean], void>("Download.ToggleDownloadCheck", (id: number, on: boolean) => [id, on]),
 } as const;
 
 /** DedupService exposes perceptual image deduplication IPCs. */
@@ -1319,12 +1413,24 @@ export const ImageEdit = {
   editClearPicks: bind<[], void>("ImageEdit.EditClearPicks", () => []),
   /** EditDeleteRecipe removes a saved recipe by index. */
   editDeleteRecipe: bind<[number], void>("ImageEdit.EditDeleteRecipe", (idx: number) => [idx]),
+  editGenerate: bind<[EditGenerationDTO], void>("ImageEdit.EditGenerate", (in_: EditGenerationDTO) => [in_]),
+  editHistory: bind<[boolean], void>("ImageEdit.EditHistory", (redo: boolean) => [redo]),
+  /**
+   * EditImportImage materializes pasted images and PDF pages for the file-based
+   * editor. The caller never supplies an output path, nor the trusted extension.
+   */
+  editImportImage: bind<[string, string], EditAssetDTO>("ImageEdit.EditImportImage", (name: string, encoded: string) => [name, encoded]),
   /** EditInvertPicks toggles pick state for every file in the editor filmstrip. */
   editInvertPicks: bind<[], void>("ImageEdit.EditInvertPicks", () => []),
   /** EditOpenOutDir opens the image editor output directory in the OS file manager. */
   editOpenOutDir: bind<[], void>("ImageEdit.EditOpenOutDir", () => []),
   /** EditOpenPath adds a single image path to the editor filmstrip (if absent) and selects it. */
   editOpenPath: bind<[string], void>("ImageEdit.EditOpenPath", (path: string) => [path]),
+  /**
+   * EditPickAssets does not mutate the basic editing queue. This lets the
+   * settings dialog cancel cleanly and keeps product sets and artwork separate.
+   */
+  editPickAssets: bind<[string], EditAssetDTO[]>("ImageEdit.EditPickAssets", (kind: string) => [kind]),
   /** EditPickByStatus replaces picks with files matching status ("pending", "ok", "failed", or "customCrop"). */
   editPickByStatus: bind<[string], void>("ImageEdit.EditPickByStatus", (status: string) => [status]),
   /** EditPickFiles opens a multi-file picker and adds selected images to the editor filmstrip. */
@@ -1343,6 +1449,7 @@ export const ImageEdit = {
   editResetFeature: bind<[string], void>("ImageEdit.EditResetFeature", (id: string) => [id]),
   /** EditResetView resets stage zoom to 100%, centers pan, and disables compare mode. */
   editResetView: bind<[], void>("ImageEdit.EditResetView", () => []),
+  editResolveAssets: bind<[string[]], EditAssetDTO[]>("ImageEdit.EditResolveAssets", (paths: string[]) => [paths]),
   /** EditRetryFailed re-runs only images that failed in the previous batch export. */
   editRetryFailed: bind<[], void>("ImageEdit.EditRetryFailed", () => []),
   /** EditRunBatch starts batch exporting all (or multi-selected) images. */
@@ -1363,13 +1470,16 @@ export const ImageEdit = {
   editSetFeature: bind<[string, boolean], void>("ImageEdit.EditSetFeature", (id: string, on: boolean) => [id, on]),
   /** EditSetField updates an image editor parameter and schedules preview re-rendering. */
   editSetField: bind<[string, string], void>("ImageEdit.EditSetField", (field: string, value: string) => [field, value]),
+  editSetSave: bind<[EditSaveDTO, string, string], void>("ImageEdit.EditSetSave", (save: EditSaveDTO, dir: string, suffix: string) => [save, dir, suffix]),
+  editSetTools: bind<[BatchTools, string], void>("ImageEdit.EditSetTools", (next: BatchTools, group: string) => [next, group]),
+  editStopGeneration: bind<[], void>("ImageEdit.EditStopGeneration", () => []),
   /** EditSyncCropTo copies the active selected image's crop box to picked or all files as independent per-file overrides. */
   editSyncCropTo: bind<[string], void>("ImageEdit.EditSyncCropTo", (scope: string) => [scope]),
   /** EditToggleExpanded expands or collapses one parameter accordion card. */
   editToggleExpanded: bind<[string], void>("ImageEdit.EditToggleExpanded", (id: string) => [id]),
   /** EditTogglePick toggles multi-selection pick state on a filmstrip item. */
   editTogglePick: bind<[number, boolean, boolean], void>("ImageEdit.EditTogglePick", (idx: number, shift: boolean, cmd: boolean) => [idx, shift, cmd]),
-  /** EditZoomStep multiplies the stage zoom by factor (clamped to 0.1..4.0). */
+  /** EditZoomStep multiplies the stage zoom by factor (clamped to 0.1..8.0). */
   editZoomStep: bind<[number], void>("ImageEdit.EditZoomStep", (factor: number) => [factor]),
   /** GetImageEditState returns the current image editor filmstrip, stage preview URLs, crop box, and parameters. */
   getImageEditState: bind<[], ImageEditStateDTO>("ImageEdit.GetImageEditState", () => []),

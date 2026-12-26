@@ -79,6 +79,9 @@ func requireSelectorAction(s *cdp.Session, action, expr string) error {
 		return err
 	}
 	if !res.OK {
+		if res.Code == "E_DOUBAO_WORK_MODE" {
+			return fmt.Errorf("%s: %w，未开始任务", action, cdp.ErrDoubaoWorkMode)
+		}
 		if res.Error == "" {
 			res.Error = "模式未生效"
 		}

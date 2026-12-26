@@ -11,10 +11,13 @@
   }
   function textOf(el) { return ((el.textContent || '') + ' ' + (el.innerText || '')).trim(); }
   function normText(el) { return String((el && (el.innerText || el.textContent)) || '').replace(/\s+/g, ' ').trim(); }
-  window.tulaiGeminiWashNeedsLogin = function () {
-    var buttons = document.querySelectorAll('[data-test-id="sidenav-error-action-link"],sidenav-mavatar-footer button,top-bar-actions button');
+  window.tulaiGeminiNeedsLogin = function () {
+    function shown(el) { return rectShown(el) && !el.closest('[aria-hidden="true"],[hidden]'); }
+    if (Array.from(document.querySelectorAll('[data-test-id="sign-out-banner"]')).some(shown)) return true;
+    if (Array.from(document.querySelectorAll('[gem-open-account-menu],a[href*="accounts.google.com/SignOutOptions"],user-profile-picture img[src]')).some(shown)) return false;
+    var buttons = document.querySelectorAll('[data-test-id="sidenav-error-action-link"],sidenav-mavatar-footer button,top-bar-actions button,a[href*="accounts.google.com/ServiceLogin"]');
     return Array.from(buttons).some(function (el) {
-      return visible(el) && /^(?:登录|登入|立即登录|Sign in|Log in)$/i.test(normText(el));
+      return shown(el) && /^(?:登录|登入|立即登录|Sign in|Log in)$/i.test(normText(el));
     });
   };
   function labelOf(el) {
@@ -31,6 +34,7 @@
   // 即梦的 Tiptap 编辑器会附带一份 aria-hidden="true" 的 .prompt-editor-sizer-* 克隆。
   function hiddenComposer(el) {
     if (el && el.classList && el.classList.contains('ql-clipboard')) return true;
+    if (el && el.closest && el.closest('[data-testid="dreamina.generator"][data-interactive="false"]')) return true;
     for (var node = el, i = 0; node && i < 8; i++, node = node.parentElement) {
       if (/(^|\s)invisible(\s|$)/.test(classNameOf(node))) return true;
       if (node.getAttribute && (node.getAttribute('aria-hidden') === 'true' || node.getAttribute('data-generator-preview-ignore') === 'true')) return true;
@@ -195,9 +199,32 @@
     }
     return document;
   }
+  // Gemini 的菜单在动画第一帧就可点击，但在指针到达之前还会移动数十像素。
+  // 仅在同一目标持续可见、可命中且位置稳定后发出一次受管浏览器点击。
+  window.tulaiGeminiClick = async function (el) {
+    var last, since;
+    for (var until = Date.now() + 1000; Date.now() < until; ) {
+      if (!el || el.isConnected === false) return false;
+      var r = el.getBoundingClientRect();
+      if (r.width < 5 || r.height < 5 || coveringElement(el) || getComputedStyle(el).pointerEvents === 'none') {
+        last = null;
+      } else if (!last || ['left', 'top', 'width', 'height'].some(function (key) { return Math.abs(last[key] - r[key]) >= 1; })) {
+        last = r;
+        since = Date.now();
+      } else if (Date.now() - since >= 90) {
+        return window.tulaiClick(el);
+      }
+      await sleep(24);
+    }
+    return false;
+  };
+
   async function clickEl(el) {
     if (!el) return false;
-    try { return await window.tulaiClick(el); } catch (e) { return false; }
+    try {
+      if (/(^|\.)gemini\.google\.com$/i.test(String(window.__tulaiPageHost || window.location?.hostname || ''))) return await window.tulaiGeminiClick(el);
+      return await window.tulaiClick(el);
+    } catch (e) { return false; }
   }
 
   function syntheticPress(el) {
@@ -388,6 +415,7 @@
     return Array.from(panel.querySelectorAll('gem-menu-item[role="menuitem"],gem-menu-item,button[data-test-id="local-images-files-uploader-button"]')).find(function (el) {
       if (!visible(el) || isDisabledItem(el)) return false;
       if (el.closest && el.closest('.hidden-uploader')) return false;
+      if (el.getAttribute('data-test-id') === 'local-images-files-uploader-button') return el.clientWidth > 24 && el.clientHeight > 16;
       if (el.querySelector && el.querySelector('mat-icon[fonticon="attach_file"],mat-icon[data-mat-icon-name="attach_file"]')) return true;
       return /^(?:上传文件|上传图片|Upload files?|Upload images?)$/i.test(normText(el));
     }) || null;
@@ -589,28 +617,13 @@
             await sleep(15);
           }
         }
-        var gemMenuSel = 'gem-menu-item[role="menuitem"],gem-menu-item';
-        var gemItems = Array.from(panel.querySelectorAll(gemMenuSel));
-        var gemMenuUpload = gemItems.find(function (el) {
-          if (!visible(el) || isDisabledItem(el)) return false;
-          if (el.querySelector && el.querySelector('mat-icon[fonticon="attach_file"],mat-icon[data-mat-icon-name="attach_file"]')) return true;
-          return /^(?:上传文件|上传图片|Upload files?|Upload images?)$/i.test(normText(el));
-        });
-        trace?.match('Gemini 上传文件菜单项', gemMenuSel, gemItems.length, gemMenuUpload);
+        var gemMenuSel = 'gem-menu-item,button[data-test-id="local-images-files-uploader-button"]';
+        var gemMenuUpload = geminiUploadItem(panel);
+        trace?.match('Gemini 上传文件菜单项', gemMenuSel, panel.querySelectorAll(gemMenuSel).length, gemMenuUpload);
         if (gemMenuUpload && !window.__tulaiChooserOpened) {
           log.push('menu-item=gemini-menu-upload');
           if (!await clickEl(gemMenuUpload)) throw new Error('点击上传菜单失败');
           menuClicked = true;
-        }
-        var gemUploadItem = !menuClicked && panel.querySelector && firstControl(panel, 'button[data-test-id="local-images-files-uploader-button"]', trace, 'Gemini 本地上传按钮');
-        if (gemUploadItem && !isDisabledItem(gemUploadItem) && !window.__tulaiChooserOpened) {
-          var gr = gemUploadItem.getBoundingClientRect ? gemUploadItem.getBoundingClientRect() : { width: 0, height: 0 };
-          var hiddenWrap = gemUploadItem.closest && gemUploadItem.closest('.hidden-uploader');
-          if (!hiddenWrap && gr.width > 24 && gr.height > 16) {
-            log.push('menu-item=gemini-local-upload');
-            if (!await clickEl(gemUploadItem)) throw new Error('点击上传菜单失败');
-            menuClicked = true;
-          }
         }
         if (!menuClicked) {
           var itemSel = '[role=menuitem],[role=option],.qwen-chat-v2-dropdown-menu-item,button,a';
@@ -683,6 +696,11 @@
           }
         }
         if (!menuClicked && !window.__tulaiChooserOpened) throw new Error('Gemini 上传菜单里没有找到「上传文件」');
+      }
+      if (geminiEntry && /(^|\.)gemini\.google\.com$/i.test(String(window.__tulaiPageHost || location.hostname))) {
+        // 驱动收到 filechooser 后才会回写标记。命中菜单并不能证明选择器已打开。
+        for (var chooserUntil = Date.now() + 1800; !window.__tulaiChooserOpened && Date.now() < chooserUntil;) await sleep(40);
+        if (!window.__tulaiChooserOpened) throw new Error('Gemini 未打开文件选择器，未上传源图');
       }
       return JSON.stringify({ opened: true });
     } finally {
@@ -880,9 +898,10 @@
     var host = String((window.__tulaiPageHost || location.hostname) || '');
     if (/(^|\.)jimeng\.jianying\.com$/i.test(host)) {
       if (window.__tulaiJimengTurn && window.__tulaiJimengTurn.submitted) return true;
-      var stopBtns = document.querySelectorAll('button[data-testid="dreamina.generator.submit"]');
+      var generator = window.__tulaiComposer?.closest?.('[data-testid="dreamina.generator"]');
+      var stopBtns = (generator || document).querySelectorAll('button[data-testid="dreamina.generator.submit"]');
       for (var si = 0; si < stopBtns.length; si++) {
-        if (visible(stopBtns[si]) && (isStopButton(stopBtns[si]) || stopBtns[si].getAttribute('aria-busy') === 'true')) return true;
+        if (visible(stopBtns[si]) && !hiddenComposer(stopBtns[si]) && (isStopButton(stopBtns[si]) || stopBtns[si].getAttribute('aria-busy') === 'true')) return true;
       }
     }
     if (promptMatches(prompt) > floor) return true;
@@ -906,18 +925,22 @@
     }
   }
 
-  function realSendButton(comp, trace) {
-    var selector = 'button[data-testid="dreamina.generator.submit"]';
-    var jimengBtns = document.querySelectorAll(selector);
-    for (var ji = jimengBtns.length - 1; ji >= 0; ji--) {
-      var jb = jimengBtns[ji];
-      var jst = typeof getComputedStyle === 'function' ? getComputedStyle(jb) : null;
-      if (visible(jb) && !hiddenComposer(jb) && !isStopButton(jb) && (!jst || parseFloat(jst.opacity || '1') > 0.05)) {
-        trace?.match('生成按钮', selector, jimengBtns.length, true);
+  function realSendButton(comp, trace, jimeng) {
+    if (jimeng) {
+      var selector = 'button[data-testid="dreamina.generator.submit"]';
+      var generator = comp.closest('[data-testid="dreamina.generator"]');
+      var jimengBtns = generator ? generator.querySelectorAll(selector) : [];
+      for (var ji = jimengBtns.length - 1; ji >= 0; ji--) {
+        var jb = jimengBtns[ji];
+        if (!sendEnabled(jb) || hiddenComposer(jb) || jb.getAttribute('aria-busy') === 'true') continue;
+        var jst = getComputedStyle(jb);
+        if (jst.pointerEvents === 'none' || parseFloat(jst.opacity || '1') <= 0.05) continue;
+        trace?.match('生成按钮', selector, jimengBtns.length, jb);
         return jb;
       }
+      trace?.match('生成按钮', selector, jimengBtns.length, false);
+      return null;
     }
-    trace?.match('生成按钮', selector, jimengBtns.length, false);
     function isSend(el) { return !hiddenComposer(el) && !isStopButton(el); }
     var exact = firstControl(document, 'button[data-testid="chat_input_send_button"]', trace, '输入区发送按钮', isSend);
     if (exact) return exact;
@@ -930,19 +953,46 @@
     var comp = window.__tulaiComposer;
     if (!comp || !comp.isConnected) return JSON.stringify({ attempted: false, error: '未找到已定位的输入框' });
     commitComposer(comp);
+    // Gemini 的图片工具条分两次展开，第二次加载宽高比时按钮还会再移动。
+    var host = String(window.__tulaiPageHost || location.hostname || '');
+    var gemini = /(^|\.)gemini\.google\.com$/i.test(host);
+    var jimeng = /(^|\.)jimeng\.jianying\.com$/i.test(host);
+    var waitForLayout = gemini || jimeng || (comp.isContentEditable && /(^|\.)doubao\.com$/i.test(host));
+    var toolbarUntil = Date.now() + 1500;
+    var draft = waitForLayout ? window.tulaiReadComposer(comp) : '';
+    var lastButton, lastBox, stableSince;
     var deadline = Date.now() + 5000, button;
     while (Date.now() < deadline) {
       if (!comp.isConnected) comp = findComposer(trace);
       if (!comp) return JSON.stringify({ attempted: false, error: '输入框已消失' });
-      button = realSendButton(comp, trace);
+      button = realSendButton(comp, trace, jimeng);
       const enabled = sendEnabled(button);
       trace?.note('确认发送按钮可用', enabled ? '可用' : (button ? '不可用' : '未找到'));
-      if (enabled) break;
+      if (enabled && !waitForLayout) break;
+      if (enabled) {
+        var box = button.getBoundingClientRect();
+        if (button !== lastButton || Math.abs(box.top - lastBox.top) >= 1 || Math.abs(box.left - lastBox.left) >= 1 ||
+            Math.abs(box.width - lastBox.width) >= 1 || Math.abs(box.height - lastBox.height) >= 1) {
+          lastButton = button;
+          lastBox = box;
+          stableSince = Date.now();
+        } else if (Date.now() - stableSince >= 150 &&
+            (!gemini || Date.now() >= toolbarUntil || Array.from(document.querySelectorAll('input-companion button,button[aria-label*="宽高比"],button[aria-label*="Aspect ratio" i]')).some(visible))) {
+          trace?.note('确认发送按钮位置', '已稳定');
+          break;
+        }
+      } else {
+        lastButton = null;
+      }
       button = null;
       await sleep(30);
     }
     var beforeHref = String(location.href || '');
     var promptText = window.tulaiReadComposer(comp);
+    if (waitForLayout && (!(draft || '').trim() || promptText !== draft || !comp.isConnected)) {
+      return JSON.stringify({ attempted: false, error: '等待发送按钮稳定期间提示词为空或已变化，已停止发送' });
+    }
+    if (!button && lastButton) return JSON.stringify({ attempted: false, error: '发送按钮位置仍在变化，已停止发送' });
     var beforeMatches = promptMatches(promptText);
     var attempted = false;
     if (button) {
@@ -954,6 +1004,12 @@
           rect = button.getBoundingClientRect();
           hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
         }
+      }
+      if ((gemini || jimeng) && (!hit || !button.contains(hit))) {
+        return JSON.stringify({ attempted: false, error: (jimeng ? '即梦生成' : 'Gemini 发送') + '按钮被遮挡，已停止发送' });
+      }
+      if (jimeng && window.tulaiJimengConfigActive && !window.tulaiJimengConfigActive(comp)) {
+        return JSON.stringify({ attempted: false, error: '即梦生成参数已变化，已停止发送' });
       }
       // Choose one trusted action before sending; never retry an uncertain click with Enter.
       if ((!hit || !button.contains(hit)) && window.tulaiPressEnter) {
@@ -976,6 +1032,8 @@
     while (Date.now() < deadline) {
       if (window.tulaiSendAccepted(beforeHref, promptText, beforeMatches)) {
         var note = window.__tulaiQwenNote ? __tulaiQwenNote() : {};
+        // 用户气泡可能先于 /app/<id> 出现。只允许在原页确认过本轮提示词时补绑对话。
+        if (gemini) window.__tulaiGeminiOwnQuery = function () { return promptMatches(promptText) > beforeMatches; };
         return JSON.stringify({ sent: true, chat: (note && note.url) || '', wrap: (note && note.wrap) || '' });
       }
       if (/(^|\.)jimeng\.jianying\.com$/i.test(String(window.__tulaiPageHost || location.hostname || '')) && window.__tulaiJimengTurn && window.__tulaiJimengTurn.failed) {
@@ -1041,7 +1099,7 @@
 
   // 正则与 extension/quota.js、internal/tasks/fault.go 保持一致。
   var QUOTA_RE = /额度不足|额度已用尽|额度已用|额度用尽|额度用完|次数已用完|次数已用尽|次数用完|免费次数已|已达上限|已达到?.{0,8}(?:生成|创作)?上限|超出.{0,8}限额|生成次数已|积分不足|免费额度已用完|今日对话次数已达上限|(?:今日|今天|当日|本周|本月|(?:最?近\s*)?\d+\s*天).{0,12}(?:额度|次数).{0,8}(?:用完|用尽|耗尽|达上限|已达上限)|quota exceeded|daily limit|not enough credits|insufficient credits|out of credits|daily free allowance|today['’]s chat limit has been reached|already use(?:d)? up .{0,24}credits|reached (?:your |the )?(?:daily |image )?(?:generation |creation )?limit|image generation limit/i;
-  var REPLY_QUOTA_RE = /^(?:(?:很)?抱歉[，,：:\s]*)?(?:(?:您|你)的?\s*)?(?:(?:当前)?(?:创作)?积分不足|(?:今日|今天|当日|本周|本月|(?:最?近\s*)?\d+\s*天)?\s*(?:图片生成|图像生成|生图|绘图|对话)?\s*(?:免费)?\s*(?:生成)?(?:额度|次数)(?:已)?(?:用完|用尽|耗尽|达上限|已达上限)|已达到?(?:图片|图像)?(?:生成|创作)?上限)(?:[，,。.!！;；\s]|$)/;
+  var REPLY_QUOTA_RE = /^(?:(?:很)?抱歉[，,：:\s]*)?(?:(?:您|你)的?\s*)?(?:(?:当前)?(?:创作)?积分不足|(?:当前(?:账号|账户)?\s*)?(?:今日|今天|当日|本周|本月|(?:最?近\s*)?\d+\s*天)?\s*(?:图片生成|图像生成|生图|绘图|对话)?\s*(?:免费)?\s*(?:生成)?(?:额度|次数)(?:已)?(?:不足|用完|用尽|耗尽|达上限|已达上限)|已达到?(?:图片|图像)?(?:生成|创作)?上限)(?:[，,。.!！;；\s]|$)/;
   var REPLY_QUOTA_EN_RE = /^(?:sorry[,:\s]*)?(?:not enough credits|insufficient credits|out of credits|today['’]s chat limit has been reached|you(?:'ve| have)?\s+(?:already\s+)?(?:use(?:d)?\s+up\b.{0,40}(?:credits|daily free allowance)|reached (?:your |the )?(?:daily |image )?(?:generation |creation )?limit)|daily free allowance\b.{0,24}(?:reached|used up|exhausted))/i;
   var RATE_LIMIT_RE = /过于频繁|操作频繁|请求过于频繁|请稍后再试|访问太频繁|稍后重试|rate limit|too many requests|sending too many requests|operation is too frequent|too many files uploaded|too many requests in the queue|chat limited|global limited|file upload limited/i;
 
@@ -1053,6 +1111,8 @@
     }
     return false;
   }
+  // 结果探测仅检查本轮助手回复，不能拿全页额度提示判定一单被拒。
+  window.__tulaiIsQuotaReply = replyQuota;
 
   function doubaoTurnReplyText() {
     try {

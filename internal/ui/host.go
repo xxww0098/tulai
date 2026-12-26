@@ -101,27 +101,25 @@ type DesktopHost interface {
 	Restart()
 }
 
-// Services groups all 9 domain services bound to one App instance for runtime or tests.
+// Services groups all 8 domain services bound to one App instance for runtime or tests.
 type Services struct {
 	Core      *CoreService
 	Workbench *WorkbenchService
 	Browser   *BrowserService
 	Prompts   *PromptsService
-	Download  *DownloadService
 	Dedup     *DedupService
 	Rename    *RenameService
 	ImageEdit *ImageEditService
 	Settings  *SettingsService
 }
 
-// NewServices constructs all 9 domain services backed by app.
+// NewServices constructs all 8 domain services backed by app.
 func NewServices(app *App) Services {
 	return Services{
 		Core:      &CoreService{app: app},
 		Workbench: &WorkbenchService{app: app},
 		Browser:   &BrowserService{app: app},
 		Prompts:   &PromptsService{app: app},
-		Download:  &DownloadService{app: app},
 		Dedup:     &DedupService{app: app},
 		Rename:    &RenameService{app: app},
 		ImageEdit: &ImageEditService{app: app},
@@ -129,14 +127,13 @@ func NewServices(app *App) Services {
 	}
 }
 
-// RegisterBindings binds all 9 tulai domain services to MyGo IPC.
+// RegisterBindings binds all 8 tulai domain services to MyGo IPC.
 func RegisterBindings(app *App) {
 	svcs := NewServices(app)
 	mygo.BindAs("Core", svcs.Core)
 	mygo.BindAs("Workbench", svcs.Workbench)
 	mygo.BindAs("Browser", svcs.Browser)
 	mygo.BindAs("Prompts", svcs.Prompts)
-	mygo.BindAs("Download", svcs.Download)
 	mygo.BindAs("Dedup", svcs.Dedup)
 	mygo.BindAs("Rename", svcs.Rename)
 	mygo.BindAs("ImageEdit", svcs.ImageEdit)

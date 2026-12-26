@@ -2,6 +2,7 @@ package imageedit
 
 import (
 	"bytes"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"image"
@@ -12,6 +13,7 @@ import (
 	"github.com/gen2brain/avif"
 	"github.com/gen2brain/webp"
 	"golang.org/x/image/bmp"
+	xwebp "golang.org/x/image/webp"
 )
 
 // sourceMeta 是解码前就能拿到的信息。
@@ -39,7 +41,10 @@ func inspect(data []byte) (sourceMeta, error) {
 	case "gif":
 		cfg, err = gif.DecodeConfig(bytes.NewReader(data))
 	case "webp":
-		cfg, err = webp.DecodeConfig(bytes.NewReader(data))
+		cfg, err = xwebp.DecodeConfig(bytes.NewReader(data))
+		if err != nil {
+			cfg, err = webp.DecodeConfig(bytes.NewReader(data))
+		}
 	case "avif":
 		cfg, err = avif.DecodeConfig(bytes.NewReader(data))
 	case "bmp":
@@ -91,6 +96,32 @@ func isAVIFBrands(data []byte) bool {
 	return false
 }
 
+func isAnimatedWebPBytes(data []byte) bool {
+	if len(data) < 12 || string(data[:4]) != "RIFF" || string(data[8:12]) != "WEBP" {
+		return false
+	}
+	end := uint64(binary.LittleEndian.Uint32(data[4:8])) + 8
+	if end < 12 || end > uint64(len(data)) {
+		end = uint64(len(data))
+	}
+	for chunks := data[12:end]; len(chunks) >= 8; {
+		size := uint64(binary.LittleEndian.Uint32(chunks[4:8]))
+		padded := size + size%2
+		tag := string(chunks[:4])
+		if tag == "ANIM" || tag == "ANMF" {
+			return true
+		}
+		if tag == "VP8X" && size > 0 && len(chunks) > 8 && chunks[8]&2 != 0 {
+			return true
+		}
+		if padded > uint64(len(chunks)-8) {
+			break
+		}
+		chunks = chunks[8+int(padded):]
+	}
+	return false
+}
+
 // decodeSource 解出整张图。动图直接拒绝，避免压成一帧。
 func decodeSource(data []byte, format string) (image.Image, error) {
 	switch format {
@@ -108,6 +139,22 @@ func decodeSource(data []byte, format string) (image.Image, error) {
 		}
 		return all.Image[0], nil
 	case "webp":
+		if isAnimatedWebPBytes(data) {
+			all, err := webp.DecodeAll(bytes.NewReader(data))
+			if err != nil {
+				return nil, err
+			}
+			if len(all.Image) > 1 {
+				return nil, ErrAnimatedGIF
+			}
+			return all.Image[0], nil
+		}
+		if img, err := webp.Decode(bytes.NewReader(data)); err == nil {
+			return img, nil
+		}
+		if img, err := xwebp.Decode(bytes.NewReader(data)); err == nil {
+			return img, nil
+		}
 		all, err := webp.DecodeAll(bytes.NewReader(data))
 		if err != nil {
 			return nil, err
@@ -150,14 +197,27 @@ func DecodeImage(data []byte) (image.Image, error) {
 	return decodeSource(data, meta.format)
 }
 
+// LoadDecoded 把图片解码成 8 位 RGBA 并同时返回源格式，供预览缓存复用。
+func LoadDecoded(data []byte) (*image.NRGBA, string, error) {
+	meta, err := inspect(data)
+	if err != nil {
+		return nil, "", err
+	}
+	if meta.width <= 0 || meta.height <= 0 || meta.width > MaxPixels/meta.height {
+		return nil, "", ErrImageTooLarge
+	}
+	img, err := decodeSource(data, meta.format)
+	if err != nil {
+		return nil, "", err
+	}
+	return toNRGBA(img), meta.format, nil
+}
+
 // Load 把图片解码成 8 位 RGBA，界面预览和缩略图共用。
 // JPEG、PNG、GIF（首帧）、WebP、AVIF、BMP 都可以读。
 func Load(data []byte) (*image.NRGBA, error) {
-	img, err := DecodeImage(data)
-	if err != nil {
-		return nil, err
-	}
-	return toNRGBA(img), nil
+	img, _, err := LoadDecoded(data)
+	return img, err
 }
 
 func hasAlpha(img image.Image) bool {

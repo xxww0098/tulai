@@ -9,7 +9,6 @@ import (
 	"io"
 	"math/rand/v2"
 	"os"
-	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -19,7 +18,6 @@ import (
 	"github.com/xxww0098/tulai/internal/captcha"
 	"github.com/xxww0098/tulai/internal/cdp"
 	"github.com/xxww0098/tulai/internal/dedup"
-	"github.com/xxww0098/tulai/internal/download"
 	"github.com/xxww0098/tulai/internal/logging"
 	"github.com/xxww0098/tulai/internal/prompts"
 	"github.com/xxww0098/tulai/internal/store"
@@ -44,23 +42,24 @@ type Engine struct {
 	running            bool
 	runDone            chan struct{}
 	closing            bool
-	sessions           map[string]*cdp.Session // key: backend:platform:browserID
+	sessions           map[sessionKey]*cdp.Session
 	washChats          map[*cdp.Session]washChat
 	pendingDeleteChats map[*cdp.Session]pendingDeleteChat
 	washBatchKey       string            // 单次运行的洗图批次标识，用于生成唯一上传文件名
 	runBrowsers        map[int64]bool    // 本批实际使用过的受管浏览器账号
-	unavailableEngines sync.Map          // account engines that failed this run's local preflight
 	srcHashes          map[string]string // 测试注入的源图 SHA256；正式运行走惰性流式缓存 srcHashCache
 	srcHashCache       sync.Map          // 源图路径 → SHA256（惰性流式缓存）
 	srcSigs            sync.Map          // 源图路径 → dedup.Signature（洗图质检/裂变择优的惰性缓存）
+	workModeAccounts   sync.Map          // 本次运行中已确认缺少生图入口的豆包工作账号
 	fissionMu          sync.Mutex
 	fissionHashes      []uint64 // 本轮裂变已保存结果的 63 位 pHash，供多候选择优避碰
+	fissionUploads     *fissionUploadCache
 	dataRoot           string
 	active             map[int64]bool
 	manual             map[int64]bool
 	manualWake         chan struct{}
-	liveConcurrency    map[string]int    // 运行中动态调整的每平台并发上限（<=0 表示自动默认）
-	dlFetch            *download.Fetcher // 结果图改用直接下载时共用：站点并发和限速按这一次运行算
+	liveConcurrency    map[string]int // 运行中动态调整的每平台并发上限（<=0 表示自动默认）
+	dlFetch            *resultFetcher // 结果图改用直接 HTTP 兜底拉取时共用：站点并发按这一次运行算
 
 	loginProbe     func(context.Context, store.Browser) (string, error)
 	loginFocus     func(context.Context, store.Browser) error
@@ -99,7 +98,7 @@ func NewEngine(st *store.Store, bm *browser.Manager, solver captcha.Solver, data
 		store:    st,
 		browsers: bm,
 		solver:   solver,
-		sessions: map[string]*cdp.Session{},
+		sessions: map[sessionKey]*cdp.Session{},
 		dataRoot: dataRoot,
 	}
 }
@@ -248,6 +247,9 @@ func (e *Engine) claimRun() error {
 // driveLocked 执行已经建好的队列。调用时持有 e.mu。
 func (e *Engine) driveLocked(ctx context.Context, opts Options, queue []Task, onTask func(Task), onProgress func(Progress), attempt func(context.Context, *Task) error) error {
 	e.opts = opts
+	if opts.Fission && !opts.FissionTextOnly {
+		e.fissionUploads = &fissionUploadCache{}
+	}
 	e.washChats = nil
 	e.pendingDeleteChats = nil
 	e.dlFetch = newResultFetcher(opts)
@@ -287,6 +289,10 @@ func (e *Engine) driveLocked(ctx context.Context, opts Options, queue []Task, on
 	defer func() {
 		cancel()
 		e.closeRunBrowsers()
+		if e.fissionUploads != nil {
+			e.fissionUploads.clear()
+			e.fissionUploads = nil
+		}
 		e.finishLanes()
 		e.clearAccountMeta()
 		logging.Event(logging.Line{Stage: "queue", Msg: "任务结束", Elapsed: time.Since(started)})
@@ -300,6 +306,7 @@ func (e *Engine) driveLocked(ctx context.Context, opts Options, queue []Task, on
 		e.liveConcurrency = nil
 		e.srcHashCache.Clear()
 		e.srcSigs.Clear()
+		e.workModeAccounts.Clear()
 		e.cancel = nil
 		if e.wake == nudge {
 			e.wake = nil
@@ -582,19 +589,15 @@ func (e *Engine) browsersOfPlatforms() map[string][]int64 {
 	return browsersOf
 }
 
-func (e *Engine) pageBackend() string {
-	raw := ""
-	if e.store != nil {
-		raw = e.store.Get("browser_backend")
-	}
-	return browser.NormalizeStoredBackend(runtime.GOOS, raw)
+type sessionKey struct {
+	platform  string
+	browserID int64
 }
 
 // session 取/建平台会话（同一浏览器+平台复用一个标签页，SharedSession 语义）。
 func (e *Engine) session(ctx context.Context, platform string, browserID int64, strat strategy.Strategy) (*cdp.Session, error) {
 	b, found := e.browserByID(browserID)
-	backend := browser.CanonicalBackend(b.Engine)
-	key := fmt.Sprintf("%s:%s:%d", backend, platform, browserID)
+	key := sessionKey{platform, browserID}
 	e.mu.Lock()
 	if s, ok := e.sessions[key]; ok {
 		if e.runBrowsers != nil {
@@ -626,7 +629,7 @@ func (e *Engine) session(ctx context.Context, platform string, browserID int64, 
 	if strat != nil {
 		home = strat.HomeURL()
 	}
-	ws, startErr := e.browsers.StartTask(ctx, b, e.dataRoot, backend, home)
+	ws, startErr := e.browsers.StartTask(ctx, b, e.dataRoot, home)
 	if startErr != nil {
 		return nil, fmt.Errorf("启动浏览器[%s]: %w", b.Name, startErr)
 	}

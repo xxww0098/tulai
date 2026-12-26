@@ -14,7 +14,7 @@ import {
   resizeCropBox,
 } from "@/components/imageedit/ImageEditStage";
 import { TooltipProvider } from "@/components/ui";
-import { ImageEdit } from "@/lib/ipc";
+import { Core, ImageEdit } from "@/lib/ipc";
 import { dispatchTopEscape } from "@/lib/shortcuts";
 import { ImageEditPage } from "@/pages/ImageEditPage";
 import { useAppStore, type ImageEditStateDTO } from "@/store";
@@ -29,10 +29,8 @@ beforeAll(() => {
         this.pointerId = params.pointerId ?? 1;
       }
     }
-    (window as unknown as { PointerEvent: typeof MockPointerEvent }).PointerEvent =
-      MockPointerEvent;
-    (globalThis as unknown as { PointerEvent: typeof MockPointerEvent }).PointerEvent =
-      MockPointerEvent;
+    (window as unknown as { PointerEvent: typeof MockPointerEvent }).PointerEvent = MockPointerEvent;
+    (globalThis as unknown as { PointerEvent: typeof MockPointerEvent }).PointerEvent = MockPointerEvent;
   }
 
   if (typeof globalThis.ResizeObserver === "undefined") {
@@ -103,6 +101,14 @@ function renderImageEditPage() {
 
 function makeImageEditState(overrides: Partial<ImageEditStateDTO> = {}): ImageEditStateDTO {
   return {
+    tools: { tuning: {}, layers: [], erase: [], autoErase: [] },
+    layerAspects: [],
+    save: { mode: "custom", subfolder: false },
+    lastDir: "",
+    canUndo: false,
+    canRedo: false,
+    previewError: "",
+    commerce: { running: false, done: 0, total: 0, message: "", records: [] },
     files: [
       {
         index: 0,
@@ -211,6 +217,12 @@ let spies: Array<{ mockRestore: () => void }> = [];
 
 beforeEach(() => {
   spies = [
+    vi.spyOn(ImageEdit, "editPickAssets").mockResolvedValue([]),
+    vi.spyOn(ImageEdit, "editHistory").mockResolvedValue(undefined),
+    vi.spyOn(ImageEdit, "editSetTools").mockResolvedValue(undefined),
+    vi.spyOn(ImageEdit, "editSetSave").mockResolvedValue(undefined),
+    vi.spyOn(ImageEdit, "editGenerate").mockResolvedValue(undefined),
+    vi.spyOn(Core, "openPath").mockResolvedValue(undefined),
     vi.spyOn(ImageEdit, "editPickFiles").mockResolvedValue(undefined),
     vi.spyOn(ImageEdit, "editPickFolder").mockResolvedValue(undefined),
     vi.spyOn(ImageEdit, "editAddFromSources").mockResolvedValue(undefined),
@@ -320,15 +332,7 @@ describe("ImageEditStage geometry & filter math", () => {
     expect(Math.abs(seLocked.w / seLocked.h - ratio16x9)).toBeLessThan(0.02);
 
     // Aspect-locked edge handle (E) expands symmetrically in Y
-    const eLocked = resizeCropBox(
-      { x: 200, y: 310, w: 320, h: 180 },
-      "e",
-      160,
-      0,
-      1000,
-      800,
-      ratio16x9,
-    );
+    const eLocked = resizeCropBox({ x: 200, y: 310, w: 320, h: 180 }, "e", 160, 0, 1000, 800, ratio16x9);
     expect(Math.round(eLocked.w)).toBe(480);
     expect(Math.round(eLocked.h)).toBe(270);
     expect(Math.abs(eLocked.w / eLocked.h - ratio16x9)).toBeLessThan(0.02);
@@ -363,8 +367,8 @@ describe("ImageEditStage geometry & filter math", () => {
   });
 });
 
-describe("ImageEditPage darkroom studio, split 5..95 fix, inspector, and dialogs", () => {
-  it("renders 3-column darkroom studio and normalizes compare split slider to 5..95%", () => {
+describe("ImageEditPage batch workspace, split 5..95 fix, inspector, and dialogs", () => {
+  it("renders batch editor with a canvas-width filmstrip and normalizes compare split slider to 5..95%", () => {
     useAppStore.setState({
       imageEdit: makeImageEditState({
         compare: true,
@@ -375,6 +379,12 @@ describe("ImageEditPage darkroom studio, split 5..95 fix, inspector, and dialogs
     renderImageEditPage();
 
     const page = screen.getByTestId("imageedit-page");
+    const header = page.querySelector(".batch-header");
+    expect(header).toHaveClass("app-drag-region");
+    expect(header?.querySelectorAll("button").length).toBeGreaterThan(0);
+    for (const control of header!.querySelectorAll("button")) {
+      expect(control.closest(".app-no-drag")).toBeInTheDocument();
+    }
     const inspector = screen.getByTestId("edit-inspector");
     const mainArea = screen.getByTestId("edit-workspace-main");
     const canvas = screen.getByTestId("edit-canvas");
@@ -384,22 +394,20 @@ describe("ImageEditPage darkroom studio, split 5..95 fix, inspector, and dialogs
     expect(canvas).toBeInTheDocument();
     expect(filesStrip).toBeInTheDocument();
     expect(mainArea).toContainElement(canvas);
-    expect(mainArea).not.toContainElement(filesStrip);
+    expect(mainArea).toContainElement(filesStrip);
+    expect(inspector).not.toContainElement(filesStrip);
     expect(page).toContainElement(filesStrip);
 
-    // Inspector is placed on the left (before mainArea), full-width bottom carousel follows both
-    expect(
-      inspector.compareDocumentPosition(mainArea) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
+    // Inspector is placed on the left (before mainArea), the carousel is directly below the artwork
+    expect(inspector.compareDocumentPosition(mainArea) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(
       inspector.compareDocumentPosition(filesStrip) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
-    expect(
-      canvas.compareDocumentPosition(filesStrip) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
+    expect(canvas.compareDocumentPosition(filesStrip) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
+    fireEvent.click(screen.getByTestId("edit-zoom-label"));
     expect(screen.getByTestId("edit-dims-pill")).toHaveTextContent("1000×800 → 1000×800");
-    expect(screen.getByTestId("edit-zoom-label")).toHaveTextContent("100%");
+    expect(screen.getByTestId("edit-zoom-label")).toHaveTextContent("65%");
 
     // Verify split slider uses 5..95% instead of legacy broken 0.05..0.95
     const splitSliderRoot = screen.getByTestId("edit-split-slider");
@@ -468,6 +476,7 @@ describe("ImageEditPage darkroom studio, split 5..95 fix, inspector, and dialogs
     renderImageEditPage();
 
     // Crop card controls
+    fireEvent.click(screen.getByLabelText("裁剪/旋转/改尺寸"));
     fireEvent.click(screen.getByLabelText("逆时针旋转"));
     expect(ImageEdit.editSetField).toHaveBeenCalledWith("rotateLeft", "1");
 
@@ -480,24 +489,31 @@ describe("ImageEditPage darkroom studio, split 5..95 fix, inspector, and dialogs
     fireEvent.click(screen.getByLabelText("垂直翻转"));
     expect(ImageEdit.editSetField).toHaveBeenCalledWith("flipV", "1");
 
-    fireEvent.click(screen.getByRole("button", { name: "正方形" }));
+    fireEvent.click(screen.getByText("比例"));
+    fireEvent.click(screen.getByText("正方形"));
     expect(ImageEdit.editPickRatio).toHaveBeenCalledWith("1:1");
 
     // Custom saved size pill triggers editApplyDims
-    fireEvent.click(screen.getByRole("button", { name: "600×600" }));
+    fireEvent.click(screen.getByText("尺寸"));
+    fireEvent.click(screen.getByText("我的"));
+    expect(ImageEdit.editSetField).toHaveBeenCalledWith("dimTab", "1");
+    act(() => useAppStore.setState({ imageEdit: makeImageEditState({ dimTab: 1 }) }));
+    fireEvent.click(screen.getByText("600 × 600"));
     expect(ImageEdit.editApplyDims).toHaveBeenCalledWith("crop", 600, 600, "");
 
     // Apply current W × H dims
-    fireEvent.click(screen.getByRole("button", { name: "应用" }));
+    fireEvent.click(screen.getByText("推荐"));
+    expect(ImageEdit.editSetField).toHaveBeenCalledWith("dimTab", "0");
+    act(() => useAppStore.setState({ imageEdit: makeImageEditState() }));
+    fireEvent.click(screen.getByText("方形主图"));
     expect(ImageEdit.editApplyDims).toHaveBeenCalledWith("crop", 800, 800, "");
 
-    fireEvent.click(screen.getByLabelText("保存为我的常用尺寸"));
+    fireEvent.click(screen.getByText("存为我的尺寸"));
     expect(ImageEdit.editSaveMySize).toHaveBeenCalledTimes(1);
 
     // Adjust card: brightness slider updates live CSS filter immediately and commits
-    const brightnessThumb = within(screen.getByTestId("edit-slider-brightness")).getByRole(
-      "slider",
-    );
+    fireEvent.click(screen.getByLabelText("光效"));
+    const brightnessThumb = within(screen.getByTestId("edit-slider-brightness")).getByRole("slider");
     fireEvent.keyDown(brightnessThumb, { key: "ArrowRight" });
     expect(ImageEdit.editSetField).toHaveBeenCalledWith("brightness", "1");
     expect(ImageEdit.editSelectIndex).not.toHaveBeenCalled();
@@ -507,18 +523,28 @@ describe("ImageEditPage darkroom studio, split 5..95 fix, inspector, and dialogs
     );
 
     // Sharpen & grayscale checkboxes
+    fireEvent.click(screen.getByLabelText("细节"));
     fireEvent.click(screen.getByLabelText("轻度锐化"));
     expect(ImageEdit.editSetField).toHaveBeenCalledWith("sharpen", "true");
 
     fireEvent.click(screen.getByLabelText("黑白灰度"));
     expect(ImageEdit.editSetField).toHaveBeenCalledWith("grayscale", "true");
 
-    // Format card directory controls
+    fireEvent.click(screen.getByLabelText("格式转换"));
+    fireEvent.click(screen.getByText("转PNG"));
+    expect(ImageEdit.editSetField).toHaveBeenCalledWith("format", "png");
+
+    // Selecting a path in the dialog must not update the editor until confirmed.
+    fireEvent.click(screen.getByLabelText("保存设置"));
     fireEvent.click(screen.getByRole("button", { name: "更改" }));
-    expect(ImageEdit.editPickOutDir).toHaveBeenCalledTimes(1);
+    expect(ImageEdit.editPickAssets).toHaveBeenCalledWith("directory");
+    expect(ImageEdit.editSetSave).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole("button", { name: "打开" }));
-    expect(ImageEdit.editOpenOutDir).toHaveBeenCalledTimes(1);
+    expect(Core.openPath).toHaveBeenCalledWith("/tmp/out");
+    act(() => {
+      dispatchTopEscape();
+    });
 
     // Keyboard shortcuts: 'c' toggles compare, 'ArrowDown' selects next filmstrip image
     fireEvent.keyDown(window, { key: "c" });
@@ -647,16 +673,19 @@ describe("ImageEditPage darkroom studio, split 5..95 fix, inspector, and dialogs
     renderImageEditPage();
 
     // Toolbar displays picked export scope
-    expect(screen.getByText("仅导出已选 1 张")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "批量导出 (1)" })).toBeInTheDocument();
+    expect(screen.getByText(/仅导出已选 1 张/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "保存所选 1" })).toBeInTheDocument();
 
     const filmstrip = screen.getByTestId("edit-files");
     expect(within(filmstrip).getByTestId("edit-file-item-0")).toBeInTheDocument();
     expect(within(filmstrip).getByTestId("edit-file-item-1")).toBeInTheDocument();
     expect(within(filmstrip).getByTestId("edit-file-item-2")).toBeInTheDocument();
-    expect(within(within(filmstrip).getByTestId("edit-file-item-1")).getByText("独立")).toBeInTheDocument();
+    expect(
+      within(within(filmstrip).getByTestId("edit-file-item-1")).getByText("独立"),
+    ).toBeInTheDocument();
 
     // Filename search & #N index lookup
+    fireEvent.click(within(filmstrip).getByLabelText("筛选与多选"));
     const searchInput = within(filmstrip).getByLabelText("筛选文件名");
     fireEvent.change(searchInput, { target: { value: "detail" } });
     expect(within(filmstrip).queryByTestId("edit-file-item-0")).not.toBeInTheDocument();
@@ -719,6 +748,21 @@ describe("ImageEditPage darkroom studio, split 5..95 fix, inspector, and dialogs
     expect(within(filmstrip).getByTestId("edit-filmstrip-list")).toBeInTheDocument();
   });
 
+  it("keeps the restored grid filter through loading and clears it when the queue empties", () => {
+    window.history.replaceState(null, "", "#tulai?batchView=grid&batchStatus=ok&batchCategory=invalid");
+    useAppStore.setState({ imageEdit: null });
+    renderImageEditPage();
+    expect(window.location.hash).not.toContain("invalid");
+    act(() => useAppStore.setState({ imageEdit: makeImageEditState() }));
+    const grid = screen.getByTestId("edit-batch-grid");
+    expect(within(grid).getByTestId("edit-grid-item-1")).toBeInTheDocument();
+    expect(within(grid).queryByTestId("edit-grid-item-0")).not.toBeInTheDocument();
+
+    act(() => useAppStore.setState({ imageEdit: makeImageEditState({ files: [] }) }));
+    expect(window.location.hash).toBe("");
+    expect(screen.queryByTestId("edit-batch-grid")).not.toBeInTheDocument();
+  });
+
   it("toggles Contact Sheet batch grid, syncs filters, handles multi-select, double-click inspect, and keyboard shortcuts", () => {
     useAppStore.setState({
       imageEdit: makeImageEditState({
@@ -770,7 +814,7 @@ describe("ImageEditPage darkroom studio, split 5..95 fix, inspector, and dialogs
 
     // Stage context pill shortcuts: pick & next image
     const contextPill = screen.getByTestId("edit-stage-context-pill");
-    expect(contextPill).toHaveTextContent("#1/3");
+    expect(contextPill).toHaveTextContent("1/3");
     expect(contextPill).toHaveTextContent("hero.png");
     fireEvent.click(screen.getByTestId("edit-stage-pick-btn"));
     expect(ImageEdit.editTogglePick).toHaveBeenCalledWith(0, false, true);
@@ -784,6 +828,7 @@ describe("ImageEditPage darkroom studio, split 5..95 fix, inspector, and dialogs
     expect(ImageEdit.editSelectIndex).toHaveBeenCalledWith(1);
 
     // Switch to Contact Sheet via toolbar toggle
+    fireEvent.click(screen.getByLabelText("筛选与多选"));
     fireEvent.click(screen.getByTestId("edit-mode-grid"));
     const batchGrid = screen.getByTestId("edit-batch-grid");
     expect(batchGrid).toBeInTheDocument();
@@ -808,7 +853,9 @@ describe("ImageEditPage darkroom studio, split 5..95 fix, inspector, and dialogs
 
     // Clearing via search clear button also stays synchronized
     fireEvent.change(gridSearch, { target: { value: "hero" } });
-    expect((within(screen.getByTestId("edit-files")).getByLabelText("筛选文件名") as HTMLInputElement).value).toBe("hero");
+    expect(
+      (within(screen.getByTestId("edit-files")).getByLabelText("筛选文件名") as HTMLInputElement).value,
+    ).toBe("hero");
     fireEvent.click(within(batchGrid).getByLabelText("清空批览搜索"));
     expect(within(batchGrid).getByTestId("edit-grid-item-1")).toBeInTheDocument();
 
@@ -852,6 +899,7 @@ describe("ImageEditPage darkroom studio, split 5..95 fix, inspector, and dialogs
     expect(screen.getByTestId("edit-canvas")).toBeInTheDocument();
 
     // Quick grid button inside darkroom toolbar also switches to grid
+    fireEvent.click(screen.getByTestId("edit-zoom-label"));
     fireEvent.click(screen.getByTestId("edit-canvas-grid-btn"));
     expect(screen.getByTestId("edit-batch-grid")).toBeInTheDocument();
 
@@ -869,10 +917,11 @@ describe("ImageEditPage darkroom studio, split 5..95 fix, inspector, and dialogs
       });
     });
     expect(screen.getByTestId("edit-stage-empty")).toBeInTheDocument();
-    expect(screen.getByTestId("edit-mode-grid")).toBeDisabled();
+    expect(screen.queryByTestId("edit-mode-grid")).not.toBeInTheDocument();
+    expect(screen.getByTestId("batch-save")).toBeDisabled();
   });
 
-  it("wires inspector quick-recipe strip, crop sync, 2x2 tone double-click reset, and result pick-failed", () => {
+  it("wires inspector recipes, crop sync, grouped tone double-click reset, and result pick-failed", () => {
     useAppStore.setState({
       imageEdit: makeImageEditState({
         pickedCount: 1,
@@ -880,6 +929,7 @@ describe("ImageEditPage darkroom studio, split 5..95 fix, inspector, and dialogs
         uniformCrop: false,
         mode: "crop",
         cropRatio: "1:1",
+        cropBox: { x: 0, y: 0, w: 800, h: 800 },
         brightness: 25,
         contrast: -15,
         saturation: 10,
@@ -917,25 +967,21 @@ describe("ImageEditPage darkroom studio, split 5..95 fix, inspector, and dialogs
 
     const inspector = screen.getByTestId("edit-inspector");
 
-    // Batch bar scope & quick recipe strip
-    const batchBar = within(inspector).getByTestId("edit-inspector-batch-bar");
-    expect(within(batchBar).getByText("已多选 1 张")).toBeInTheDocument();
-    fireEvent.click(within(batchBar).getByRole("button", { name: "清空选区" }));
+    fireEvent.click(screen.getByRole("button", {name: /仅导出已选 1 张.*取消选择/}));
     expect(ImageEdit.editClearPicks).toHaveBeenCalledTimes(1);
-
-    fireEvent.click(within(batchBar).getByRole("button", { name: "电商主图" }));
+    fireEvent.click(within(inspector).getByLabelText("配方"));
+    fireEvent.click(within(inspector).getByRole("button", { name: "电商主图" }));
     expect(ImageEdit.editApplyRecipe).toHaveBeenCalledWith(0);
-
-    fireEvent.click(within(batchBar).getByRole("button", { name: "配方管理" }));
+    fireEvent.click(screen.getByRole("button", { name: "存为配方" }));
     expect(ImageEdit.editSetField).toHaveBeenCalledWith("recipeOpen", "true");
 
-    // Save custom ratio button
-    fireEvent.click(within(inspector).getByRole("button", { name: "存为常用" }));
+    fireEvent.click(within(inspector).getByLabelText("裁剪/旋转/改尺寸"));
+    fireEvent.click(within(inspector).getByRole("button", { name: "存为我的比例" }));
     expect(ImageEdit.editSaveMyRatio).toHaveBeenCalledTimes(1);
 
     // Per-image crop sync controls
     const syncBox = within(inspector).getByTestId("edit-crop-sync-box");
-    expect(within(syncBox).getByText("自定义裁剪 1 张")).toBeInTheDocument();
+    expect(within(syncBox).getByText("单图裁剪 1 张")).toBeInTheDocument();
 
     fireEvent.click(within(syncBox).getByRole("button", { name: "同步到已选" }));
     expect(ImageEdit.editSyncCropTo).toHaveBeenCalledWith("picked");
@@ -943,23 +989,23 @@ describe("ImageEditPage darkroom studio, split 5..95 fix, inspector, and dialogs
     fireEvent.click(within(syncBox).getByRole("button", { name: "同步到全部" }));
     expect(ImageEdit.editSyncCropTo).toHaveBeenCalledWith("all");
 
-    fireEvent.click(within(syncBox).getByRole("button", { name: "恢复统一裁剪" }));
+    fireEvent.click(within(syncBox).getByTitle("恢复统一裁剪"));
     expect(ImageEdit.editClearCustomCrops).toHaveBeenCalledWith("all");
 
-    // 2x2 tone grid double-click label resets single adjust field to 0
-    const adjustCard = within(inspector).getByTestId("edit-card-adjust");
-    expect(within(adjustCard).getByText("+25")).toBeInTheDocument();
-    expect(within(adjustCard).getByText("-15")).toBeInTheDocument();
-    expect(within(adjustCard).getByText("+10")).toBeInTheDocument();
-    expect(within(adjustCard).getByText("3.0")).toBeInTheDocument();
-
-    fireEvent.doubleClick(within(adjustCard).getByText("亮度"));
+    // Sliders retain their own reset while switching between adjustment groups.
+    fireEvent.click(within(inspector).getByLabelText("光效"));
+    expect(within(inspector).getByLabelText("亮度数值")).toHaveValue("25");
+    expect(within(inspector).getByLabelText("对比度数值")).toHaveValue("-15");
+    fireEvent.doubleClick(within(inspector).getByText("亮度"));
     expect(ImageEdit.editSetField).toHaveBeenCalledWith("brightness", "0");
-    expect(within(adjustCard).getByText("0")).toBeInTheDocument();
-
-    fireEvent.doubleClick(within(adjustCard).getByText("模糊"));
+    expect(within(inspector).getByLabelText("亮度数值")).toHaveValue("0");
+    fireEvent.click(within(inspector).getByLabelText("色彩"));
+    expect(within(inspector).getByLabelText("饱和度数值")).toHaveValue("10");
+    fireEvent.click(within(inspector).getByLabelText("细节"));
+    expect(within(inspector).getByLabelText("模糊数值")).toHaveValue("3");
+    fireEvent.doubleClick(within(inspector).getByText("模糊"));
     expect(ImageEdit.editSetField).toHaveBeenCalledWith("blur", "0");
-    expect(within(adjustCard).getByText("0.0")).toBeInTheDocument();
+    expect(within(inspector).getByLabelText("模糊数值")).toHaveValue("0");
 
     // ResultDialog "选中失败图片" picks failed files & closes dialog
     act(() => {
@@ -991,7 +1037,7 @@ describe("ImageEditPage darkroom studio, split 5..95 fix, inspector, and dialogs
 
     try {
       vi.mocked(ImageEdit.editRunBatch).mockRejectedValueOnce(new Error("mygo: runtime not found"));
-      vi.mocked(ImageEdit.editOpenOutDir).mockRejectedValueOnce(new Error("mygo: runtime not found"));
+      vi.mocked(Core.openPath).mockRejectedValueOnce(new Error("mygo: runtime not found"));
       vi.mocked(ImageEdit.editSetField).mockRejectedValue(new Error("mygo: runtime not found"));
 
       useAppStore.setState({
@@ -1003,8 +1049,12 @@ describe("ImageEditPage darkroom studio, split 5..95 fix, inspector, and dialogs
 
       renderImageEditPage();
 
-      fireEvent.click(screen.getByRole("button", { name: "批量导出 (2)" }));
+      fireEvent.click(screen.getByRole("button", { name: "保存全部" }));
+      fireEvent.click(screen.getByLabelText("保存设置"));
       fireEvent.click(screen.getByRole("button", { name: "打开" }));
+      act(() => {
+        dispatchTopEscape();
+      });
       fireEvent.pointerDown(screen.getByTestId("edit-split-handle"), {
         button: 0,
         clientX: 360,
@@ -1187,6 +1237,249 @@ describe("ImageEditPage darkroom studio, split 5..95 fix, inspector, and dialogs
     // Now visible image atomically swaps to v=2
     expect(screen.getByTestId("edit-stage-preview-img").getAttribute("src")).toBe(
       "tulaimedia://localhost/edit/preview?v=2",
+    );
+  });
+});
+
+describe("批处理工具与输出范围", () => {
+  function mountBatch(changes: Partial<ImageEditStateDTO> = {}) {
+    const snapshot = makeImageEditState(changes);
+    useAppStore.setState({ imageEdit: snapshot });
+    vi.mocked(ImageEdit.editSetTools).mockImplementation(async (tools) => {
+      useAppStore.setState((state) => ({ imageEdit: { ...state.imageEdit!, tools, canUndo: true } }));
+    });
+    renderImageEditPage();
+    return snapshot;
+  }
+
+  it("shows the photo tools without promotions and groups photo and commerce actions separately", () => {
+    mountBatch();
+    for (const name of ["全部", "配方", "调整", "添加", "文件处理", "滤镜调色", "人像美容"]) {
+      expect(within(screen.getByLabelText("批处理分类")).getByText(name)).toBeVisible();
+    }
+    const page = screen.getByTestId("imageedit-page");
+    expect(page.querySelectorAll(".batch-card")).toHaveLength(20);
+    expect(page).toHaveTextContent("图来批处理");
+    expect(page).not.toHaveTextContent(/美图|充值|低至|购买|会员|广告|元\/豆/);
+    fireEvent.click(screen.getByText("电商改图"));
+    for (const name of ["二创改图", "商品套图", "爆款图复刻"]) {
+      fireEvent.click(within(screen.getByLabelText("电商改图分类")).getByText(name));
+      expect(screen.getByRole("heading", { name })).toBeVisible();
+    }
+    expect(ImageEdit.editGenerate).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("batch-save")).toBeNull();
+  });
+
+  it("persists layer parameters, a selected background and filter through the shared draft", async () => {
+    mountBatch({ hasSelection: false });
+    fireEvent.click(screen.getByLabelText("抠图换背景"));
+    await act(async () => {
+      fireEvent.click(screen.getByText("展台"));
+    });
+    expect(ImageEdit.editSetTools).toHaveBeenLastCalledWith(
+      expect.objectContaining({ background: "preset", backdrop: "podium" }),
+      "",
+    );
+    fireEvent.click(screen.getByLabelText("加水印"));
+    fireEvent.click(screen.getByText("全屏水印"));
+    await act(async () => {
+      fireEvent.click(screen.getByText("仅供预览"));
+    });
+    const layers = expect.arrayContaining([
+      expect.objectContaining({ kind: "watermark", text: "仅供预览", tile: true }),
+    ]);
+    expect(ImageEdit.editSetTools).toHaveBeenLastCalledWith(
+      expect.objectContaining({ backdrop: "podium", layers }),
+      "",
+    );
+    fireEvent.click(screen.getByLabelText("滤镜"));
+    expect(screen.getAllByText("黑白色")[0].querySelector("span")?.style.backgroundImage).toContain(
+      "/edit/filters?v=0",
+    );
+    await act(async () => {
+      fireEvent.click(screen.getByText("黑白色"));
+    });
+    expect(ImageEdit.editSetTools).toHaveBeenLastCalledWith(
+      expect.objectContaining({ filter: "黑白色", strength: 100, layers }),
+      "",
+    );
+    fireEvent.click(screen.getByText(/已选功能/));
+    fireEvent.click(screen.getByLabelText("移除滤镜"));
+    expect(ImageEdit.editResetFeature).toHaveBeenCalledWith("filter");
+  });
+
+  it("commits a normalized manual erasure and a zero-padded filename sequence", async () => {
+    mountBatch();
+    fireEvent.click(screen.getByLabelText("AI消除"));
+    fireEvent.click(screen.getByText("手动"));
+    const stage = screen.getByTestId("batch-artwork");
+    await act(async () => {
+      fireEvent.pointerDown(stage, { button: 0, pointerId: 21, clientX: 360, clientY: 260 });
+      fireEvent.pointerMove(stage, { pointerId: 21, clientX: 180, clientY: 130 });
+      fireEvent.pointerUp(stage, { pointerId: 21, clientX: 180, clientY: 130 });
+    });
+    expect(ImageEdit.editSetTools).toHaveBeenLastCalledWith(
+      expect.objectContaining({ erase: [{ x: 0.25, y: 0.25, w: 0.25, h: 0.25 }] }),
+      "",
+    );
+    fireEvent.click(screen.getByLabelText("重命名"));
+    fireEvent.change(screen.getByLabelText("名称前缀"), { target: { value: "产品-" } });
+    fireEvent.change(screen.getByLabelText("起始序列号"), { target: { value: "008" } });
+    await act(async () => {
+      fireEvent.click(screen.getByText("确认"));
+    });
+    expect(ImageEdit.editSetTools).toHaveBeenLastCalledWith(
+      expect.objectContaining({ prefix: "产品-", start: 8, digits: 3, rename: true }),
+      "",
+    );
+    fireEvent.click(screen.getByLabelText("图片压缩"));
+    fireEvent.change(screen.getByLabelText("压缩目标"), { target: { value: "150" } });
+    await act(async () => {
+      fireEvent.click(screen.getByText("确认"));
+    });
+    expect(ImageEdit.editSetTools).toHaveBeenLastCalledWith(
+      expect.objectContaining({ rename: true, compress: "limit", targetKb: 150 }),
+      "",
+    );
+  });
+
+  it("keeps undo, redo and save ordered behind a pending change", async () => {
+    mountBatch({ canUndo: true, canRedo: true });
+    let resolve!: () => void;
+    vi.mocked(ImageEdit.editSetTools).mockImplementationOnce(
+      () =>
+        new Promise<void>((ok) => {
+          resolve = ok;
+        }),
+    );
+    fireEvent.click(screen.getByLabelText("AI变清晰"));
+    fireEvent.click(screen.getByText("高清"));
+    fireEvent.click(screen.getByTestId("batch-undo"));
+    expect(ImageEdit.editHistory).not.toHaveBeenCalled();
+    await act(async () => resolve());
+    expect(ImageEdit.editHistory).toHaveBeenCalledWith(false);
+    fireEvent.click(screen.getByTestId("batch-redo"));
+    expect(ImageEdit.editHistory).toHaveBeenLastCalledWith(true);
+    fireEvent.click(screen.getByLabelText("保存设置"));
+    fireEvent.click(screen.getByLabelText("在原文件夹保存副本"));
+    fireEvent.click(screen.getByLabelText("新建子文件夹保存"));
+    await act(async () => {
+      fireEvent.click(screen.getByText("确认并保存"));
+    });
+    expect(ImageEdit.editSetSave).toHaveBeenCalledWith(
+      { mode: "copy", subfolder: true },
+      "/tmp/out",
+      "_edited",
+    );
+    expect(ImageEdit.editRunBatch).toHaveBeenCalledTimes(1);
+  });
+
+  it("matches measured layer bounds, scales and rotates handles, and ignores invalid release coordinates", async () => {
+    mountBatch({
+      layerAspects: [2.5],
+      tools: {
+        autoErase: [],
+        erase: [],
+        tuning: {},
+        layers: [{ kind: "text", text: "商品图", x: 0.5, y: 0.5, size: 40, opacity: 100, angle: 0 }],
+      },
+      srcW: 720,
+      srcH: 520,
+      outW: 720,
+      outH: 520,
+    });
+    fireEvent.click(screen.getByLabelText("加文字"));
+    const frame = screen.getByLabelText("移动图层 1");
+    expect(frame.style.aspectRatio).toBe("2.5");
+    const stage = screen.getByTestId("batch-artwork");
+    async function drag(
+      from: HTMLElement,
+      x: number,
+      y: number,
+      x2: number,
+      y2: number,
+      invalid = false,
+    ) {
+      await act(async () => {
+        fireEvent.pointerDown(from, { button: 0, pointerId: 12, clientX: x, clientY: y });
+        fireEvent.pointerMove(stage, { pointerId: 12, clientX: x2, clientY: y2 });
+        fireEvent.pointerUp(stage, {
+          pointerId: 12,
+          clientX: invalid ? -1 : x2,
+          clientY: invalid ? -1 : y2,
+        });
+      });
+    }
+    const layer = () => vi.mocked(ImageEdit.editSetTools).mock.lastCall![0].layers[0];
+    await drag(screen.getByTitle("拖动缩放"), 460, 300, 510, 320);
+    expect(layer().size).toBe(60);
+    await drag(screen.getByTitle("拖动旋转"), 460, 260, 360, 360);
+    expect(layer().angle).toBe(90);
+    await drag(frame, 360, 260, 180, 390, true);
+    expect(layer()).toMatchObject({ x: 0.25, y: 0.75, angle: 90, size: 60 });
+    fireEvent.keyDown(frame, { key: "ArrowRight" });
+    expect(ImageEdit.editSelectIndex).not.toHaveBeenCalled();
+    expect(layer().x).toBeCloseTo(0.255);
+  });
+
+  it("keeps the background reference local until the user explicitly requests provider processing", async () => {
+    mountBatch({
+      tools: {
+        background: "image",
+        backdrop: "/tmp/mine.png",
+        autoErase: [],
+        erase: [],
+        tuning: {},
+        layers: [],
+      },
+    });
+    fireEvent.click(screen.getByLabelText("抠图换背景"));
+    fireEvent.click(screen.getByText("用图来 AI 处理…"));
+    expect(screen.getByText(/所选背景图/)).toBeVisible();
+    expect(ImageEdit.editGenerate).not.toHaveBeenCalled();
+    await act(async () => {
+      fireEvent.click(screen.getByText("确认生成"));
+    });
+    expect(ImageEdit.editGenerate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        mode: "retouch",
+        reference: "/tmp/mine.png",
+        products: [{ images: ["/tmp/hero.png"], name: "抠图换背景" }],
+      }),
+    );
+  });
+
+  it("never starts a provider from imports or previews and groups product views by folder", async () => {
+    mountBatch();
+    const files = ["a/1", "a/2", "b/3"].map((n) => ({
+      path: "/tmp/" + n + ".png",
+      folder: "/tmp/" + n[0],
+      name: n + ".png",
+      fileUrl: "",
+    }));
+    vi.mocked(ImageEdit.editPickAssets).mockResolvedValueOnce(files);
+    fireEvent.click(screen.getByText("电商改图"));
+    fireEvent.click(screen.getByText("商品套图"));
+    await act(async () => {
+      fireEvent.click(screen.getByText("批量打开文件夹"));
+    });
+    expect(ImageEdit.editPickAssets).toHaveBeenCalledWith("folders");
+    expect(screen.getByRole("heading", {name: /商品套图.*2 组/})).toBeVisible();
+    expect(ImageEdit.editGenerate).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText("基础编辑"));
+    fireEvent.click(screen.getByText("电商改图"));
+    await act(async () => {
+      fireEvent.click(screen.getByText("生成 6 次"));
+    });
+    expect(ImageEdit.editGenerate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        mode: "set",
+        count: 3,
+        products: [
+          { name: "a", images: [files[0].path, files[1].path] },
+          { name: "b", images: [files[2].path] },
+        ],
+      }),
     );
   });
 });

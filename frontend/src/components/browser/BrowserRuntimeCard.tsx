@@ -1,4 +1,3 @@
-import { PageToolbar } from "@/components/primitives";
 import { Button, Icon, IconButton, Tooltip } from "@/components/ui";
 import type { SharedExitHintDTO } from "@/mygo";
 
@@ -13,42 +12,39 @@ export function BrowserRuntimeCard({
   missingHint?: string;
   onOpenBrowserSettings: () => void;
 }) {
-  if (ready && !missingHint) return null;
-
   return (
-    <PageToolbar
-      left={
-        <div className="flex flex-wrap items-center gap-2">
-          {!ready ? (
-            <div
-              data-testid="pool-runtime-notice"
-              className="inline-flex h-7 items-center gap-1.5 rounded-[10px] border border-[var(--status-warn-border)] bg-[var(--status-warn-bg)] px-2.5 text-[11px] font-medium text-status-warn"
-            >
-              <Icon name="alert-triangle" size={12} className="shrink-0" />
-              <span>{busy ? "内置浏览器下载中..." : "尚未安装内置浏览器"}</span>
-              <button
-                type="button"
-                data-testid="browser-go-settings-btn"
-                onClick={onOpenBrowserSettings}
-                className="cursor-pointer font-semibold underline underline-offset-2 hover:opacity-80"
-              >
-                {busy ? "查看进度" : "前往设置安装"}
-              </button>
-            </div>
-          ) : null}
-
-          {missingHint ? (
-            <div
-              data-testid="browser-missing-hint"
-              className="inline-flex h-7 items-center gap-1.5 rounded-[10px] border border-[var(--status-warn-border)] bg-[var(--status-warn-bg)] px-2.5 text-[11px] font-medium text-status-warn"
-            >
-              <Icon name="info" size={12} className="shrink-0" />
-              <span>{missingHint}</span>
-            </div>
-          ) : null}
+    <div
+      role="status"
+      className="flex flex-wrap items-center gap-2 rounded-[10px] bg-[var(--status-warn-bg)] px-3 py-1"
+    >
+      {!ready ? (
+        <div
+          data-testid="pool-runtime-notice"
+          className="inline-flex min-h-7 items-center gap-1.5 text-xs font-medium text-status-warn"
+        >
+          <Icon name="alert-triangle" size={12} className="shrink-0" />
+          <span>{busy ? "正在下载内置浏览器…" : "尚未安装内置浏览器"}</span>
+          <button
+            type="button"
+            data-testid="browser-go-settings-btn"
+            onClick={onOpenBrowserSettings}
+            className="cursor-pointer font-semibold underline underline-offset-2 hover:opacity-80"
+          >
+            {busy ? "查看进度" : "前往设置安装"}
+          </button>
         </div>
-      }
-    />
+      ) : null}
+
+      {missingHint ? (
+        <div
+          data-testid="browser-missing-hint"
+          className="inline-flex min-h-7 items-center gap-1.5 text-xs font-medium text-status-warn"
+        >
+          <Icon name="info" size={12} className="shrink-0" />
+          <span>{missingHint}</span>
+        </div>
+      ) : null}
+    </div>
   );
 }
 
@@ -66,7 +62,7 @@ export function BrowserSharedExitHintBar({
   return (
     <div
       data-testid="browser-shared-exit-hint"
-      className="animate-tulai-banner-in flex flex-wrap items-center justify-between gap-2 border-t border-[var(--status-warn-border)]/70 bg-[var(--status-warn-bg)]/65 px-3.5 py-1.5"
+      className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--status-warn-border)]/70 bg-[var(--status-warn-bg)]/65 px-3.5 py-1.5"
     >
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         {hints.map((hint) => (

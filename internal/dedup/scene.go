@@ -4,7 +4,6 @@ import (
 	"image"
 	"math"
 	"math/bits"
-	"math/cmplx"
 	"math/rand/v2"
 	"sort"
 	"sync"
@@ -43,6 +42,7 @@ const sceneThumbSide = 32
 // 缩略图只剩大块明暗构图，用找到的对齐关系叠上去一比就露馅。
 type sceneSig struct {
 	feats []sceneFeature
+	descs [][4]uint64
 	thumb *image.Gray
 }
 
@@ -98,19 +98,51 @@ func sceneFeatures(img image.Image) *sceneSig {
 		area += float64(lw * lh)
 	}
 	var out []sceneFeature
-	for _, g := range levels {
-		gw, gh := g.Rect.Dx(), g.Rect.Dy()
-		quota := int(sceneMaxPoints * float64(gw*gh) / area)
-		sx, sy := float64(w)/float64(gw), float64(h)/float64(gh)
-		integral := integralGray(g)
-		for _, c := range harrisCorners(g, quota) {
-			f := sceneFeature{x: float64(c.X) * sx / long, y: float64(c.Y) * sy / long}
-			f.desc = brief(integral, gw+1, c.X, c.Y)
-			f.rgb = meanAround(base, int(float64(c.X)*sx), int(float64(c.Y)*sy), int(math.Round(4*sx)))
-			out = append(out, f)
+	if len(levels) >= 2 {
+		levelFeats := make([][]sceneFeature, len(levels))
+		var wg sync.WaitGroup
+		wg.Add(len(levels))
+		for li, g := range levels {
+			go func(li int, g *image.Gray) {
+				defer wg.Done()
+				gw, gh := g.Rect.Dx(), g.Rect.Dy()
+				quota := int(sceneMaxPoints * float64(gw*gh) / area)
+				sx, sy := float64(w)/float64(gw), float64(h)/float64(gh)
+				integral := integralGray(g)
+				corners := harrisCorners(g, quota)
+				fs := make([]sceneFeature, 0, len(corners))
+				for _, c := range corners {
+					f := sceneFeature{x: float64(c.X) * sx / long, y: float64(c.Y) * sy / long}
+					f.desc = brief(integral, gw+1, c.X, c.Y)
+					f.rgb = meanAround(base, int(float64(c.X)*sx), int(float64(c.Y)*sy), int(math.Round(4*sx)))
+					fs = append(fs, f)
+				}
+				levelFeats[li] = fs
+			}(li, g)
+		}
+		wg.Wait()
+		for _, fs := range levelFeats {
+			out = append(out, fs...)
+		}
+	} else {
+		for _, g := range levels {
+			gw, gh := g.Rect.Dx(), g.Rect.Dy()
+			quota := int(sceneMaxPoints * float64(gw*gh) / area)
+			sx, sy := float64(w)/float64(gw), float64(h)/float64(gh)
+			integral := integralGray(g)
+			for _, c := range harrisCorners(g, quota) {
+				f := sceneFeature{x: float64(c.X) * sx / long, y: float64(c.Y) * sy / long}
+				f.desc = brief(integral, gw+1, c.X, c.Y)
+				f.rgb = meanAround(base, int(float64(c.X)*sx), int(float64(c.Y)*sy), int(math.Round(4*sx)))
+				out = append(out, f)
+			}
 		}
 	}
-	return &sceneSig{feats: out, thumb: thumb}
+	descs := make([][4]uint64, len(out))
+	for i := range out {
+		descs[i] = out[i].desc
+	}
+	return &sceneSig{feats: out, descs: descs, thumb: thumb}
 }
 
 // harrisCorners 在一层灰度图上找最强的 quota 个角点（5×5 窗口的 Harris 响应，5×5 内取极大值）。
@@ -119,38 +151,52 @@ func harrisCorners(g *image.Gray, quota int) []image.Point {
 	if quota <= 0 || w <= 2*sceneMargin || h <= 2*sceneMargin {
 		return nil
 	}
-	xx := make([]float64, w*h)
-	yy := make([]float64, w*h)
-	xy := make([]float64, w*h)
-	px := func(x, y int) float64 { return float64(g.Pix[y*g.Stride+x]) }
+	n := w * h
+	xx := make([]float32, n)
+	yy := make([]float32, n)
+	xy := make([]float32, n)
+	tmp := make([]float32, n)
+	stride := g.Stride
+	pix := g.Pix
 	for y := 1; y < h-1; y++ {
+		r0 := (y - 1) * stride
+		r1 := y * stride
+		r2 := (y + 1) * stride
+		outRow := y * w
 		for x := 1; x < w-1; x++ {
-			ix := px(x+1, y-1) + 2*px(x+1, y) + px(x+1, y+1) - px(x-1, y-1) - 2*px(x-1, y) - px(x-1, y+1)
-			iy := px(x-1, y+1) + 2*px(x, y+1) + px(x+1, y+1) - px(x-1, y-1) - 2*px(x, y-1) - px(x+1, y-1)
-			i := y*w + x
+			ix := float32(int32(pix[r0+x+1])+2*int32(pix[r1+x+1])+int32(pix[r2+x+1]) - int32(pix[r0+x-1]) - 2*int32(pix[r1+x-1]) - int32(pix[r2+x-1]))
+			iy := float32(int32(pix[r2+x-1])+2*int32(pix[r2+x])+int32(pix[r2+x+1]) - int32(pix[r0+x-1]) - 2*int32(pix[r0+x]) - int32(pix[r0+x+1]))
+			i := outRow + x
 			xx[i], yy[i], xy[i] = ix*ix, iy*iy, ix*iy
 		}
 	}
-	xx, yy, xy = boxBlur(xx, w, h, 2), boxBlur(yy, w, h, 2), boxBlur(xy, w, h, 2)
-	resp := make([]float64, w*h)
-	peak := 0.0
+	boxBlur2InPlace(xx, tmp, w, h)
+	boxBlur2InPlace(yy, tmp, w, h)
+	boxBlur2InPlace(xy, tmp, w, h)
+	resp := tmp // reuse tmp buffer
+	var peak float32
 	for i := range resp {
 		tr := xx[i] + yy[i]
-		resp[i] = xx[i]*yy[i] - xy[i]*xy[i] - 0.04*tr*tr
-		peak = max(peak, resp[i])
+		r := xx[i]*yy[i] - xy[i]*xy[i] - 0.04*tr*tr
+		resp[i] = r
+		if r > peak {
+			peak = r
+		}
 	}
 	if peak <= 0 {
 		return nil
 	}
+	thresh := peak * float32(sceneMinRel)
 	type corner struct {
 		p image.Point
-		r float64
+		r float32
 	}
 	var cs []corner
 	for y := sceneMargin; y < h-sceneMargin; y++ {
+		row := y * w
 		for x := sceneMargin; x < w-sceneMargin; x++ {
-			r := resp[y*w+x]
-			if r < peak*sceneMinRel || !localMax(resp, w, x, y, r) {
+			r := resp[row+x]
+			if r < thresh || !localMax32(resp, w, x, y, r) {
 				continue
 			}
 			cs = append(cs, corner{image.Pt(x, y), r})
@@ -164,10 +210,11 @@ func harrisCorners(g *image.Gray, quota int) []image.Point {
 	return out
 }
 
-func localMax(resp []float64, w, x, y int, r float64) bool {
+func localMax32(resp []float32, w, x, y int, r float32) bool {
 	for dy := -2; dy <= 2; dy++ {
+		row := (y + dy) * w
 		for dx := -2; dx <= 2; dx++ {
-			if (dx != 0 || dy != 0) && resp[(y+dy)*w+x+dx] >= r {
+			if (dx != 0 || dy != 0) && resp[row+x+dx] >= r {
 				return false
 			}
 		}
@@ -175,30 +222,64 @@ func localMax(resp []float64, w, x, y int, r float64) bool {
 	return true
 }
 
-// boxBlur 是半径 r 的方框求和（先横后竖），边上按已有像素算。
-func boxBlur(src []float64, w, h, r int) []float64 {
-	tmp := make([]float64, len(src))
+// boxBlur2InPlace computes a radius-2 box sum into src reusing tmp (zero allocations).
+func boxBlur2InPlace(src, tmp []float32, w, h int) {
+	if w <= 5 || h <= 5 {
+		copy(tmp, src)
+		for y := 0; y < h; y++ {
+			for x := 0; x < w; x++ {
+				var s float32
+				for k := max(0, x-2); k <= min(w-1, x+2); k++ {
+					s += src[y*w+k]
+				}
+				tmp[y*w+x] = s
+			}
+		}
+		for y := 0; y < h; y++ {
+			for x := 0; x < w; x++ {
+				var s float32
+				for k := max(0, y-2); k <= min(h-1, y+2); k++ {
+					s += tmp[k*w+x]
+				}
+				src[y*w+x] = s
+			}
+		}
+		return
+	}
 	for y := 0; y < h; y++ {
 		row := src[y*w : (y+1)*w]
-		for x := 0; x < w; x++ {
-			var s float64
-			for k := max(0, x-r); k <= min(w-1, x+r); k++ {
-				s += row[k]
-			}
-			tmp[y*w+x] = s
+		trow := tmp[y*w : (y+1)*w]
+		trow[0] = row[0] + row[1] + row[2]
+		trow[1] = row[0] + row[1] + row[2] + row[3]
+		for x := 2; x < w-2; x++ {
+			trow[x] = row[x-2] + row[x-1] + row[x] + row[x+1] + row[x+2]
 		}
+		trow[w-2] = row[w-4] + row[w-3] + row[w-2] + row[w-1]
+		trow[w-1] = row[w-3] + row[w-2] + row[w-1]
 	}
-	out := make([]float64, len(src))
 	for y := 0; y < h; y++ {
-		for x := 0; x < w; x++ {
-			var s float64
-			for k := max(0, y-r); k <= min(h-1, y+r); k++ {
-				s += tmp[k*w+x]
+		y0 := max(0, y-2)
+		y1 := min(h-1, y+2)
+		oRow := src[y*w : (y+1)*w]
+		if y1-y0 == 4 {
+			r0 := tmp[(y-2)*w:]
+			r1 := tmp[(y-1)*w:]
+			r2 := tmp[y*w:]
+			r3 := tmp[(y+1)*w:]
+			r4 := tmp[(y+2)*w:]
+			for x := 0; x < w; x++ {
+				oRow[x] = r0[x] + r1[x] + r2[x] + r3[x] + r4[x]
 			}
-			out[y*w+x] = s
+		} else {
+			clear(oRow)
+			for k := y0; k <= y1; k++ {
+				rk := tmp[k*w:]
+				for x := 0; x < w; x++ {
+					oRow[x] += rk[x]
+				}
+			}
 		}
 	}
-	return out
 }
 
 // integralGray 是灰度积分图，宽高各多一格，BRIEF 用它取 5×5 方块的和。
@@ -282,56 +363,95 @@ func sceneScore(a, b *sceneSig) sceneResult {
 		return sceneResult{}
 	}
 	fa, fb := a.feats, b.feats
+	da, db := a.descs, b.descs
 	type pair struct{ i, j int }
-	var pairs []pair
-	for i := range fa {
-		best, second, bj := 257, 257, -1
-		for j := range fb {
-			d := hamming256(fa[i].desc, fb[j].desc)
-			if d < best {
-				second, best, bj = best, d, j
-			} else if d < second {
-				second = d
+	pairs := make([]pair, 0, min(len(fa), len(fb)))
+	for i := range da {
+		a0, a1, a2, a3 := da[i][0], da[i][1], da[i][2], da[i][3]
+		// best <= 64 and best < 0.8*second => second only matters up to 81.
+		best, second, bj := 65, 81, -1
+		for j := range db {
+			dj := db[j]
+			d := bits.OnesCount64(a0^dj[0]) + bits.OnesCount64(a1^dj[1]) + bits.OnesCount64(a2^dj[2]) + bits.OnesCount64(a3^dj[3])
+			if d < second {
+				if d < best {
+					second, best, bj = best, d, j
+				} else {
+					second = d
+				}
 			}
 		}
-		if best <= sceneMaxDesc && float64(best) < sceneRatio*float64(second) {
+		if bj >= 0 && best <= sceneMaxDesc && float64(best) < sceneRatio*float64(second) {
 			pairs = append(pairs, pair{i, bj})
 		}
 	}
-	if len(pairs) < sceneMinInliers {
+	np := len(pairs)
+	if np < sceneMinInliers {
 		return sceneResult{}
 	}
-	za := func(p pair) complex128 { return complex(fa[p.i].x, fa[p.i].y) }
-	zb := func(p pair) complex128 { return complex(fb[p.j].x, fb[p.j].y) }
+	ax := make([]float64, np)
+	ay := make([]float64, np)
+	bx := make([]float64, np)
+	by := make([]float64, np)
+	for k, p := range pairs {
+		ax[k], ay[k] = fa[p.i].x, fa[p.i].y
+		bx[k], by[k] = fb[p.j].x, fb[p.j].y
+	}
+	const minDzSq = 0.05 * 0.05
+	const minScaleSq = sceneMinScale * sceneMinScale
+	const maxScaleSq = sceneMaxScale * sceneMaxScale
+	const tolSq = sceneTol * sceneTol
+	tanMaxTurn := math.Tan(sceneMaxTurn)
+
 	// 固定种子：同样的两张图每次给出同样的结论。
 	rng := rand.New(rand.NewPCG(uint64(len(fa)), uint64(len(fb))))
-	var best []pair
-	var bestS, bestT complex128
+	bestCount := 0
+	var bestSR, bestSI, bestTR, bestTI float64
 	for it := 0; it < sceneIters; it++ {
-		p, q := pairs[rng.IntN(len(pairs))], pairs[rng.IntN(len(pairs))]
-		dz := za(p) - za(q)
-		if cmplx.Abs(dz) < 0.05 {
+		p := rng.IntN(np)
+		q := rng.IntN(np)
+		dzr := ax[p] - ax[q]
+		dzi := ay[p] - ay[q]
+		dzSq := dzr*dzr + dzi*dzi
+		if dzSq < minDzSq {
 			continue
 		}
-		// 两点定一个相似变换 z' = s·z + t：s 管缩放和旋转，t 管平移。
-		s := (zb(p) - zb(q)) / dz
-		if r := cmplx.Abs(s); r < sceneMinScale || r > sceneMaxScale || math.Abs(cmplx.Phase(s)) > sceneMaxTurn {
+		// (bpr - bqr + i*(bpi - bqi)) / (dzr + i*dzi)
+		dwr := bx[p] - bx[q]
+		dwi := by[p] - by[q]
+		invDzSq := 1.0 / dzSq
+		sr := (dwr*dzr + dwi*dzi) * invDzSq
+		si := (dwi*dzr - dwr*dzi) * invDzSq
+		sSq := sr*sr + si*si
+		if sSq < minScaleSq || sSq > maxScaleSq || sr <= 0 || math.Abs(si) > sr*tanMaxTurn {
 			continue
 		}
-		t := zb(p) - s*za(p)
-		var in []pair
-		for _, m := range pairs {
-			if cmplx.Abs(s*za(m)+t-zb(m)) <= sceneTol {
-				in = append(in, m)
+		tr := bx[p] - (sr*ax[p] - si*ay[p])
+		ti := by[p] - (sr*ay[p] + si*ax[p])
+		cnt := 0
+		for m := 0; m < np; m++ {
+			ex := (sr*ax[m] - si*ay[m] + tr) - bx[m]
+			ey := (sr*ay[m] + si*ax[m] + ti) - by[m]
+			if ex*ex+ey*ey <= tolSq {
+				cnt++
 			}
 		}
-		if len(in) > len(best) {
-			best, bestS, bestT = in, s, t
+		if cnt > bestCount {
+			bestCount = cnt
+			bestSR, bestSI, bestTR, bestTI = sr, si, tr, ti
 		}
 	}
-	res := sceneResult{inliers: len(best)}
+	res := sceneResult{inliers: bestCount}
 	if res.inliers < sceneMinInliers {
 		return res
+	}
+	best := make([]pair, 0, bestCount)
+	for m := 0; m < np; m++ {
+		ex := (bestSR*ax[m] - bestSI*ay[m] + bestTR) - bx[m]
+		ey := (bestSR*ay[m] + bestSI*ax[m] + bestTI) - by[m]
+		if ex*ex+ey*ey <= tolSq {
+			best = append(best, pairs[m])
+		}
 	}
 	ca := make([]uint8, 0, 3*len(best))
 	cb := make([]uint8, 0, 3*len(best))
@@ -340,7 +460,7 @@ func sceneScore(a, b *sceneSig) sceneResult {
 		cb = append(cb, fb[m.j].rgb[:]...)
 	}
 	res.colorOff = colorDiffCount(ca, cb)
-	res.corr = thumbCorr(a.thumb, b.thumb, bestS, bestT)
+	res.corr = thumbCorr(a.thumb, b.thumb, complex(bestSR, bestSI), complex(bestTR, bestTI))
 	aw, ah := float64(a.thumb.Rect.Dx()), float64(a.thumb.Rect.Dy())
 	la := max(aw, ah)
 	var cells [9]int

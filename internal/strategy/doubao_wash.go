@@ -309,8 +309,9 @@ func resolveDoubaoWash(s *cdp.Session, names []string, visible []Result) ([]Resu
 		const map = window.TULAIDoubaoSourceMap, names = %s, images = %s;
 		const diagnostic = {};
 		const here = () => location.origin + location.pathname.replace(/\/$/, '');
-		const read = url => images?.length ? map.resolveFromConversation(url, names, images, diagnostic)
-			: map.recoverFromConversation(url, names);
+		const submitted = turn.sentAttachments;
+		const read = url => images?.length ? map.resolveFromConversation(url, names, images, diagnostic, submitted)
+			: map.recoverFromConversation(url, names, submitted);
 		let url = here(), found = await read(url);
 		const current = here();
 		if (url !== current && /^\/chat\/local_\d+$/.test(new URL(url).pathname) &&
@@ -319,13 +320,23 @@ func resolveDoubaoWash(s *cdp.Session, names []string, visible []Result) ([]Resu
 			found = await read(url);
 		}
 		if (here() !== url || turn !== window.__tulaiDoubaoTurn || !window.__tulaiCurrentDoubaoTurn?.()) return {reason:'turn'};
-		return { ...found, reason:diagnostic.reason };
+		if (submitted !== turn.sentAttachments) return {reason:'unstable'};
+		// 会话记录缺失时，只接受同一轮已结束的发送流与全部页面图卡一一对应。
+		// 不用流式快照推断缺图，也不覆盖原对话中存在的冲突。
+		if (!found && diagnostic.noHistory && submitted && turn.creations && turn.anchorConfirmed &&
+			!turn.pending && images?.length === names.length) {
+			found = map.resolveFromSSE({attachments:submitted, creations:turn.creations}, names, images);
+		}
+		return { ...found, reason:diagnostic.reason, batch:diagnostic.batch };
 	})()`, extbundle.DoubaoSourceMapJS(), expected, candidates))
 	var matched struct {
 		Images  []Result `json:"images"`
 		Indices []int    `json:"indices"`
 		Review  bool     `json:"review"`
 		Reason  string   `json:"reason"`
+		Batch   *struct {
+			Lists, Matches, Sent, Count, Named, URIs int
+		} `json:"batch"`
 	}
 	if err := s.Ctx().Err(); err != nil {
 		return nil, err
@@ -338,7 +349,11 @@ func resolveDoubaoWash(s *cdp.Session, names []string, visible []Result) ([]Resu
 	if !parsed || len(matched.Images) == 0 ||
 		len(matched.Images) != len(matched.Indices) || len(matched.Images) < len(visible) || len(matched.Images) > len(names) {
 		if len(visible) > 0 {
-			logging.Log.Debugf("豆包源图核对：本批 %d 张，页面 %d 张，%s", len(names), len(visible), washMappingReason(matched.Reason))
+			reason := washMappingReason(matched.Reason)
+			if b := matched.Batch; b != nil {
+				reason += fmt.Sprintf("（发送关联 %d，消息列表 %d，候选批次 %d，附件 %d，同名 %d，独立引用 %d）", b.Sent, b.Lists, b.Matches, b.Count, b.Named, b.URIs)
+			}
+			logging.Log.Debugf("豆包源图核对：本批 %d 张，页面 %d 张，%s", len(names), len(visible), reason)
 		}
 		return visible, unresolved
 	}
@@ -377,6 +392,8 @@ func washMappingReason(reason string) string {
 		return "未读到对话记录"
 	case "batch":
 		return "无法唯一确认本批附件"
+	case "submission":
+		return "发送的附件名或引用与本批不一致"
 	case "images":
 		return "结果地址无效、重复或与原图不一致"
 	case "references":

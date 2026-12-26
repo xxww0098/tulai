@@ -22,7 +22,6 @@ export interface ProgressProps {
   tone?: ProgressTone;
   size?: "xs" | "sm" | "md";
   indeterminate?: boolean;
-  active?: boolean;
   className?: string;
   "aria-label"?: string;
   "data-testid"?: string;
@@ -34,7 +33,6 @@ export function Progress({
   tone = "accent",
   size = "sm",
   indeterminate = false,
-  active = false,
   className,
   "aria-label": ariaLabel,
   "data-testid": testId,
@@ -71,14 +69,7 @@ export function Progress({
             TONE_CLASSES[tone],
           )}
           style={{ width: `${pct}%` }}
-        >
-          {active && pct > 0 && pct < 100 ? (
-            <span
-              aria-hidden="true"
-              className="tulai-progress-shimmer pointer-events-none absolute inset-y-0 left-0 w-1/2"
-            />
-          ) : null}
-        </div>
+        />
       )}
     </div>
   );

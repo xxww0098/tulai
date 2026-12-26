@@ -645,11 +645,10 @@ func (e *Engine) dropSessions(id int64) {
 	if e == nil || id <= 0 {
 		return
 	}
-	suffix := fmt.Sprintf(":%d", id)
 	var closing []interface{ Close() }
 	e.mu.Lock()
 	for key, sess := range e.sessions {
-		if strings.HasSuffix(key, suffix) && sess != nil {
+		if key.browserID == id && sess != nil {
 			closing = append(closing, sess)
 			delete(e.sessions, key)
 		}

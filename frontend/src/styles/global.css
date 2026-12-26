@@ -16,7 +16,8 @@
     font-family:
       -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC",
       "Microsoft YaHei UI", "Segoe UI", system-ui, sans-serif;
-    font-size: 13px;
+    /* Keep Tailwind’s rem scale at 16px (text-xs = 12px, gap-3 = 12px). */
+    font-size: 16px;
     line-height: 1.45;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
@@ -28,9 +29,9 @@
   }
 
   body {
+    font-size: 13px;
     background-color: var(--bg-paper);
     color: var(--text-ink);
-    transition: background-color 480ms ease, color 480ms ease;
     user-select: none;
     -webkit-user-select: none;
   }
@@ -82,6 +83,46 @@
 .app-drag-region [role="checkbox"] {
   --app-region: no-drag;
   -webkit-app-region: no-drag;
+}
+
+/* MyGo reports overlays in CSS pixels. A standard Windows frame places
+   caption controls outside the WebView and needs no reserved space. */
+:root {
+  --app-controls-left: var(--mygo-titlebar-inset-left, 0px);
+  --app-controls-right: var(--mygo-titlebar-inset-right, 0px);
+  --app-controls-bottom: var(--mygo-titlebar-controls-bottom, 0px);
+}
+
+:root[data-os="darwin"] {
+  --app-controls-left: max(80px, var(--mygo-titlebar-inset-left, 0px));
+  --app-controls-bottom: max(28px, var(--mygo-titlebar-controls-bottom, 0px));
+}
+
+.app-rail-inset {
+  height: min(var(--app-controls-left), calc(var(--app-controls-bottom) + 4px));
+}
+
+main {
+  --app-rail-width: 160px;
+}
+
+main[data-folded] {
+  --app-rail-width: 52px;
+}
+
+/* Start the toolbar beyond the folded rail's traffic light overhang.
+   The parent contributes another 12px of space at each edge. */
+.app-rail-overhang,
+.app-floating-toolbar {
+  margin-left: max(0px, var(--app-controls-left) - var(--app-rail-width));
+}
+
+.app-floating-toolbar {
+  margin-right: var(--app-controls-right);
+}
+
+.app-dialog {
+  max-height: calc(100vh - max(24px, 2 * var(--app-controls-bottom)));
 }
 
 /* Subtle Bento surface elevation */
@@ -174,17 +215,6 @@
   }
 }
 
-@keyframes tulai-card-in {
-  from {
-    opacity: 0;
-    transform: translateY(-4px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
 @keyframes tulai-preview-in-right {
   from {
     opacity: 0;
@@ -240,117 +270,12 @@
   }
 }
 
-@keyframes tulai-page-in {
-  from {
-    opacity: 0.72;
-    transform: translateY(4px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-@keyframes tulai-panel-in {
-  from {
-    opacity: 0.55;
-    transform: translateY(3px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-@keyframes tulai-drawer-right {
-  from {
-    opacity: 0.65;
-    transform: translateX(10px);
-  }
-  to {
-    opacity: 1;
-    transform: translateX(0);
-  }
-}
-
-@keyframes tulai-banner-in {
-  from {
-    opacity: 0;
-    transform: translateY(-4px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-@keyframes tulai-indicator-in {
-  from {
-    opacity: 0;
-    transform: scaleY(0.35);
-  }
-  to {
-    opacity: 1;
-    transform: scaleY(1);
-  }
-}
-
-@keyframes tulai-stagger-item {
-  from {
-    opacity: 0;
-    transform: translateY(4px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-@keyframes tulai-live-ring {
-  0% {
-    transform: scale(1);
-    opacity: 0.65;
-  }
-  75%,
-  100% {
-    transform: scale(2.2);
-    opacity: 0;
-  }
-}
-
-@keyframes tulai-sheen-window {
-  0% {
-    transform: translate3d(calc(var(--sheen-window, 96px) * -1), 0, 0);
-  }
-  100% {
-    transform: translate3d(var(--sheen-travel, 336px), 0, 0);
-  }
-}
-
-@keyframes tulai-sheen-counter {
-  0% {
-    transform: translate3d(var(--sheen-window, 96px), 0, 0);
-  }
-  100% {
-    transform: translate3d(calc(var(--sheen-travel, 336px) * -1), 0, 0);
-  }
-}
-
 @keyframes tulai-progress-indeterminate {
   0% {
     transform: translate3d(-110%, 0, 0);
   }
   100% {
     transform: translate3d(280%, 0, 0);
-  }
-}
-
-@keyframes tulai-progress-shimmer {
-  0% {
-    transform: translate3d(-120%, 0, 0);
-  }
-  100% {
-    transform: translate3d(260%, 0, 0);
   }
 }
 
@@ -364,14 +289,6 @@
 
 .animate-tulai-label-out {
   animation: tulai-fade-out 60ms cubic-bezier(0.4, 0, 1, 1) forwards;
-}
-
-.animate-tulai-card-in {
-  animation: tulai-card-in 200ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
-}
-
-.animate-tulai-card-out {
-  animation: tulai-fade-out 120ms cubic-bezier(0.4, 0, 1, 1) forwards;
 }
 
 .animate-tulai-preview-in-right {
@@ -403,94 +320,9 @@
   animation: tulai-toast-in 180ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-.animate-tulai-page-in {
-  animation: tulai-page-in 160ms cubic-bezier(0.16, 1, 0.3, 1);
-}
-
-.animate-tulai-panel-in {
-  animation: tulai-panel-in 160ms cubic-bezier(0.16, 1, 0.3, 1);
-}
-
-.animate-tulai-drawer-right {
-  animation: tulai-drawer-right 200ms cubic-bezier(0.16, 1, 0.3, 1);
-}
-
-.animate-tulai-banner-in {
-  animation: tulai-banner-in 160ms cubic-bezier(0.16, 1, 0.3, 1);
-}
-
-.animate-tulai-indicator-in {
-  animation: tulai-indicator-in 150ms cubic-bezier(0.16, 1, 0.3, 1);
-  transform-origin: center;
-}
-
-.animate-tulai-stagger-item {
-  animation: tulai-stagger-item 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
-}
-
-.animate-tulai-live-ring {
-  animation: tulai-live-ring 1.8s cubic-bezier(0, 0, 0.2, 1) infinite;
-}
-
-.tulai-collapse {
-  display: grid;
-  grid-template-rows: 0fr;
-  opacity: 0;
-  transition:
-    grid-template-rows 200ms cubic-bezier(0.16, 1, 0.3, 1),
-    opacity 150ms ease;
-}
-
-.tulai-collapse[data-open="true"] {
-  grid-template-rows: 1fr;
-  opacity: 1;
-}
-
-.tulai-collapse-inner {
-  min-height: 0;
-  overflow: hidden;
-}
-
-.tulai-sheen-window {
-  will-change: transform;
-  animation: tulai-sheen-window 1.7s linear infinite;
-}
-
-.tulai-sheen-counter {
-  will-change: transform;
-  animation: tulai-sheen-counter 1.7s linear infinite;
-}
-
 .tulai-progress-indeterminate {
   will-change: transform;
   animation: tulai-progress-indeterminate 1.35s cubic-bezier(0.4, 0, 0.2, 1) infinite;
-}
-
-.tulai-progress-shimmer {
-  will-change: transform;
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    rgba(255, 255, 255, 0.38) 50%,
-    transparent 100%
-  );
-  animation: tulai-progress-shimmer 1.5s linear infinite;
-}
-
-.dark .tulai-progress-shimmer {
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    rgba(255, 255, 255, 0.28) 50%,
-    transparent 100%
-  );
-}
-
-/* Keep hover-only row affordances reachable on touch devices */
-@media (hover: none) {
-  .touch-visible {
-    opacity: 1 !important;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -499,57 +331,14 @@
   *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
+    animation-delay: 0ms !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
-  }
-
-  .animate-tulai-label-in,
-  .animate-tulai-card-in,
-  .animate-tulai-preview-in-right,
-  .animate-tulai-preview-in-left,
-  .animate-tulai-swap-fade,
-  .animate-tulai-fade,
-  .animate-tulai-page-in,
-  .animate-tulai-panel-in,
-  .animate-tulai-drawer-right,
-  .animate-tulai-banner-in,
-  .animate-tulai-indicator-in,
-  .animate-tulai-stagger-item,
-  .animate-tulai-dialog,
-  .animate-tulai-scale-in,
-  .animate-tulai-drawer,
-  .animate-tulai-toast {
-    animation-name: tulai-fade-in !important;
-    animation-duration: 120ms !important;
-    animation-delay: 0ms !important;
-  }
-
-  .animate-tulai-label-out {
-    animation-name: tulai-fade-out !important;
-    animation-duration: 60ms !important;
-  }
-
-  .animate-tulai-card-out {
-    animation-name: tulai-fade-out !important;
-    animation-duration: 120ms !important;
-  }
-
-  .animate-tulai-preview-out {
-    animation-name: tulai-fade-out !important;
-    animation-duration: 140ms !important;
-  }
-
-  .tulai-collapse {
-    transition: opacity 120ms ease !important;
   }
 
   .tulai-progress-indeterminate {
     animation: none !important;
     transform: translate3d(82%, 0, 0) !important;
     opacity: 0.72;
-  }
-
-  .tulai-progress-shimmer {
-    display: none !important;
   }
 }

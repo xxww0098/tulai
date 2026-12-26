@@ -1,5 +1,6 @@
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
+import { DeleteAccountDialog } from "@/components/browser/DeleteAccountDialog";
 import { AccountListFrame } from "@/components/primitives";
 import { Button } from "@/components/ui";
 import {
@@ -10,19 +11,19 @@ import {
   summarizeDoubaoPool,
 } from "@/lib/accountQuota";
 import { cn } from "@/lib/cn";
-import { Settings, fireIpc } from "@/lib/ipc";
+import { Browser, Settings, fireIpc } from "@/lib/ipc";
 import { MAX_CONCURRENCY_MAX, MIN_CONCURRENCY_MAX } from "@/lib/providerCatalog.generated";
-import { getProviderMeta, resolveWorkbenchPlatform } from "@/lib/providers";
+import { getProviderMark, getProviderMeta, resolveWorkbenchPlatform } from "@/lib/providers";
 import {
   TAB_BROWSER,
   goTab,
   useAppStore,
   useWorkbench,
+  type AccountLaneDTO,
   type WorkbenchStateDTO,
 } from "@/store";
 import {
   AccountLaneRow,
-  CollapsedLanePill,
   LANE_COLUMNS_HEADER_HEIGHT,
   LANE_GRID_COLS,
   LANE_ROW_ERR_HEIGHT,
@@ -32,6 +33,7 @@ import {
 import { AccountPoolHeader } from "./AccountPoolHeader";
 
 export function AccountLanes({ wb: propWb }: { wb?: WorkbenchStateDTO } = {}) {
+  const [deleteTarget, setDeleteTarget] = useState<AccountLaneDTO | null>(null);
   const storeWb = useWorkbench();
   const wb = propWb ?? storeWb;
   const listScrollRef = useRef<HTMLDivElement | null>(null);
@@ -43,17 +45,15 @@ export function AccountLanes({ wb: propWb }: { wb?: WorkbenchStateDTO } = {}) {
   const disabledCount = platformLanes.length - enabledCount;
   const busyCount = platformLanes.filter((l) => !l.disabled && l.state === "出图中").length;
   const verifyCount = platformLanes.filter((l) => l.state === "验证码").length;
-  const readyCount = platformLanes.filter((l) => l.state === "空闲").length;
+  const readyCount = platformLanes.filter((l) => !l.disabled && l.state === "空闲").length;
   const collapsed = Boolean(wb?.laneCollapsed);
-  const inlineCollapsedPills =
-    collapsed && platformLanes.length > 0 && platformLanes.length <= 4;
 
   const isDoubaoPlatform = platform === "豆包";
   const isQwenPlatform = platform === "千问";
   const isGeminiPlatform = platform === "Gemini";
   const isJimengPlatform = platform === "即梦";
-  const isSyncingPlatformStatus = platformLanes.some(
-    (l) => Boolean(l.pending && l.pendingOp === "syncing_status"),
+  const isSyncingPlatformStatus = platformLanes.some((l) =>
+    Boolean(l.pending && l.pendingOp === "syncing_status"),
   );
   const doubaoSummary = isDoubaoPlatform ? summarizeDoubaoPool(platformLanes) : null;
   const rowBaseHeight =
@@ -121,9 +121,7 @@ export function AccountLanes({ wb: propWb }: { wb?: WorkbenchStateDTO } = {}) {
   });
 
   const handleToggleConcurrency = (checked: boolean) => {
-    useAppStore.setState((cur) =>
-      updateProviderConcurrencyInStore(cur, { concurrencyAuto: checked }),
-    );
+    useAppStore.setState((cur) => updateProviderConcurrencyInStore(cur, { concurrencyAuto: checked }));
     fireIpc(() =>
       Settings.setProviderSetting(providerMeta.id, "concurrencyAuto", checked ? "true" : "false"),
     );
@@ -132,21 +130,14 @@ export function AccountLanes({ wb: propWb }: { wb?: WorkbenchStateDTO } = {}) {
   const handleSetConcurrencyMax = (nextRaw: number) => {
     const next = Math.min(MAX_CONCURRENCY_MAX, Math.max(MIN_CONCURRENCY_MAX, nextRaw));
     if (next === concurrencyMax) return;
-    useAppStore.setState((cur) =>
-      updateProviderConcurrencyInStore(cur, { concurrencyMax: next }),
-    );
+    useAppStore.setState((cur) => updateProviderConcurrencyInStore(cur, { concurrencyMax: next }));
     fireIpc(() => Settings.setProviderSetting(providerMeta.id, "concurrencyMax", String(next)));
   };
 
-  const summaryText = (() => {
-    const total = platformLanes.length;
-    if (total === 0) return "暂无账号";
-    const parts = [`已启用 ${enabledCount} / ${total}`];
-    if (busyCount > 0) parts.push(`出图中 ${busyCount}`);
-    if (verifyCount > 0) parts.push(`待验证 ${verifyCount}`);
-    parts.push(`就绪 ${readyCount}`);
-    return parts.join(" · ");
-  })();
+  const summary = [`已启用 ${enabledCount} / ${platformLanes.length}`];
+  if (busyCount) summary.push(`出图中 ${busyCount}`);
+  if (verifyCount) summary.push(`待验证 ${verifyCount}`);
+  summary.push(`就绪 ${readyCount}`);
 
   return (
     <div className="shrink-0">
@@ -154,45 +145,41 @@ export function AccountLanes({ wb: propWb }: { wb?: WorkbenchStateDTO } = {}) {
         data-testid="lane-table"
         className="bento-shadow overflow-hidden rounded-[16px] border border-hairline bg-card"
       >
-        <AccountPoolHeader
-          platform={platform}
-          platformLanes={platformLanes}
-          enabledCount={enabledCount}
-          disabledCount={disabledCount}
-          summaryText={summaryText}
-          collapsed={collapsed}
-          inlineCollapsedPills={inlineCollapsedPills}
-          running={Boolean(wb.running)}
-          isSyncingPlatformStatus={isSyncingPlatformStatus}
-          concurrencyAuto={concurrencyAuto}
-          concurrencyMax={concurrencyMax}
-          onToggleConcurrency={handleToggleConcurrency}
-          onSetConcurrencyMax={handleSetConcurrencyMax}
-        />
+        {platformLanes.length > 0 && (
+          <AccountPoolHeader
+            platform={platform}
+            platformLanes={platformLanes}
+            enabledCount={enabledCount}
+            disabledCount={disabledCount}
+            summary={summary}
+            collapsed={collapsed}
+            running={Boolean(wb.running)}
+            isSyncingPlatformStatus={isSyncingPlatformStatus}
+            concurrencyAuto={concurrencyAuto}
+            concurrencyMax={concurrencyMax}
+            onToggleConcurrency={handleToggleConcurrency}
+            onSetConcurrencyMax={handleSetConcurrencyMax}
+          />
+        )}
 
         {/* Empty State */}
-        {!collapsed && platformLanes.length === 0 ? (
-          <div className="animate-tulai-banner-in flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5">
-            <span className="flex-1 text-xs text-muted">
-              {`当前「${platform}」暂无可用账号，请前往账号池新建并登录`}
-            </span>
+        {platformLanes.length === 0 ? (
+          <div className="app-drag-region flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5">
+            <img
+              data-testid="lane-platform-icon"
+              src={getProviderMark(platform)}
+              alt=""
+              className="size-4 object-contain"
+            />
+            <span className="flex-1 text-xs text-muted">{`添加并登录${platform}账号后即可出图`}</span>
             <Button
               data-testid="lanes-go-pool-btn"
+              className="app-no-drag"
               text="前往账号池添加"
               size="small"
-              icon="users"
-              variant="primary"
+              variant="outline"
               onClick={() => void goTab(TAB_BROWSER)}
             />
-          </div>
-        ) : null}
-
-        {/* Collapsed Pills (> 4 accounts) */}
-        {collapsed && platformLanes.length > 4 ? (
-          <div className="animate-tulai-banner-in flex flex-wrap gap-1.5 px-3.5 py-2.5">
-            {platformLanes.map((lane) => (
-              <CollapsedLanePill key={lane.id} lane={lane} />
-            ))}
           </div>
         ) : null}
 
@@ -202,15 +189,16 @@ export function AccountLanes({ wb: propWb }: { wb?: WorkbenchStateDTO } = {}) {
             ref={listScrollRef}
             data-testid="wb-account-list"
             style={{
-              maxHeight: 176 + LANE_COLUMNS_HEADER_HEIGHT,
+              // Keep room for the preview in short windows, including the Windows client area.
+              maxHeight: `calc(${LANE_COLUMNS_HEADER_HEIGHT}px + min(176px, var(--lane-rows, 4) * ${rowBaseHeight}px))`,
               height: renderVirtualized ? listHeight + LANE_COLUMNS_HEADER_HEIGHT : undefined,
             }}
-            className="animate-tulai-banner-in @container min-h-0 overflow-y-auto"
+            className="@container min-h-0 overflow-y-auto [@media(max-height:660px)]:[--lane-rows:2]"
           >
             <div
               data-testid="lane-columns-header"
               className={cn(
-                "sticky top-0 z-10 hidden border-b border-divider bg-card-header px-3.5 py-1.5 text-[11px] font-medium text-subtle select-none",
+                "sticky top-0 z-10 hidden border-b border-divider bg-card-header px-3 py-1.5 text-[11px] font-medium text-subtle select-none",
                 LANE_GRID_COLS,
               )}
             >
@@ -220,10 +208,7 @@ export function AccountLanes({ wb: propWb }: { wb?: WorkbenchStateDTO } = {}) {
               <span className="text-right">操作</span>
             </div>
             {renderVirtualized ? (
-              <div
-                className="relative w-full"
-                style={{ height: `${virtualizer.getTotalSize()}px` }}
-              >
+              <div className="relative w-full" style={{ height: `${virtualizer.getTotalSize()}px` }}>
                 {virtualItems.map((vRow) => {
                   const lane = platformLanes[vRow.index];
                   if (!lane) return null;
@@ -242,6 +227,7 @@ export function AccountLanes({ wb: propWb }: { wb?: WorkbenchStateDTO } = {}) {
                     >
                       <AccountLaneRow
                         lane={lane}
+                        onDelete={setDeleteTarget}
                         running={Boolean(wb.running)}
                         isLast={vRow.index === platformLanes.length - 1}
                       />
@@ -255,6 +241,7 @@ export function AccountLanes({ wb: propWb }: { wb?: WorkbenchStateDTO } = {}) {
                   <AccountLaneRow
                     key={lane.id}
                     lane={lane}
+                    onDelete={setDeleteTarget}
                     running={Boolean(wb.running)}
                     isLast={idx === platformLanes.length - 1}
                   />
@@ -264,6 +251,16 @@ export function AccountLanes({ wb: propWb }: { wb?: WorkbenchStateDTO } = {}) {
           </div>
         ) : null}
       </AccountListFrame>
+      {deleteTarget && (
+        <DeleteAccountDialog
+          target={deleteTarget}
+          onClose={() => setDeleteTarget(null)}
+          onConfirm={() => {
+            setDeleteTarget(null);
+            if (!wb.running) fireIpc(() => Browser.browserRowAction(deleteTarget.id, "delete"));
+          }}
+        />
+      )}
     </div>
   );
 }

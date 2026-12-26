@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/xxww0098/tulai/internal/captcha"
+	"github.com/xxww0098/tulai/internal/cdp"
 	"github.com/xxww0098/tulai/internal/logging"
 	"github.com/xxww0098/tulai/internal/provider"
 	"github.com/xxww0098/tulai/internal/store"
@@ -25,6 +26,7 @@ const (
 	faultUncertain
 	faultReply
 	faultDegraded
+	faultWorkMode
 )
 
 var (
@@ -40,6 +42,9 @@ func classifyFault(err error) faultKind {
 	}
 	if errors.Is(err, strategy.ErrSubmissionUncertain) {
 		return faultUncertain
+	}
+	if errors.Is(err, cdp.ErrDoubaoWorkMode) {
+		return faultWorkMode
 	}
 	if errors.Is(err, strategy.ErrAccountImageDegraded) || degradedPattern.MatchString(err.Error()) {
 		return faultDegraded
@@ -77,6 +82,8 @@ func faultLabel(kind faultKind) string {
 		return "平台回复异常"
 	case faultDegraded:
 		return "生图能力受限"
+	case faultWorkMode:
+		return "豆包工作未找到生图入口"
 	default:
 		return "账号不可用"
 	}
@@ -89,6 +96,10 @@ func (e *Engine) noteFault(id int64, kind faultKind, err error, now time.Time) {
 	health := store.HealthCooling
 	var until int64
 	switch kind {
+	case faultWorkMode:
+		// 仅跳过当前运行。用户切换网页身份后，下次启动应重新检查。
+		e.workModeAccounts.Store(id, true)
+		return
 	case faultQuota:
 		health = store.HealthExhausted
 		until = nextLocalMidnight(now).Unix()

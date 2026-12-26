@@ -28,7 +28,6 @@ import {
   type DecodedImageRecord,
 } from "@/lib/dotmatrix/imageLoader";
 import { useShell } from "@/store";
-import { StatusSheenLine } from "./StatusSheenLine";
 
 export type DotMatrixBoxStatus = "loading" | "ready" | "error" | "paused";
 
@@ -40,7 +39,7 @@ export interface DotMatrixImageBoxProps {
   status?: DotMatrixBoxStatus;
   /** Optional custom status line copy override (e.g., "需要人工验证"). */
   statusText?: string;
-  /** Show the moving-sheen status line directly above the image box. */
+  /** Show the status line directly above the image box. */
   showStatusLine?: boolean | "overlay";
   statusLineSize?: "sm" | "lg";
   /** Error message displayed when status === "error" or decode fails. */
@@ -374,16 +373,6 @@ export function DotMatrixImageBox({
     return "正在生成初稿…";
   })();
 
-  const statusTone = isError
-    ? "danger"
-    : statusText === "需要人工验证"
-      ? "warn"
-      : isPaused
-        ? "paused"
-        : isSettled || stageStep === "done"
-          ? "done"
-          : "default";
-
   // Show the canvas while loading, revealing, fast-fading, or frozen on error.
   // Once settled, stop drawing and present the native <img> (0 GPU work).
   const showCanvas = !isSettled;
@@ -444,12 +433,15 @@ export function DotMatrixImageBox({
           "mb-1.5 flex min-w-0 items-center justify-between gap-2",
           showStatusLine === "overlay" && "absolute inset-x-1 bottom-0 z-10 rounded bg-card/90 px-1",
         )}>
-          <StatusSheenLine
-            text={resolvedStatusLine}
-            active={!isError && !isPaused && !isSettled && stageStep !== "done"}
-            tone={statusTone}
-            size={statusLineSize}
-          />
+          <span
+            className={cn(
+              "truncate font-medium",
+              statusLineSize === "lg" ? "text-[20px]" : "text-xs",
+              isError ? "text-status-danger" : statusText === "需要人工验证" ? "text-status-warn" : isPaused ? "text-muted" : "text-ink",
+            )}
+          >
+            {resolvedStatusLine}
+          </span>
         </div>
       ) : null}
 
@@ -495,7 +487,7 @@ export function DotMatrixImageBox({
 
         {/* Error overlay on frozen dots: says what happened and offers retry (Section 1) */}
         {isError ? (
-          <div className="absolute inset-0 z-[2] flex flex-col items-center justify-center gap-2 bg-card/75 px-3 text-center backdrop-blur-[1px] dark:bg-media/78">
+          <div className="absolute inset-0 z-[2] flex flex-col items-center justify-center gap-2 bg-card/95 px-3 text-center dark:bg-media/95">
             <Icon name="alert-triangle" size={18} className="text-status-danger" />
             <span className="line-clamp-2 max-w-full select-text text-[11px] font-medium text-ink">
               {errorText || decodeErr || "生成失败"}

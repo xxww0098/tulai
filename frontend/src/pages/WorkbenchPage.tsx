@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { HoverPreviewTarget, clearHoverPreview } from "@/components/HoverPreview";
-import { BentoCard, OutlineBadge } from "@/components/primitives";
+import { BentoCard } from "@/components/primitives";
 import {
   Button,
   Checkbox,
@@ -21,6 +21,7 @@ import { AccountLanes } from "@/components/workbench/AccountLanes";
 import { LinePromptEditor } from "@/components/workbench/LinePromptEditor";
 import { ResultGrid } from "@/components/workbench/ResultGrid";
 import { WorkbenchDialogs } from "@/components/workbench/WorkbenchDialogs";
+import { WorkbenchPromptDialog } from "@/components/workbench/WorkbenchPromptDialog";
 import { toThumbUrl } from "@/lib/assets";
 import { cn } from "@/lib/cn";
 import { Prompts, Workbench, fireIpc, invokeIpc, useFileDrop } from "@/lib/ipc";
@@ -69,6 +70,7 @@ function buildFallbackWorkbench(shell: ShellStateDTO): WorkbenchStateDTO {
     promptChoice: "",
     promptOptions: [],
     promptTemplates: [],
+    promptIsDefault: mode === "wash" || mode === "fission",
     promptSuffix: "",
     useSuffix: false,
     washStyle: "",
@@ -153,32 +155,47 @@ const SOURCE_GRID_STYLE: CSSProperties = {
   gap: 6,
 };
 
-function WorkbenchSkeleton() {
+interface WorkbenchPageProps {
+  inlineControls?: { modes: ReactNode; platform: ReactNode };
+}
+
+function InlineModes({ inlineControls }: WorkbenchPageProps) {
+  return inlineControls ? (
+    <div className="app-no-drag app-rail-overhang shrink-0">{inlineControls.modes}</div>
+  ) : null;
+}
+
+function WorkbenchSkeleton({ inlineControls }: WorkbenchPageProps) {
   return (
     <div
       data-testid="wb-skeleton"
+      aria-busy="true"
       className="flex min-h-0 flex-1 gap-3 bg-paper px-3 pb-3"
     >
       <div className="flex h-full min-h-0 w-[26%] min-w-[284px] max-w-[356px] shrink-0 flex-col gap-3">
+        <InlineModes inlineControls={inlineControls} />
         <div className="flex min-h-0 flex-1 flex-col gap-3">
-          <div className="min-h-[188px] flex-1 animate-pulse rounded-[16px] border border-hairline bg-card p-3" />
-          <div className="h-[212px] shrink-0 animate-pulse rounded-[16px] border border-hairline bg-card p-3" />
+          <div className="flex h-[144px] shrink-0 justify-end rounded-[16px] border border-hairline bg-card p-3">
+            {inlineControls?.platform}
+          </div>
+          <div className="min-h-[212px] flex-1 rounded-[16px] border border-hairline bg-card p-3" />
         </div>
-        <div className="h-[56px] shrink-0 animate-pulse rounded-[16px] border border-hairline bg-card p-3" />
+        <div className="h-[56px] shrink-0 rounded-[16px] border border-hairline bg-card p-3" />
       </div>
       <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
-        <div className="h-[110px] animate-pulse rounded-[16px] border border-hairline bg-card p-3" />
-        <div className="min-h-0 flex-1 animate-pulse rounded-[16px] border border-hairline bg-card p-3" />
+        <div className="h-[110px] rounded-[16px] border border-hairline bg-card p-3" />
+        <div className="min-h-0 flex-1 rounded-[16px] border border-hairline bg-card p-3" />
       </div>
     </div>
   );
 }
 
-export function WorkbenchPage() {
+export function WorkbenchPage({ inlineControls }: WorkbenchPageProps) {
   const rawWb = useWorkbench();
   const loading = usePageLoading("workbench");
   const shell = useShell();
   const [promptResetTick, setPromptResetTick] = useState(0);
+  const [promptDialogOpen, setPromptDialogOpen] = useState(false);
 
   const wb = useMemo(
     () => rawWb ?? buildFallbackWorkbench(shell),
@@ -235,6 +252,26 @@ export function WorkbenchPage() {
     suffixDraft.flush();
   }, [promptDraft, suffixDraft]);
 
+  const flushPromptDraft = promptDraft.flush;
+  const closePromptDialog = useCallback(() => {
+    flushPromptDraft();
+    setPromptDialogOpen(false);
+  }, [flushPromptDraft]);
+
+  const lastScopeKeyRef = useRef(`${platform}:${mode}`);
+  const promptDialogOpenRef = useRef(promptDialogOpen);
+  promptDialogOpenRef.current = promptDialogOpen;
+  useEffect(() => {
+    const scopeKey = `${platform}:${mode}`;
+    if (lastScopeKeyRef.current !== scopeKey) {
+      lastScopeKeyRef.current = scopeKey;
+      if (promptDialogOpenRef.current) {
+        flushPromptDraft();
+        setPromptDialogOpen(false);
+      }
+    }
+  }, [platform, mode, flushPromptDraft]);
+
   const { isDragging } = useFileDrop({
     enabled: Boolean(!loading && !wb.running && !wb.workspaceReadError),
     onDrop: (paths) => {
@@ -269,6 +306,11 @@ export function WorkbenchPage() {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.isComposing || e.altKey || e.shiftKey) return;
       if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+        if (promptDialogOpen) {
+          e.preventDefault();
+          closePromptDialog();
+          return;
+        }
         if (!wb.running && wb.canStart) {
           e.preventDefault();
           fireIpc(() => start());
@@ -277,9 +319,19 @@ export function WorkbenchPage() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [rawWb, loading, wb, start]);
+  }, [rawWb, loading, wb, start, promptDialogOpen, closePromptDialog]);
 
   const hasActiveTemplate = Boolean(wb.promptChoice && wb.promptChoice !== "选择提示词");
+  const effectivePromptIsDefault = Boolean(
+    (isWash || (isFission && !wb.skipImages)) &&
+      !hasActiveTemplate &&
+      ((wb.promptIsDefault && !promptDraft.isDirty && promptDraft.value === (wb.prompts || "")) ||
+        !promptDraft.value.trim()),
+  );
+  const resetDefaultPrompt = useCallback(() => {
+    setPromptResetTick((t) => t + 1);
+    fireIpc(() => Workbench.applyWorkbenchPrompt("选择提示词"));
+  }, []);
   const templateMenuItems = useMemo<MenuActionItem[]>(() => {
     const structured = wb.promptTemplates ?? [];
     const templates: PromptOptionDTO[] =
@@ -301,7 +353,7 @@ export function WorkbenchPage() {
       ? "恢复默认洗图词"
       : isFission && !wb.skipImages
         ? "恢复默认裂变词"
-        : "自由输入（不套用模板）";
+        : "自由输入";
 
     const applyTemplate = (label: string) => {
       setPromptResetTick((t) => t + 1);
@@ -331,9 +383,15 @@ export function WorkbenchPage() {
       {
         id: "prompt-opt-reset",
         label: resetLabel,
-        icon: hasDefaultReset ? "rotate-ccw" : !hasActiveTemplate ? "check" : undefined,
+        icon: hasDefaultReset
+          ? effectivePromptIsDefault
+            ? "check"
+            : "rotate-ccw"
+          : !hasActiveTemplate
+            ? "check"
+            : undefined,
         shortcut: hasDefaultReset ? "默认词" : undefined,
-        onSelect: () => applyTemplate("选择提示词"),
+        onSelect: resetDefaultPrompt,
       },
       { type: "separator" },
     ];
@@ -366,7 +424,7 @@ export function WorkbenchPage() {
       { type: "separator" },
       {
         id: "prompt-manage-library",
-        label: templates.length > 0 ? "管理提示词模板..." : "前往提示词库新建...",
+        label: templates.length > 0 ? "管理提示词模板" : "新建提示词模板",
         icon: "book-open",
         onSelect: () => {
           void goTab(TAB_PROMPTS);
@@ -380,6 +438,8 @@ export function WorkbenchPage() {
     wb.promptChoice,
     wb.skipImages,
     hasActiveTemplate,
+    effectivePromptIsDefault,
+    resetDefaultPrompt,
     isWash,
     isFission,
   ]);
@@ -431,6 +491,19 @@ export function WorkbenchPage() {
     return wb.plannedTasks || 0;
   }, [isFreeImage, isFreeText, sourceCount, repeatCount, livePromptUnits, wb.structuredCount, wb.plannedTasks]);
 
+  const sourcesTitle = `${isFreeImage ? "参考图" : "参考素材"}${sourceCount ? ` (${sourceCount})` : ""}`;
+  // The controller owns canStart. Only describe missing inputs visible on this page.
+  let startHint: string | undefined;
+  if (!wb.running && !wb.canStart) {
+    if (isWash && !sourceCount) startHint = "请先添加要洗的图片";
+    else if (isWash && wb.washedCount >= sourceCount) startHint = "当前素材已全部洗完，请添加新图片";
+    else if (isFreeImage && !sourceCount) startHint = "请先添加参考图";
+    else if (isFission && !wb.skipImages && sourceCount !== 1) startHint = "请选择一张主图";
+    else if (isFission && wb.skipImages && !promptDraft.value.trim()) startHint = "请先输入裂变主题";
+    else if (isFreeText && !livePlannedTasks) startHint = "请先输入提示词";
+    else if (wb.planMissing?.includes(platform)) startHint = `请先在账号池添加${platform}账号`;
+  }
+
   const batchModeOptions = useMemo(
     () => [
       { value: "0", label: "文生图", icon: "file-text" },
@@ -438,18 +511,24 @@ export function WorkbenchPage() {
         value: "1",
         label: "图生图",
         icon: "images",
-        badge: sourceCount > 0 ? sourceCount : undefined,
+        badge: isFreeText && sourceCount > 0 ? sourceCount : undefined,
       },
     ],
-    [sourceCount],
+    [isFreeText, sourceCount],
   );
 
-  if (!rawWb && loading) return <WorkbenchSkeleton />;
+  if (!rawWb && loading) return <WorkbenchSkeleton inlineControls={inlineControls} />;
   if (wb.workspaceReadError) {
     return (
-      <BentoCard className="m-4">
-        <p role="alert">{wb.workspaceReadError}</p>
-      </BentoCard>
+      <div className="flex flex-col gap-3 px-3">
+        {inlineControls && (
+          <div className="app-rail-overhang app-no-drag flex items-center gap-3">
+            <div className="w-[284px]">{inlineControls.modes}</div>
+            {inlineControls.platform}
+          </div>
+        )}
+        <BentoCard><p role="alert">{wb.workspaceReadError}</p></BentoCard>
+      </div>
     );
   }
 
@@ -569,6 +648,65 @@ export function WorkbenchPage() {
 
   const hasUpperControls =
     isFree || isFission || washStyleList.length > 0 || Boolean(outputSizeSection);
+  const trimmedPrompt = promptDraft.value.trim();
+  const firstPromptLine = draftLines[0] ?? "";
+  let promptTriggerLabel: string;
+  let promptTriggerIsPlaceholder = false;
+  if (hasActiveTemplate) {
+    promptTriggerLabel = wb.promptChoice;
+  } else if (isWash) {
+    promptTriggerLabel =
+      effectivePromptIsDefault || !trimmedPrompt
+        ? "默认洗图词"
+        : firstPromptLine;
+  } else if (isFission && !wb.skipImages) {
+    promptTriggerLabel =
+      effectivePromptIsDefault || !trimmedPrompt
+        ? "默认裂变词"
+        : firstPromptLine;
+  } else if (isFission && wb.skipImages) {
+    if (trimmedPrompt) {
+      promptTriggerLabel =
+        draftLines.length > 1
+          ? `${draftLines.length} 行  ${firstPromptLine}`
+          : firstPromptLine;
+    } else {
+      promptTriggerLabel = "选择模板或输入提示词";
+      promptTriggerIsPlaceholder = true;
+    }
+  } else if (isFreeImage) {
+    if (trimmedPrompt) {
+      promptTriggerLabel =
+        imagePromptMode === "per_line"
+          ? `逐行（${livePromptUnits} 条）${firstPromptLine}`
+          : firstPromptLine;
+    } else if (wb.structuredCount > 0) {
+      promptTriggerLabel = `已启用结构化参数 (${wb.structuredCount})`;
+    } else {
+      promptTriggerLabel = "选择模板或留空";
+      promptTriggerIsPlaceholder = true;
+    }
+  } else if (livePromptUnits > 0) {
+    promptTriggerLabel = `自由输入（${livePromptUnits} 条）`;
+  } else {
+    promptTriggerLabel = "自由输入";
+    promptTriggerIsPlaceholder = true;
+  }
+
+  const promptPreviewTooltip = trimmedPrompt
+    ? trimmedPrompt.length > 160
+      ? `${trimmedPrompt.slice(0, 160)}…`
+      : trimmedPrompt
+    : isWash
+      ? "当前使用默认洗图词，点击「编辑」可查看或修改"
+      : isFission && !wb.skipImages
+        ? "当前使用默认裂变词，点击「编辑」可查看或修改"
+        : isFission && wb.skipImages
+          ? `尚未填写裂变主题，点击「编辑」输入主题或 ${fissionCount} 行方向`
+          : isFreeImage
+            ? "未填写提示词（留空则按参考图直接生成），点击选择模板或编辑"
+            : "点击切换模板，或直接在下方每行输入一条提示词";
+
   const promptPlaceholder = isWash
     ? "提取主画，去掉载体与边框，输出纯 2D 画面；可补充其他要求..."
     : isFission
@@ -588,52 +726,147 @@ export function WorkbenchPage() {
       ? "min-h-[116px]"
       : "min-h-[112px]";
 
+  const promptControlRow = (
+    <div data-testid="wb-prompt-control-row" className="flex shrink-0 items-center gap-1.5">
+      <span className="w-[48px] shrink-0 text-[11px] font-medium text-muted">
+        提示词
+      </span>
+      <DropdownMenu
+        align="start"
+        side="bottom"
+        contentClassName="max-h-[300px] min-w-[max(210px,var(--radix-dropdown-menu-trigger-width))] max-w-[290px] overflow-y-auto"
+        items={templateMenuItems}
+        trigger={
+          <Tooltip
+            content={promptPreviewTooltip}
+            side="top"
+            className="max-w-[320px] whitespace-normal break-words leading-relaxed"
+          >
+            <button
+              type="button"
+              data-testid="wb-prompt-template-btn"
+              aria-label="选择提示词模板"
+              disabled={Boolean(wb.running)}
+              className={cn(
+                "inline-flex h-7 min-w-0 flex-1 cursor-pointer items-center justify-between gap-1.5 rounded-[10px] border border-strong bg-field px-2.5 text-left text-xs transition-[border-color,box-shadow,background-color] duration-150 select-none",
+                "hover:border-[var(--text-subtle)] focus:border-accent focus:outline-none focus:ring-2 focus:ring-[var(--focus-ring)]",
+                "disabled:cursor-not-allowed disabled:opacity-50",
+                promptTriggerIsPlaceholder ? "text-subtle" : "text-ink",
+              )}
+            >
+              <span className="truncate">{promptTriggerLabel}</span>
+              <Icon name="chevron-down" size={13} className="shrink-0 text-subtle" />
+            </button>
+          </Tooltip>
+        }
+      />
+      {isFreeText ? (
+        <Tooltip content={wb.running ? "弹窗查看提示词（只读）" : "弹窗大屏编辑提示词"} side="top">
+          <IconButton
+            data-testid="wb-prompt-edit-btn"
+            size="small"
+            icon="maximize-2"
+            variant="outline"
+            aria-label="弹窗查看或编辑提示词"
+            onClick={() => setPromptDialogOpen(true)}
+            className="rounded-[10px]"
+          />
+        </Tooltip>
+      ) : (
+        <Tooltip
+          content={wb.running ? "查看当前完整提示词（运行中只读）" : "弹窗快捷查看/编辑提示词"}
+          side="top"
+        >
+          <Button
+            data-testid="wb-prompt-edit-btn"
+            text={wb.running ? "查看" : "编辑"}
+            size="small"
+            icon={wb.running ? "eye" : "pencil"}
+            variant="outline"
+            aria-label={wb.running ? "查看当前提示词" : "弹窗编辑提示词"}
+            onClick={() => setPromptDialogOpen(true)}
+            className={cn(
+              "h-7 shrink-0 rounded-[10px] px-2 text-[11px]",
+              isFission &&
+                wb.skipImages &&
+                !trimmedPrompt &&
+                !wb.running &&
+                "border-accent-border bg-accent-soft text-accent hover:bg-accent-soft/80",
+            )}
+          />
+        </Tooltip>
+      )}
+    </div>
+  );
+
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
       {/* 模块化 Bento 双栏工作台：左侧三张独立圆角卡片 + 右侧账号与结果卡片 */}
       <div className="flex min-h-0 flex-1 flex-row gap-3 bg-paper px-3 pb-3">
-        {/* 左栏：上部提示词与设置卡（随窗口拉伸） + 固定高度参考素材卡；底部锚定执行控制卡 */}
+        {/* 左栏：设置与提示词卡 + 可伸缩参考素材卡（文生图隐藏素材卡）；底部锚定执行控制卡 */}
         <div
           data-testid="wb-composer"
           className="flex h-full min-h-0 w-[26%] min-w-[284px] max-w-[356px] shrink-0 flex-col gap-3"
         >
+          <InlineModes inlineControls={inlineControls} />
           <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pr-0.5 pb-0.5 -mr-0.5">
-            {/* 卡片一：模式配置与提示词（上方功能控制 + 右上角模板下拉 + 底部提示词编辑） */}
+            {/* 卡片一：模式配置与提示词（下拉选择 + 弹窗快捷查看/编辑；文生图保留内联多行编辑） */}
             <BentoCard
               compact
               data-testid="wb-config-card"
-              icon={isWash ? "sliders-horizontal" : isFission ? "copy" : "sparkles"}
-              title="提示词"
-              className="flex-1"
+              title={isWash ? "洗图设置" : isFission ? "裂变设置" : "生图设置"}
+              className={isFreeText ? "flex-1" : "shrink-0"}
               right={
-                <DropdownMenu
-                  align="end"
-                  side="bottom"
-                  contentClassName="max-h-[300px] min-w-[196px] max-w-[260px] overflow-y-auto"
-                  items={templateMenuItems}
-                  trigger={
-                    <Tooltip
-                      content={
-                        hasActiveTemplate
-                          ? `当前模板：${wb.promptChoice}`
-                          : "注入或套用提示词模板"
-                      }
-                      side="bottom"
-                    >
-                      <Button
-                        data-testid="wb-prompt-template-btn"
-                        text={hasActiveTemplate ? wb.promptChoice : "模板"}
-                        size="xs"
-                        icon="book-open"
-                        variant={hasActiveTemplate ? "secondary" : "ghost"}
-                        className="max-w-[108px]"
-                      />
-                    </Tooltip>
-                  }
-                />
+                (isFreeImage || inlineControls?.platform) && (
+                  <>
+                    {inlineControls?.platform}
+                    {isFreeImage && (
+                      <Tooltip
+                        content={
+                          imagePromptMode === "per_line"
+                            ? "逐行配对：每行一条指令，按顺序循环匹配下方各张参考图（点击切换为统一描述）"
+                            : "统一描述：整段多行描述同时应用到下方每张参考图（点击切换为逐行配对）"
+                        }
+                        side="bottom"
+                      >
+                        <button
+                          type="button"
+                          data-testid="wb-img-prompt-mode-btn"
+                          disabled={Boolean(wb.running)}
+                          onClick={() =>
+                            fireIpc(() =>
+                              Workbench.setWorkbenchField(
+                                "imagePromptMode",
+                                imagePromptMode === "per_line" ? "unified" : "per_line",
+                              ),
+                            )
+                          }
+                          className={cn(
+                            "inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md border px-1.5 py-0.5 text-[11px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-45",
+                            imagePromptMode === "per_line"
+                              ? "border-accent-border bg-accent-soft text-accent"
+                              : "border-hairline bg-sunken text-muted hover:text-ink",
+                          )}
+                        >
+                          <Icon
+                            name={imagePromptMode === "per_line" ? "list-ordered" : "layers"}
+                            size={11}
+                          />
+                          <span>{imagePromptMode === "per_line" ? "逐行配对" : "统一描述"}</span>
+                        </button>
+                      </Tooltip>
+                    )}
+                  </>
+                )
               }
             >
-              <div key={`${wb.mode || "wash"}-${wb.batchMode ?? 0}`} className="animate-tulai-panel-in flex flex-1 flex-col gap-2">
+              <div
+                key={`${wb.mode || "wash"}-${wb.batchMode ?? 0}`}
+                className={cn(
+                  "flex flex-col gap-2",
+                  isFreeText && "flex-1",
+                )}
+              >
                 {/* 自由生图：文生图 / 图生图切换 + 输出尺寸 + 每项次数 + 追加后缀/结构化 */}
                 {isFree ? (
                   <>
@@ -655,7 +888,7 @@ export function WorkbenchPage() {
                       data-testid="wb-repeat-row"
                       className="flex shrink-0 items-center justify-between gap-2"
                     >
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-1.5">
                         <span className="w-[48px] shrink-0 text-[11px] font-medium text-muted">
                           {isFreeImage ? "每图次数" : "每条次数"}
                         </span>
@@ -771,7 +1004,6 @@ export function WorkbenchPage() {
                             suffixDraft.onCompositionEnd(e.currentTarget.value)
                           }
                           onBlur={suffixDraft.onBlur}
-                          className="animate-tulai-banner-in"
                         />
                       ) : null}
                     </div>
@@ -782,7 +1014,7 @@ export function WorkbenchPage() {
                 {isWash ? (
                   <>
                     {washStyleList.length > 0 ? (
-                      <div className="flex shrink-0 items-center gap-2">
+                      <div className="flex shrink-0 items-center gap-1.5">
                         <span className="w-[48px] shrink-0 text-[11px] font-medium text-muted">
                           洗图风格
                         </span>
@@ -814,7 +1046,7 @@ export function WorkbenchPage() {
                     ) : null}
                     <div
                       data-testid="wb-fission-count-row"
-                      className="flex shrink-0 items-center gap-2"
+                      className="flex shrink-0 items-center gap-1.5"
                     >
                       <span className="w-[48px] shrink-0 text-[11px] font-medium text-muted">
                         裂变张数
@@ -908,120 +1140,79 @@ export function WorkbenchPage() {
                   </>
                 ) : null}
 
-                {/* 底部统一提示词编辑窗口 */}
-                <div
-                  className={cn(
-                    "flex flex-1 flex-col gap-1.5",
-                    hasUpperControls && "border-t border-divider pt-2",
-                  )}
-                >
-                  {isFreeText && !effectiveTemplateLocked ? (
-                    <LinePromptEditor
-                      disabled={Boolean(wb.running)}
-                      value={promptDraft.value}
-                      placeholder={promptPlaceholder}
-                      onChange={(next) => promptDraft.onChange(next)}
-                      onCompositionStart={promptDraft.onCompositionStart}
-                      onCompositionEnd={promptDraft.onCompositionEnd}
-                      onBlur={promptDraft.onBlur}
-                      className={promptMinHeightClass}
-                    />
-                  ) : (
-                    <Textarea
-                      data-testid="wb-prompt-editor"
-                      disabled={Boolean(wb.running)}
-                      value={promptDraft.value}
-                      placeholder={promptPlaceholder}
-                      onChange={(e) => promptDraft.onChange(e.target.value)}
-                      onCompositionStart={promptDraft.onCompositionStart}
-                      onCompositionEnd={(e) =>
-                        promptDraft.onCompositionEnd(e.currentTarget.value)
-                      }
-                      onBlur={promptDraft.onBlur}
-                      className={cn(
-                        "flex-1 rounded-[10px] border-hairline bg-sunken/80 px-2.5 py-2 text-xs leading-relaxed text-ink focus:bg-field dark:bg-editor",
-                        promptMinHeightClass,
-                      )}
-                    />
-                  )}
-                  {isFree ? (
+                {/* 提示词选择行（非文生图收起为下拉+弹窗快捷查看/编辑；文生图保留内联多行编辑） */}
+                {isFreeText ? (
+                  <div
+                    className={cn(
+                      "flex flex-1 flex-col gap-1.5",
+                      hasUpperControls && "border-t border-divider pt-2",
+                    )}
+                  >
+                    {promptControlRow}
+                    {!effectiveTemplateLocked ? (
+                      <LinePromptEditor
+                        disabled={Boolean(wb.running)}
+                        value={promptDraft.value}
+                        placeholder={promptPlaceholder}
+                        onChange={(next) => promptDraft.onChange(next)}
+                        onCompositionStart={promptDraft.onCompositionStart}
+                        onCompositionEnd={promptDraft.onCompositionEnd}
+                        onBlur={promptDraft.onBlur}
+                        className={promptMinHeightClass}
+                      />
+                    ) : (
+                      <Textarea
+                        data-testid="wb-prompt-editor"
+                        disabled={Boolean(wb.running)}
+                        value={promptDraft.value}
+                        placeholder={promptPlaceholder}
+                        onChange={(e) => promptDraft.onChange(e.target.value)}
+                        onCompositionStart={promptDraft.onCompositionStart}
+                        onCompositionEnd={(e) =>
+                          promptDraft.onCompositionEnd(e.currentTarget.value)
+                        }
+                        onBlur={promptDraft.onBlur}
+                        className={cn(
+                          "flex-1 rounded-[10px] border-hairline bg-sunken/80 px-2.5 py-2 text-xs leading-relaxed text-ink focus:bg-field dark:bg-editor",
+                          promptMinHeightClass,
+                        )}
+                      />
+                    )}
                     <div
                       data-testid="wb-prompt-meta-bar"
                       className="flex shrink-0 items-center justify-between gap-2 text-[11px] text-muted"
                     >
                       <div className="flex min-w-0 items-center gap-1.5">
-                        {isFreeText ? (
-                          effectiveTemplateLocked ? (
-                            <>
-                              <span className="tnum truncate font-medium text-accent">
-                                整段发送 · 1 条
-                              </span>
-                              <button
-                                type="button"
-                                data-testid="wb-detach-template-btn"
-                                disabled={Boolean(wb.running)}
-                                onClick={() => {
-                                  promptDraft.flush();
-                                  fireIpc(() => Workbench.setWorkbenchField("detachTemplate", ""));
-                                }}
-                                className="shrink-0 cursor-pointer rounded px-1 py-0.5 text-[11px] font-medium text-muted transition-colors hover:bg-sunken-hover hover:text-ink disabled:cursor-not-allowed disabled:opacity-45"
-                              >
-                                转为逐行
-                              </button>
-                            </>
-                          ) : (
-                            <span className="tnum truncate">
-                              {livePromptUnits > 0
-                                ? `${livePromptUnits} 条提示词`
-                                : wb.structuredCount > 0
-                                  ? "已启用结构化参数"
-                                  : "每行 1 条 · 支持导入TXT"}
-                            </span>
-                          )
-                        ) : (
+                        {effectiveTemplateLocked ? (
                           <>
-                            <Tooltip
-                              content={
-                                imagePromptMode === "per_line"
-                                  ? "逐行配对：每行一条指令，按顺序循环匹配下方各张参考图（点击切换为统一描述）"
-                                  : "统一描述：整段多行描述同时应用到下方每张参考图（点击切换为逐行配对）"
-                              }
-                              side="bottom"
+                            <span className="tnum truncate font-medium text-accent">
+                              整段发送 1 条
+                            </span>
+                            <button
+                              type="button"
+                              data-testid="wb-detach-template-btn"
+                              disabled={Boolean(wb.running)}
+                              onClick={() => {
+                                promptDraft.flush();
+                                fireIpc(() => Workbench.setWorkbenchField("detachTemplate", ""));
+                              }}
+                              className="shrink-0 cursor-pointer rounded px-1 py-0.5 text-[11px] font-medium text-muted transition-colors hover:bg-sunken-hover hover:text-ink disabled:cursor-not-allowed disabled:opacity-45"
                             >
-                              <button
-                                type="button"
-                                data-testid="wb-img-prompt-mode-btn"
-                                disabled={Boolean(wb.running)}
-                                onClick={() =>
-                                  fireIpc(() =>
-                                    Workbench.setWorkbenchField(
-                                      "imagePromptMode",
-                                      imagePromptMode === "per_line" ? "unified" : "per_line",
-                                    ),
-                                  )
-                                }
-                                className={cn(
-                                  "inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md border px-1.5 py-0.5 text-[11px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-45",
-                                  imagePromptMode === "per_line"
-                                    ? "border-accent-border bg-accent-soft text-accent"
-                                    : "border-hairline bg-sunken text-muted hover:text-ink",
-                                )}
-                              >
-                                <Icon
-                                  name={imagePromptMode === "per_line" ? "list-ordered" : "layers"}
-                                  size={11}
-                                />
-                                <span>{imagePromptMode === "per_line" ? "逐行配对" : "统一描述"}</span>
-                              </button>
-                            </Tooltip>
-                            {imagePromptMode === "per_line" && livePromptUnits > 0 ? (
-                              <span className="tnum truncate">{`${livePromptUnits} 条循环`}</span>
-                            ) : null}
+                              转为逐行
+                            </button>
                           </>
+                        ) : (
+                          <span className="tnum truncate">
+                            {livePromptUnits > 0
+                              ? `${livePromptUnits} 条提示词`
+                              : wb.structuredCount > 0
+                                ? "已启用结构化参数"
+                                : "每行 1 条"}
+                          </span>
                         )}
                       </div>
                       <TooltipGroup className="flex shrink-0 items-center gap-1">
-                        {isFreeText && !effectiveTemplateLocked && hasDuplicateDraftLines ? (
+                        {!effectiveTemplateLocked && hasDuplicateDraftLines ? (
                           <button
                             type="button"
                             data-testid="wb-dedup-prompts-btn"
@@ -1036,23 +1227,21 @@ export function WorkbenchPage() {
                             去重
                           </button>
                         ) : null}
-                        {isFreeText ? (
-                          <Tooltip content="从 .txt / .md 文本文件批量导入提示词（每行一条），也支持直接拖入" side="bottom">
-                            <button
-                              type="button"
-                              data-testid="wb-import-txt-btn"
-                              disabled={Boolean(wb.running)}
-                              onClick={() => {
-                                promptDraft.flush();
-                                fireIpc(() => Workbench.pickPromptTextFile());
-                              }}
-                              className="inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-muted transition-colors hover:bg-sunken-hover hover:text-ink disabled:cursor-not-allowed disabled:opacity-45"
-                            >
-                              <Icon name="upload" size={11} />
-                              <span>导入TXT</span>
-                            </button>
-                          </Tooltip>
-                        ) : null}
+                        <Tooltip content="从 .txt / .md 文本文件批量导入提示词（每行一条），也支持直接拖入" side="bottom">
+                          <button
+                            type="button"
+                            data-testid="wb-import-txt-btn"
+                            disabled={Boolean(wb.running)}
+                            onClick={() => {
+                              promptDraft.flush();
+                              fireIpc(() => Workbench.pickPromptTextFile());
+                            }}
+                            className="inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-muted transition-colors hover:bg-sunken-hover hover:text-ink disabled:cursor-not-allowed disabled:opacity-45"
+                          >
+                            <Icon name="upload" size={11} />
+                            <span>导入TXT</span>
+                          </button>
+                        </Tooltip>
                         {promptDraft.value.trim() ? (
                           <button
                             type="button"
@@ -1069,25 +1258,46 @@ export function WorkbenchPage() {
                         ) : null}
                       </TooltipGroup>
                     </div>
-                  ) : null}
-                </div>
+                  </div>
+                ) : (
+                  <div
+                    className={cn(
+                      "shrink-0",
+                      (isFreeImage || isFission) && "border-t border-divider pt-2",
+                    )}
+                  >
+                    {promptControlRow}
+                  </div>
+                )}
               </div>
             </BentoCard>
 
-            {/* 卡片二：固定高度参考素材（文生图模式隐藏以释放提示词编辑高度） */}
-            {!isFreeText ? (
+            {/* 卡片二：随窗口高度调整参考素材（文生图模式隐藏以释放提示词编辑高度） */}
+            {!isFreeText && !(isFission && wb.skipImages) ? (
               <BentoCard
                 compact
                 data-testid="wb-sources-card"
-                icon="images"
-                title={isFreeImage ? `参考图 (${sourceCount})` : `参考素材 (${sourceCount})`}
-                className="animate-tulai-panel-in h-[212px] shrink-0 overflow-hidden"
+                title={
+                  sourceCount > 6 ? (
+                    <Tooltip content="管理全部素材">
+                      <button
+                        type="button"
+                        aria-label={`管理全部 ${sourceCount} 张素材`}
+                        className="inline-flex max-w-full cursor-pointer items-center gap-1 rounded-md hover:text-accent"
+                        onClick={() => fireIpc(() => Workbench.setGalleryOpen(true))}
+                      >
+                        <span className="truncate">{sourcesTitle}</span>
+                        <Icon name="chevron-right" size={13} className="shrink-0 text-muted" />
+                      </button>
+                    </Tooltip>
+                  ) : sourcesTitle
+                }
+                className="min-h-[212px] flex-1 overflow-hidden [@media(max-height:660px)]:min-h-[164px]"
                 right={
                   <div className="flex shrink-0 items-center gap-1">
-                    {isFission && wb.skipImages ? <OutlineBadge text="已跳过" /> : null}
                     <Button
                       data-testid="wb-import-files"
-                      text="导入文件"
+                      text="图片"
                       size="xs"
                       variant="outline"
                       className="px-2"
@@ -1102,7 +1312,7 @@ export function WorkbenchPage() {
                     {!isFission ? (
                       <Button
                         data-testid="wb-import-folder"
-                        text="导入文件夹"
+                        text="文件夹"
                         size="xs"
                         variant="outline"
                         className="px-2"
@@ -1132,7 +1342,7 @@ export function WorkbenchPage() {
                 {isWash && wb.washedCount > 0 && !wb.running ? (
                   <div
                     data-testid="wb-washed-bar"
-                    className="animate-tulai-banner-in mb-2 flex shrink-0 items-center justify-between gap-2 rounded-[10px] border border-[var(--status-ok-border)] bg-[var(--status-ok-bg)] px-2.5 py-1"
+                    className="mb-2 flex shrink-0 items-center justify-between gap-2 rounded-[10px] border border-[var(--status-ok-border)] bg-[var(--status-ok-bg)] px-2.5 py-1"
                   >
                     <div className="flex min-w-0 items-center gap-1.5">
                       <Icon name="check" size={11} className="text-status-ok" />
@@ -1166,30 +1376,12 @@ export function WorkbenchPage() {
                           toastOnError: true,
                         })
                       }
-                      className={cn(
-                        "flex min-h-[120px] w-full flex-1 cursor-pointer flex-col items-center justify-center gap-1 rounded-[12px] border border-dashed border-strong/80 bg-sunken/70 px-3 text-center transition-colors duration-150 hover:border-accent",
-                        isFission && wb.skipImages && "opacity-60",
-                      )}
+                      className="flex min-h-20 w-full flex-1 cursor-pointer flex-col items-center justify-center gap-2 rounded-[10px] bg-sunken px-3 text-center transition-colors hover:bg-sunken-hover"
                     >
                       <Icon name="image" size={18} className="text-subtle" />
                       <span className="text-xs text-muted">
-                        {isFission
-                          ? "点击选择或直接拖入参考主图"
-                          : isFreeImage
-                            ? "点击选择或直接拖入参考图 / 文件夹"
-                            : "点击选择或直接拖入待洗图片 / 文件夹"}
+                        {isFission ? "选择或拖入一张主图" : "选择图片或拖入文件夹"}
                       </span>
-                      {isFission ? (
-                        <span className="text-[11px] text-muted">
-                          {wb.skipImages
-                            ? `已跳过参考图：在上方输入裂变主题或 ${fissionCount} 行方向即可开始`
-                            : "单图裂变：支持拖入 1 张主图"}
-                        </span>
-                      ) : isFreeImage ? (
-                        <span className="text-[11px] text-muted">
-                          支持多张参考图批量图生图，可切换统一描述或逐行配对
-                        </span>
-                      ) : null}
                     </button>
                   ) : (
                     <div style={SOURCE_GRID_STYLE}>
@@ -1200,11 +1392,7 @@ export function WorkbenchPage() {
                             : item.washed
                               ? "已洗完"
                               : "等待进入流水线"
-                          : isFission
-                            ? wb.skipImages
-                              ? "当前已跳过母图"
-                              : "当前裂变母图"
-                            : "图生图参考图";
+                          : isFission ? "当前裂变母图" : "图生图参考图";
                       const srcBadge = isWash
                         ? item.washing
                           ? "洗图中"
@@ -1233,74 +1421,71 @@ export function WorkbenchPage() {
                           badgeVariant={srcBadgeVariant}
                           className="min-w-0"
                         >
-                          <div
-                            role="button"
-                            tabIndex={0}
-                            onClick={() => {
-                              clearHoverPreview();
-                              fireIpc(() => Workbench.selectWorkbenchSource(item.index));
-                            }}
-                            onKeyDown={(e) => {
-                              if (e.key === "Enter" || e.key === " ") {
-                                e.preventDefault();
+                          <div className="relative">
+                            <button
+                              type="button"
+                              aria-label={item.name || `素材 ${item.index + 1}`}
+                              aria-pressed={item.selected}
+                              onClick={() => {
                                 clearHoverPreview();
                                 fireIpc(() => Workbench.selectWorkbenchSource(item.index));
-                              }
-                            }}
-                            className={cn(
-                              "group relative cursor-pointer overflow-hidden rounded-[10px] border transition-[border-color,background-color] duration-150",
-                              item.washing
-                                ? "border-accent bg-accent-soft"
-                                : item.selected
-                                  ? "border-accent bg-accent-soft/75"
-                                  : item.washed
-                                    ? "border-emerald-400/75 bg-card dark:border-emerald-500/45 dark:bg-sunken"
-                                    : "border-hairline bg-card-header hover:border-strong dark:bg-sunken",
-                            )}
-                          >
-                            <div className="relative flex aspect-square w-full items-center justify-center overflow-hidden bg-sunken dark:bg-media">
-                              {thumbUrl ? (
-                                <img
-                                  src={thumbUrl}
-                                  alt={item.name || `素材 #${item.index + 1}`}
-                                  loading="lazy"
-                                  decoding="async"
-                                  className={cn(
-                                    "h-full w-full object-contain transition-transform duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-[1.03]",
-                                    !item.washing &&
-                                      !item.washed &&
-                                      (wb.running || wb.pendingCount > 0) &&
-                                      "opacity-80",
-                                  )}
-                                  data-testid={`wb-source-thumb-${item.index}`}
-                                />
-                              ) : (
-                                <Icon name="image" size={16} className="text-subtle" />
+                              }}
+                              className={cn(
+                                "relative block w-full cursor-pointer text-left overflow-hidden rounded-[10px] border transition-colors",
+                                item.washing
+                                  ? "border-accent bg-accent-soft"
+                                  : item.selected
+                                    ? "border-accent bg-accent-soft/75"
+                                    : item.washed
+                                      ? "border-[var(--status-ok-border)] bg-card"
+                                      : "border-hairline bg-card-header hover:border-strong dark:bg-sunken",
                               )}
-                            </div>
+                            >
+                              <span className="relative flex aspect-square w-full [@media(max-height:660px)]:aspect-[4/3] items-center justify-center overflow-hidden bg-sunken dark:bg-media">
+                                {thumbUrl ? (
+                                  <img
+                                    src={thumbUrl}
+                                    alt={item.name || `素材 #${item.index + 1}`}
+                                    loading="lazy"
+                                    decoding="async"
+                                    className={cn(
+                                      "h-full w-full object-contain",
+                                      !item.washing &&
+                                        !item.washed &&
+                                        (wb.running || wb.pendingCount > 0) &&
+                                        "opacity-80",
+                                    )}
+                                    data-testid={`wb-source-thumb-${item.index}`}
+                                  />
+                                ) : (
+                                  <Icon name="image" size={16} className="text-subtle" />
+                                )}
+                              </span>
 
-                            {/* 左上角实时加工状态标签 */}
-                            {item.washing ? (
-                              <span className="absolute top-[3px] left-[3px] rounded-md bg-accent/95 px-1 py-0.5 text-[9px] font-semibold leading-none text-on-accent">
-                                洗图中
+                              {/* 左上角实时加工状态标签 */}
+                              {item.washing ? (
+                                <span className="absolute top-[3px] left-[3px] rounded-md bg-accent/95 px-1 py-0.5 text-[10px] font-semibold leading-none text-on-accent">
+                                  洗图中
+                                </span>
+                              ) : item.washed ? (
+                                <span className="absolute top-[3px] left-[3px] inline-flex items-center gap-0.5 rounded-md bg-status-ok px-1 py-0.5 text-[10px] font-semibold leading-none text-white">
+                                  <Icon name="check" size={8} className="text-white" />
+                                  已洗
+                                </span>
+                              ) : wb.running || wb.pendingCount > 0 ? (
+                                <span className="absolute top-[3px] left-[3px] rounded-md bg-slate-900/75 px-1 py-0.5 text-[10px] font-medium leading-none text-slate-100">
+                                  等待
+                                </span>
+                              ) : null}
+                              <span className="block truncate px-1.5 py-1 text-[11px] text-muted">
+                                {item.name || `#${item.index + 1}`}
                               </span>
-                            ) : item.washed ? (
-                              <span className="absolute top-[3px] left-[3px] inline-flex items-center gap-0.5 rounded-md bg-emerald-600/90 px-1 py-0.5 text-[9px] font-semibold leading-none text-white">
-                                <Icon name="check" size={8} className="text-white" />
-                                已洗
-                              </span>
-                            ) : wb.running || wb.pendingCount > 0 ? (
-                              <span className="absolute top-[3px] left-[3px] rounded-md bg-slate-900/75 px-1 py-0.5 text-[9px] font-medium leading-none text-slate-100">
-                                等待
-                              </span>
-                            ) : null}
-
+                            </button>
                             {!wb.running ? (
                               <button
                                 type="button"
                                 aria-label={`移除素材 ${item.name || item.index + 1}`}
-                                onClick={(e) => {
-                                  e.stopPropagation();
+                                onClick={() => {
                                   clearHoverPreview();
                                   fireIpc(() => Workbench.removeWorkbenchSource(item.index));
                                 }}
@@ -1309,27 +1494,13 @@ export function WorkbenchPage() {
                                 <Icon name="x" size={10} className="text-white" />
                               </button>
                             ) : null}
-
-                            <div className="truncate px-1.5 py-0.5 text-[10px] text-muted">
-                              {item.name || `#${item.index + 1}`}
-                            </div>
                           </div>
                         </HoverPreviewTarget>
                       );
-                    })}
-                  </div>
-                )}
-              </div>
-
-              {sourceCount > 6 ? (
-                <Button
-                  text={`管理全部 ${sourceCount} 张素材`}
-                  size="xs"
-                  variant="outline"
-                  onClick={() => fireIpc(() => Workbench.setGalleryOpen(true))}
-                  className="mt-2 w-full shrink-0"
-                />
-              ) : null}
+                      })}
+                    </div>
+                  )}
+                </div>
               </BentoCard>
             ) : null}
           </div>
@@ -1347,16 +1518,20 @@ export function WorkbenchPage() {
                 className="w-full"
               />
             ) : (
-              <Button
-                data-testid="wb-start-btn"
-                text={wb.startLabel || (isFreeImage ? "开始图生图" : "开始文生图")}
-                size="default"
-                icon="play"
-                variant="primary"
-                disabled={!wb.canStart || startingScope !== null}
-                onClick={() => fireIpc(() => start())}
-                className="tnum w-full"
-              />
+              <Tooltip content={startHint}>
+                <Button
+                  data-testid="wb-start-btn"
+                  text={wb.startLabel || (isFreeImage ? "开始图生图" : "开始文生图")}
+                  size="default"
+                  icon="play"
+                  variant="primary"
+                  disabled={!wb.canStart}
+                  busy={startingScope !== null}
+                  aria-description={startHint}
+                  onClick={() => fireIpc(() => start())}
+                  className="tnum w-full"
+                />
+              </Tooltip>
             )}
           </BentoCard>
         </div>
@@ -1374,6 +1549,26 @@ export function WorkbenchPage() {
         </div>
       </div>
 
+      <WorkbenchPromptDialog
+        open={promptDialogOpen}
+        onClose={closePromptDialog}
+        wb={wb}
+        promptDraft={promptDraft}
+        suffixText={suffixDraft.value}
+        useSuffix={useSuffix}
+        templateMenuItems={templateMenuItems}
+        hasActiveTemplate={hasActiveTemplate}
+        effectivePromptIsDefault={effectivePromptIsDefault}
+        effectiveTemplateLocked={effectiveTemplateLocked}
+        livePromptUnits={livePromptUnits}
+        livePlannedTasks={livePlannedTasks}
+        hasDuplicateDraftLines={hasDuplicateDraftLines}
+        draftLines={draftLines}
+        fissionCount={fissionCount}
+        promptPlaceholder={promptPlaceholder}
+        onCommitPrompt={commitPrompt}
+        onResetDefault={resetDefaultPrompt}
+      />
       <WorkbenchDialogs wb={wb} />
       <DropZoneOverlay
         active={isDragging}

@@ -2,9 +2,7 @@ import { buildDefaultProviderSettings } from "@/lib/providers";
 import type { BrowserStateDTO } from "@/store";
 
 export const DEFAULT_BROWSER_STATE: BrowserStateDTO = {
-  backend: "Fingerprint",
-  backendLabel: "Fingerprint",
-  engines: ["Fingerprint"],
+  kernelVersion: "",
   ready: false,
   busy: false,
   badgeLabel: "",
@@ -25,9 +23,6 @@ export const DEFAULT_BROWSER_STATE: BrowserStateDTO = {
   batchText: "",
   missingHint: "",
   sharedExitHints: [],
-  dlBrowserBusy: false,
-  dlBrowserOpen: false,
-  dlBrowserUrl: "",
   providers: buildDefaultProviderSettings(),
 };
 

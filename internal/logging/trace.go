@@ -39,8 +39,14 @@ var (
 
 // Open 把结构化日志按天切片写到数据目录 logs/tulai.YYYYMMDD.log，并同时打到 stderr。
 func Open(dir string) error {
-	return open(dir, os.Stderr)
+	return open(dir, ConsoleWriter())
 }
+
+// ConsoleWriter 供桌面端的标准日志和运行日志共用，启动终端关闭后仍能继续任务。
+func ConsoleWriter() io.Writer { return consoleMirror{os.Stderr} }
+
+// 非 Unix 平台沿用 os.File.Write。Unix 的控制台副本需单独处理管道断开。
+type consoleMirror struct{ *os.File }
 
 // 文件是主要输出；无控制台的图形程序可能没有可写的 stderr。
 type traceWriter struct {

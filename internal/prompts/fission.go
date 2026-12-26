@@ -23,6 +23,14 @@ func ClampFissionCount(n int) int {
 // DefaultFissionPrompt 是各裂变方向共用的可编辑要求：母图只作选题与卖点参考，每张重新创作。
 const DefaultFissionPrompt = `把附件母图当作选题参考，不要在原图上修改。先提炼母图的题材和吸引人的卖点，再从零创作一幅全新的完整画面：题材不变，但主体的造型、姿态和所处场景要重新设计，构图、元素和细节重新安排，不复制母图的局部、轮廓或排版。画面完整、主体清晰，适合直接用于印刷，不添加文字、水印、边框或拼图。`
 
+// PreviousFissionPrompt 用于识别旧工作区中仍依赖附件的原版默认文案。
+const PreviousFissionPrompt = `以附件母图为唯一视觉来源，先识别主体、关键造型、主题与最有辨识度的元素，再进行原创性重构。保留能让人认出母图的核心特征，不要照搬原图的整体布局或细节。画面完整、主体清晰，细节自然，不添加无关文字、水印或拼图。`
+
+// IsDefaultFissionPrompt 只匹配内置母图文案，保留用户改写过的草稿。
+func IsDefaultFissionPrompt(text string) bool {
+	return SameText(text, DefaultFissionPrompt) || SameText(text, PreviousFissionPrompt)
+}
+
 // fissionDirections 是「换画风」方向池：每张变体取一个，在构图、景别、视角、配色和画风上同时拉开差异。
 var fissionDirections = [FissionMaxCount]string{
 	"方向一（高调左上偏心特写）：将最具辨识度的主体大幅放大并紧贴画面左上角做大胆不对称裁切，右下方留出大面积明亮纯白或浅暖米色负空间，柔和顺光与细腻特写质感。",
@@ -39,7 +47,7 @@ var fissionDirections = [FissionMaxCount]string{
 
 // fissionKeepStyleDirections 是「保持画风」方向池：只改构图、视角、场景和光线，不指定新的画风或绘画媒介。
 var fissionKeepStyleDirections = [FissionMaxCount]string{
-	"方向一（左上偏心特写）：将最具辨识度的主体大幅放大并紧贴画面左上角做不对称裁切，右下方留出大面积浅色空白，柔和顺光。",
+	"方向一（左上偏心特写）：放大最有辨识度的主体，靠近画面左上方做不对称近景。采用柔和顺光，右下方用明亮、细节简洁的远景衬托主体，背景自然延伸到四角，保持画面完整。",
 	"方向二（低地平线远景）：将主体缩小置于画面最下方四分之一处并融入开阔场景，上方四分之三是大片天空或远景。",
 	"方向三（高角斜俯中景）：约45度高角度斜向下俯视的中景构图，主体偏画面右下方置于新场景的地面或台面环境中，左上方展开明亮的环境细节与斜射日光投影，单一主体清晰突出。",
 	"方向四（暗调右侧仰视）：深色背景，低角度仰视，主体偏画面右侧，带侧逆光形成的明亮轮廓。",
@@ -92,7 +100,7 @@ func FissionPrompts(custom string, n int, keepStyle bool) []string {
 // 否则把主题要求展开到 n 个差异化方向。keepStyle 为真时整组保持同一画风。
 func FissionTextPrompts(custom string, n int, keepStyle bool) []string {
 	custom = strings.TrimSpace(custom)
-	if custom == "" || SameText(custom, DefaultFissionPrompt) {
+	if custom == "" || IsDefaultFissionPrompt(custom) {
 		return nil
 	}
 	n = ClampFissionCount(n)

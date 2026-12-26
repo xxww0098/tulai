@@ -21,7 +21,7 @@ func TestWatchLoginClosesFreshAccountAfterLogin(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer st.Close()
-			row, err := st.AddManagedBrowser(platform, platform+"1", filepath.Join(t.TempDir(), "profile"), browser.KindFingerprint)
+			row, err := st.AddBrowser(platform, platform+"1", filepath.Join(t.TempDir(), "profile"))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -31,10 +31,9 @@ func TestWatchLoginClosesFreshAccountAfterLogin(t *testing.T) {
 			probed := make(chan string, 2)
 			closed := make(chan struct{}, 1)
 			a := &App{
-				store:          st,
-				manager:        browser.NewManager(),
-				browserBackend: browser.KindFingerprint,
-				loginPoll:      10 * time.Millisecond,
+				store:     st,
+				manager:   browser.NewManager(),
+				loginPoll: 10 * time.Millisecond,
 				wizardProbe: func(ctx context.Context, _ string) (string, error) {
 					select {
 					case state := <-states:
@@ -121,7 +120,7 @@ func TestWatchLoginClosesUnloggedOrExpiredAccountAfterLogin(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer st.Close()
-			row, err := st.AddManagedBrowser("豆包", "豆包1", filepath.Join(t.TempDir(), "profile"), browser.KindFingerprint)
+			row, err := st.AddBrowser("豆包", "豆包1", filepath.Join(t.TempDir(), "profile"))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -130,10 +129,9 @@ func TestWatchLoginClosesUnloggedOrExpiredAccountAfterLogin(t *testing.T) {
 
 			closed := make(chan struct{}, 1)
 			a := &App{
-				store:          st,
-				manager:        browser.NewManager(),
-				browserBackend: browser.KindFingerprint,
-				loginPoll:      10 * time.Millisecond,
+				store:     st,
+				manager:   browser.NewManager(),
+				loginPoll: 10 * time.Millisecond,
 				wizardProbe: func(context.Context, string) (string, error) {
 					return "in", nil
 				},
@@ -160,7 +158,7 @@ func TestWatchLoginKeepsHealthyLoggedInAccountOpen(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	row, err := st.AddManagedBrowser("豆包", "豆包1", filepath.Join(t.TempDir(), "profile"), browser.KindFingerprint)
+	row, err := st.AddBrowser("豆包", "豆包1", filepath.Join(t.TempDir(), "profile"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,10 +171,9 @@ func TestWatchLoginKeepsHealthyLoggedInAccountOpen(t *testing.T) {
 	followed := make(chan struct{}, 1)
 	closed := make(chan struct{}, 1)
 	a := &App{
-		store:          st,
-		manager:        browser.NewManager(),
-		browserBackend: browser.KindFingerprint,
-		loginPoll:      10 * time.Millisecond,
+		store:     st,
+		manager:   browser.NewManager(),
+		loginPoll: 10 * time.Millisecond,
 		wizardProbe: func(context.Context, string) (string, error) {
 			if idx < len(probes) {
 				s := probes[idx]
@@ -211,7 +208,7 @@ func TestWatchLoginClosesStaleSessionAfterRepeatedOutThenIn(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	row, err := st.AddManagedBrowser("豆包", "豆包1", filepath.Join(t.TempDir(), "profile"), browser.KindFingerprint)
+	row, err := st.AddBrowser("豆包", "豆包1", filepath.Join(t.TempDir(), "profile"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -222,10 +219,9 @@ func TestWatchLoginClosesStaleSessionAfterRepeatedOutThenIn(t *testing.T) {
 	idx := 0
 	closed := make(chan struct{}, 1)
 	a := &App{
-		store:          st,
-		manager:        browser.NewManager(),
-		browserBackend: browser.KindFingerprint,
-		loginPoll:      10 * time.Millisecond,
+		store:     st,
+		manager:   browser.NewManager(),
+		loginPoll: 10 * time.Millisecond,
 		wizardProbe: func(context.Context, string) (string, error) {
 			if idx < len(probes) {
 				s := probes[idx]
@@ -255,7 +251,7 @@ func TestCloseLoginWindowSkipsDrawerViewedAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	row, err := st.AddManagedBrowser("豆包", "豆包1", filepath.Join(t.TempDir(), "profile"), browser.KindFingerprint)
+	row, err := st.AddBrowser("豆包", "豆包1", filepath.Join(t.TempDir(), "profile"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -280,17 +276,16 @@ func TestWatchLoginWithActorSerializesAcceptAndClose(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	row, err := st.AddManagedBrowser("豆包", "1", filepath.Join(t.TempDir(), "profile"), browser.KindFingerprint)
+	row, err := st.AddBrowser("豆包", "1", filepath.Join(t.TempDir(), "profile"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	st.SetRunning(row.ID, true)
 	closed := make(chan struct{}, 1)
 	a := &App{
-		store:          st,
-		manager:        browser.NewManager(),
-		browserBackend: browser.KindFingerprint,
-		loginPoll:      10 * time.Millisecond,
+		store:     st,
+		manager:   browser.NewManager(),
+		loginPoll: 10 * time.Millisecond,
 		wizardProbe: func(context.Context, string) (string, error) {
 			return "in", nil
 		},
@@ -330,7 +325,7 @@ func TestWatchLoginAutoRenamesFreshAccountFromUsername(t *testing.T) {
 
 	// Seed an existing Doubao account with username "xxww" to verify same-platform dedup
 	// while Qianwen with the same username keeps the exact name.
-	existingDoubao, err := st.AddManagedBrowser("豆包", "xxww", filepath.Join(t.TempDir(), "p0"), browser.KindFingerprint)
+	existingDoubao, err := st.AddBrowser("豆包", "xxww", filepath.Join(t.TempDir(), "p0"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -352,7 +347,7 @@ func TestWatchLoginAutoRenamesFreshAccountFromUsername(t *testing.T) {
 				used = append(used, r.Name)
 			}
 			placeholder := nextInstanceName(tc.platform, used)
-			row, err := st.AddManagedBrowser(tc.platform, placeholder, filepath.Join(t.TempDir(), "p"), browser.KindFingerprint)
+			row, err := st.AddBrowser(tc.platform, placeholder, filepath.Join(t.TempDir(), "p"))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -362,7 +357,6 @@ func TestWatchLoginAutoRenamesFreshAccountFromUsername(t *testing.T) {
 			a := &App{
 				store:           st,
 				manager:         browser.NewManager(),
-				browserBackend:  browser.KindFingerprint,
 				loginPoll:       10 * time.Millisecond,
 				accountNameWait: 60 * time.Millisecond,
 				accountNamePoll: 10 * time.Millisecond,
@@ -410,7 +404,7 @@ func TestWatchLoginRespectsManualRenameBeforeLogin(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	row, err := st.AddManagedBrowser("豆包", "豆包1", filepath.Join(t.TempDir(), "p"), browser.KindFingerprint)
+	row, err := st.AddBrowser("豆包", "豆包1", filepath.Join(t.TempDir(), "p"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -423,7 +417,6 @@ func TestWatchLoginRespectsManualRenameBeforeLogin(t *testing.T) {
 	a := &App{
 		store:           st,
 		manager:         browser.NewManager(),
-		browserBackend:  browser.KindFingerprint,
 		loginPoll:       10 * time.Millisecond,
 		accountNameWait: 50 * time.Millisecond,
 		accountNamePoll: 10 * time.Millisecond,
@@ -477,16 +470,15 @@ func TestWizardLoopAutoRenamesNewAccountOnLogin(t *testing.T) {
 	}
 	defer st.Close()
 	a := &App{
-		store:           st,
-		manager:         browser.NewManager(),
-		browserBackend:  browser.KindFingerprint,
-		wizardQueue:     newWizardQueue([]string{"千问"}),
-		wizardLaunch:    func(b store.Browser) (string, error) { return loginEndpoint(b), nil },
-		wizardOpen:      func(string, string) error { return nil },
-		wizardProbe:     func(context.Context, string) (string, error) { return "in", nil },
+		store:            st,
+		manager:          browser.NewManager(),
+		wizardQueue:      newWizardQueue([]string{"千问"}),
+		wizardLaunch:     func(b store.Browser) (string, error) { return loginEndpoint(b), nil },
+		wizardOpen:       func(string, string) error { return nil },
+		wizardProbe:      func(context.Context, string) (string, error) { return "in", nil },
 		accountNameProbe: func(context.Context, string) (string, error) { return "Qwen8899", nil },
-		accountNameWait: 50 * time.Millisecond,
-		accountNamePoll: 10 * time.Millisecond,
+		accountNameWait:  50 * time.Millisecond,
+		accountNamePoll:  10 * time.Millisecond,
 	}
 	a.wizardLoop(a.wizardGen, nil)
 	a.flushUIUpdates()
@@ -621,7 +613,7 @@ func TestWatchLoginEnsuresJimengWatermarkBeforeClosing(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer st.Close()
-			row, err := st.AddManagedBrowser("即梦", "即梦1", filepath.Join(t.TempDir(), "profile"), browser.KindFingerprint)
+			row, err := st.AddBrowser("即梦", "即梦1", filepath.Join(t.TempDir(), "profile"))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -629,11 +621,10 @@ func TestWatchLoginEnsuresJimengWatermarkBeforeClosing(t *testing.T) {
 
 			eventsOrder := make(chan string, 2)
 			a := &App{
-				store:          st,
-				manager:        browser.NewManager(),
-				browserBackend: browser.KindFingerprint,
-				loginPoll:      10 * time.Millisecond,
-				wizardProbe:    func(context.Context, string) (string, error) { return "in", nil },
+				store:       st,
+				manager:     browser.NewManager(),
+				loginPoll:   10 * time.Millisecond,
+				wizardProbe: func(context.Context, string) (string, error) { return "in", nil },
 				jimengWatermarkEnsure: func(context.Context, string) (cdp.JimengWatermarkResult, error) {
 					eventsOrder <- "watermark"
 					return tc.res, tc.err
@@ -683,13 +674,12 @@ func TestWizardLoopEnsuresJimengWatermarkOnLogin(t *testing.T) {
 
 			var eventsOrder []string
 			a := &App{
-				store:          st,
-				manager:        browser.NewManager(),
-				browserBackend: browser.KindFingerprint,
-				wizardQueue:    newWizardQueue([]string{"即梦"}),
-				wizardLaunch:   func(b store.Browser) (string, error) { return loginEndpoint(b), nil },
-				wizardOpen:     func(string, string) error { return nil },
-				wizardProbe:    func(context.Context, string) (string, error) { return "in", nil },
+				store:        st,
+				manager:      browser.NewManager(),
+				wizardQueue:  newWizardQueue([]string{"即梦"}),
+				wizardLaunch: func(b store.Browser) (string, error) { return loginEndpoint(b), nil },
+				wizardOpen:   func(string, string) error { return nil },
+				wizardProbe:  func(context.Context, string) (string, error) { return "in", nil },
 				jimengStatusProbe: func(context.Context, string) (cdp.JimengStatus, error) {
 					return cdp.JimengStatus{OK: true, HasCredits: true, CreditsRemain: 60, Username: "即梦画师"}, nil
 				},

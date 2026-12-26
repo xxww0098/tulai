@@ -33,7 +33,7 @@ func TestClosedAccountWindowRefreshesTheRow(t *testing.T) {
 		t.Fatal(err)
 	}
 	st.UpdateBrowser(row.ID, true, true)
-	a := &App{store: st, manager: browser.NewManager(), browserBackend: browser.KindFingerprint}
+	a := &App{store: st, manager: browser.NewManager()}
 	a.refreshBrowsers()
 	a.browserRows[0].IsRunning = true
 	a.loginWatchGen = map[int64]int{row.ID: 3}
@@ -69,7 +69,7 @@ func TestClosedUnloggedNewAccountIsDropped(t *testing.T) {
 		t.Fatal(err)
 	}
 	st.UpdateBrowser(row.ID, true, false)
-	a := &App{store: st, manager: browser.NewManager(), browserBackend: browser.KindFingerprint, dataRoot: t.TempDir()}
+	a := &App{store: st, manager: browser.NewManager(), dataRoot: t.TempDir()}
 	a.markFreshLogin(row.ID)
 	a.refreshBrowsers()
 
@@ -93,7 +93,7 @@ func TestSyncRunningBrowsersReconcilesDriftedState(t *testing.T) {
 		t.Fatal(err)
 	}
 	st.UpdateBrowser(row.ID, true, true)
-	a := &App{store: st, manager: browser.NewManager(), browserBackend: browser.KindFingerprint}
+	a := &App{store: st, manager: browser.NewManager()}
 	a.refreshBrowsers()
 	a.browserRows[0].IsRunning = true
 	_, events := a.subscribeEvents()

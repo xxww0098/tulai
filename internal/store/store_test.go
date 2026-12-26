@@ -18,8 +18,8 @@ func TestOpenAndDefaults(t *testing.T) {
 	if n := s.GetInt("concurrency_doubao"); n != 0 {
 		t.Errorf("默认并发: %d，0 表示自动", n)
 	}
-	if got := s.Get("browser_backend"); got != EngineFingerprint {
-		t.Errorf("默认引擎: %s", got)
+	if got := s.Get("browser_backend"); got != "" {
+		t.Errorf("不应持久化内核选择: %s", got)
 	}
 	s.SetInt("concurrency_doubao", 4)
 	if n := s.GetInt("concurrency_doubao"); n != 4 {
@@ -49,8 +49,6 @@ func TestOpenAndDefaults(t *testing.T) {
 		t.Errorf("浏览器状态: %+v", bs[0])
 	}
 }
-
-
 
 func TestAddUseResetsOnNewDay(t *testing.T) {
 	s, err := Open(filepath.Join(t.TempDir(), "config.db"))

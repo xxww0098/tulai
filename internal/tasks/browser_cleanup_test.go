@@ -106,7 +106,7 @@ func TestBatchClosesRealHeadlessBrowsers(t *testing.T) {
 	t.Cleanup(func() { st.Close() })
 	var accounts []store.Browser
 	for _, name := range []string{"one", "two"} {
-		row, err := st.AddBrowser("豆包", name, browser.ProfileDir(root, browser.KindFingerprint, name))
+		row, err := st.AddBrowser("豆包", name, browser.ProfileDir(root, name))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -115,8 +115,8 @@ func TestBatchClosesRealHeadlessBrowsers(t *testing.T) {
 	}
 	mgr := browser.NewManagerWithConfig(config)
 	t.Cleanup(mgr.StopAll)
-	unrelated := store.Browser{ID: 9001, Name: "unrelated", Port: 49991, UserDataDir: browser.ProfileDir(root, browser.KindFingerprint, "unrelated")}
-	if _, err := mgr.Start(unrelated, root, browser.KindFingerprint, server.URL+"/check", true); err != nil {
+	unrelated := store.Browser{ID: 9001, Name: "unrelated", Port: 49991, UserDataDir: browser.ProfileDir(root, "unrelated")}
+	if _, err := mgr.Start(unrelated, root, server.URL+"/check", true); err != nil {
 		t.Fatal(err)
 	}
 	e := NewEngine(st, mgr, nil, root)
@@ -137,7 +137,7 @@ func TestBatchClosesRealHeadlessBrowsers(t *testing.T) {
 				}
 				started <- task.Index
 				// Hold task 1 until task 2 also claims the second account past sameExitStagger;
-				// otherwise a fast Fingerprint startup can finish task 1 before task 2 dispatches.
+				// otherwise a fast Chromium startup can finish task 1 before task 2 dispatches.
 				if task.Index == 1 {
 					select {
 					case <-releaseFirst:
@@ -197,7 +197,7 @@ func TestBatchClosesRealHeadlessBrowsers(t *testing.T) {
 	if !mgr.IsRunning(unrelated.ID) {
 		t.Fatal("an unrelated browser was closed")
 	}
-	ep, err := mgr.StartTask(t.Context(), accounts[0], root, browser.KindFingerprint, server.URL+"/check")
+	ep, err := mgr.StartTask(t.Context(), accounts[0], root, server.URL+"/check")
 	if err != nil {
 		t.Fatal(err)
 	}

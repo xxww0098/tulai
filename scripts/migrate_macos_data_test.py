@@ -20,7 +20,7 @@ class MigrationTest(unittest.TestCase):
         profile = self.source / "BrowserData/Fingerprint/account-1"
         profile.mkdir(parents=True)
         (profile / "Cookies").write_bytes(b"saved login")
-        (profile / ".tulai-fingerprint.json").write_bytes(b"saved fingerprint")
+        (profile / ".tulai-profile.json").write_bytes(b"saved fingerprint")
         output = self.source / "输出结果"
         output.mkdir()
         (output / "result.png").write_bytes(b"existing result")
@@ -52,7 +52,7 @@ class MigrationTest(unittest.TestCase):
             self.assertFalse((self.target / "data" / name).is_symlink())
         profile = self.target / "BrowserData/Fingerprint/account-1"
         self.assertEqual((profile / "Cookies").read_bytes(), b"saved login")
-        self.assertEqual((profile / ".tulai-fingerprint.json").read_bytes(), b"saved fingerprint")
+        self.assertEqual((profile / ".tulai-profile.json").read_bytes(), b"saved fingerprint")
         self.assertEqual((self.source / "BrowserData/Fingerprint/account-1/Cookies").read_bytes(), b"saved login")
         db = sqlite3.connect(self.target / "database/config.db")
         account = db.execute("SELECT user_data_dir,is_logged_in,health,day_count,day_success,day_failed FROM browsers").fetchone()

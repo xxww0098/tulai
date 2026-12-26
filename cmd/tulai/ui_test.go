@@ -41,7 +41,7 @@ func setupServiceSuite(t *testing.T, withBrowser bool, setup func(*store.Store))
 		setup(st)
 	}
 
-	bm := browser.NewManager()
+	bm := browser.NewManagerWithConfig(dir)
 	eng := tasks.NewEngine(st, bm, nil, dir)
 	t.Cleanup(eng.Shutdown)
 
@@ -87,25 +87,22 @@ func TestServicesShellAndAllModulesSnapshot(t *testing.T) {
 	}
 
 	// Switch across all 8 module tabs cleanly.
-	for _, tab := range []int{1, 0, 2, 3, 4, 5, 6, 7, 8, 9} {
+	for _, tab := range []int{1, 0, 2, 3, 4, 5, 6, 7, 8} {
 		svcs.Core.SetTab(ctx, tab)
 		if got := svcs.Core.GetShellState(ctx).Tab; got != tab {
 			t.Fatalf("after SetTab(%d), shell.Tab = %d", tab, got)
 		}
 	}
 
-	// Verify all 9 domain snapshots initialize non-nil slices and clean defaults.
+	// Verify all 8 domain snapshots initialize non-nil slices and clean defaults.
 	if wb := svcs.Workbench.GetWorkbenchState(ctx); wb.Sources == nil || wb.DoneTiles == nil || wb.Lanes == nil {
 		t.Fatalf("workbench DTO returned nil slices: %+v", wb)
 	}
-	if br := svcs.Browser.GetBrowserState(ctx); br.Rows == nil || len(br.Engines) != 1 || br.Engines[0] != browser.KindFingerprint {
+	if br := svcs.Browser.GetBrowserState(ctx); br.Rows == nil || br.SharedExitHints == nil || (br.Supported && br.KernelVersion == "") {
 		t.Fatalf("browser DTO unexpected: %+v", br)
 	}
 	if pr := svcs.Prompts.GetPromptsState(ctx); len(pr.Items) == 0 {
 		t.Fatalf("expected built-in prompt templates, got %+v", pr)
-	}
-	if dl := svcs.Download.GetDownloadState(ctx); dl.Tasks == nil || dl.GuideGroups == nil {
-		t.Fatalf("download DTO returned nil slices: %+v", dl)
 	}
 	if dd := svcs.Dedup.GetDedupState(ctx); dd.Items == nil || dd.Groups == nil {
 		t.Fatalf("dedup DTO returned nil slices: %+v", dd)
@@ -366,15 +363,14 @@ func TestServicesDTOJSONCamelCaseContract(t *testing.T) {
 	}
 
 	checkKeys("ShellStateDTO", svcs.Core.GetShellState(ctx), "mediaOrigin", "os", "version", "platforms", "dark", "dotMatrixEffect")
-	checkKeys("DownloadStateDTO", svcs.Download.GetDownloadState(ctx), "urls", "selectedId", "minKb", "maxKb", "tasks")
 	checkKeys("RenameStateDTO", svcs.Rename.GetRenameState(ctx), "aiUrl", "aiKey", "aiModel", "rows", "rules")
 	checkKeys("BrowserDrawerDTO", svcs.Browser.GetBrowserDrawerState(ctx), "accountId", "frameVersion", "frameUrl", "headless", "canOpenStandalone")
 	checkKeys("ImageEditStateDTO", svcs.ImageEdit.GetImageEditState(ctx), "origUrl", "previewUrl", "origVersion", "outVersion", "showCropUi", "cropAspect")
 	bs := svcs.Browser.GetBrowserState(ctx)
-	checkKeys("BrowserStateDTO", bs, "missingHint", "sharedExitHints", "checkedCount", "providers")
+	checkKeys("BrowserStateDTO", bs, "kernelVersion", "missingHint", "sharedExitHints", "checkedCount", "providers")
 	checkKeys("ProviderSettingDTO", bs.Providers[string(provider.Doubao)], "concurrencyAuto", "concurrencyMax", "dailyCap")
 	checkKeys("WorkbenchStateDTO", svcs.Workbench.GetWorkbenchState(ctx), "enabledProviders", "laneCollapsed", "concurrencyAuto", "concurrencyMax", "promptTemplates")
-	checkKeys("SettingsStateDTO", svcs.Settings.GetSettingsState(ctx), "downloadRateKb", "proxyUrl", "customUrl", "sendStrategy", "captchaBackend", "dotMatrixEffect", "providers")
+	checkKeys("SettingsStateDTO", svcs.Settings.GetSettingsState(ctx), "proxyUrl", "customUrl", "sendStrategy", "captchaBackend", "dotMatrixEffect", "providers")
 	if br := svcs.Browser.GetBrowserState(ctx); len(br.Rows) > 0 {
 		checkKeys("BrowserRowDTO", br.Rows[0], "creditsSynced", "creditsRemain", "creditsTotal", "creditCost", "creditsResetAt", "creditsResetLabel", "creditsCycle", "creditsCycleLabel", "memberTier", "memberLabel", "concurrencyLimit", "concurrencyLabel", "watermarkFree", "usagePercent", "platformLimited", "limitTips", "resetCardCount", "creditsSyncedAt", "creditsSyncedLabel")
 	}

@@ -223,6 +223,14 @@ const jimengFixtureHTML = `<!doctype html>
   var promptBox = document.getElementById('prompt-box');
   var submitBtn = document.getElementById('submit-btn');
 
+  if (params.get('selector') === 'grouped') {
+    var generator = promptBox.closest('[data-testid="dreamina.generator"]');
+    generator.setAttribute('data-interactive', 'true');
+    generator.insertAdjacentHTML('beforebegin', '<div data-testid="dreamina.generator" data-interactive="false"><button aria-label="模型">Seedream 5.5</button></div>');
+    modelBox.outerHTML = '<button id="model-box" class="toolbar-btn" aria-label="模型" aria-expanded="false" style="display:none">Seedream 5.5</button>';
+    modelBox = document.getElementById('model-box');
+  }
+
   function syncToolbarVisibility() {
     var showImageControls = state.mode === '图片生成';
     modelBox.style.display = showImageControls ? 'inline-flex' : 'none';
@@ -262,6 +270,34 @@ const jimengFixtureHTML = `<!doctype html>
 
   modelBox.addEventListener('click', function () {
     closePopup();
+    if (modelBox.tagName === 'BUTTON') {
+      var panel = document.createElement('section');
+      panel.id = ':rd:';
+      panel.dataset.selectorPanel = 'true';
+      panel.innerHTML = '<button data-selector-option="model" aria-label="Seedream 5.5 · 推荐">Seedream 5.5</button>' +
+        '<button data-selector-option="group" data-selector-group="seed_image_group" aria-expanded="false">即梦 Seedream</button>';
+      modelBox.setAttribute('aria-expanded', 'true');
+      modelBox.setAttribute('aria-controls', panel.id);
+      document.body.appendChild(panel);
+      var group = panel.lastElementChild;
+      group.onclick = function () {
+        var sub = document.createElement('section');
+        sub.id = panel.id + '-seed_image_group';
+        sub.dataset.selectorSubmenu = 'seed_image_group';
+        group.setAttribute('aria-expanded', 'true');
+        group.setAttribute('aria-controls', sub.id);
+        sub.innerHTML = '<button data-selector-option="model" aria-label="Seedream 4.7 · 2K～4K">Seedream 4.7</button>';
+        sub.firstElementChild.onclick = function () {
+          state.model = modelBox.textContent = 'Seedream 4.7';
+          modelBox.setAttribute('aria-expanded', 'false');
+          modelBox.removeAttribute('aria-controls');
+          panel.remove();
+          sub.remove();
+        };
+        document.body.appendChild(sub);
+      };
+      return;
+    }
     var pop = document.createElement('div');
     pop.className = 'lv-select-popup';
     pop.setAttribute('role', 'listbox');
@@ -424,6 +460,8 @@ const jimengFixtureHTML = `<!doctype html>
   }
 
   submitBtn.addEventListener('click', function () {
+    submitBtn.dataset.submits = String(Number(submitBtn.dataset.submits || 0) + 1);
+    submitBtn.dataset.settings = [state.mode, state.model, state.ratio, state.res, state.count].join('|');
     var text = String(promptBox.innerText || promptBox.textContent || '').trim();
     if (!text) return;
     var results = document.getElementById('results');
@@ -638,7 +676,7 @@ func TestJimengImageGenE2E(t *testing.T) {
 	srv, sawBatchGetURL := newJimengMockServer(t, wm1, wm2, clean1, clean2)
 	defer srv.Close()
 
-	sess, err := newFixtureIsolatedSession(client, srv.URL+"/ai-tool/generate/?type=image")
+	sess, err := newFixtureIsolatedSession(client, srv.URL+"/ai-tool/generate/?type=image&selector=grouped")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -683,6 +721,10 @@ func TestJimengImageGenE2E(t *testing.T) {
 	}
 	if len(results) != 2 {
 		t.Fatalf("结果数量 = %d, want 2: %+v", len(results), results)
+	}
+	if !sess.EvaluateBool(`document.querySelector('#submit-btn').dataset.submits === '1' &&
+		document.querySelector('#submit-btn').dataset.settings === '图片生成|Seedream 4.7|智能|2K|2'`) {
+		t.Fatal("应按目标模型、比例、分辨率和张数只提交一次")
 	}
 
 	if !sawBatchGetURL() {

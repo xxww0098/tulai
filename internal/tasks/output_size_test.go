@@ -161,9 +161,44 @@ func TestOutputSizeKeepsShuffledWashResultsMatchedWithoutResizing(t *testing.T) 
 		if img.Bounds().Dx() != 128 || img.Bounds().Dy() != 128 {
 			t.Fatalf("generated image dimensions were altered during save: %v", img.Bounds())
 		}
+		if !strings.Contains(item.QualityNote, "16:9") || !strings.Contains(item.QualityNote, "128×128") {
+			t.Fatalf("第 %d 张源图未保留原生比例不匹配提示: %q", i+1, item.QualityNote)
+		}
 		r, _, b, _ := img.At(64, 64).RGBA()
 		if r != uint32(20*(i+1))*257 || b != uint32(255-20*(i+1))*257 {
 			t.Fatalf("wrong output for source %d: red=%d blue=%d", i, r, b)
+		}
+	}
+}
+
+func TestDoubaoNativeRatioWarningPreservesMixedResults(t *testing.T) {
+	opt := OutputSize{Ratio: "21:9", AllowedRatios: []string{"1:1", "21:9"}}
+	if opt.nativeRatioWarning("豆包", 2240, 960) != "" || opt.nativeRatioWarning("豆包", 2238, 960) != "" ||
+		opt.nativeRatioWarning("即梦", 1536, 1536) != "" || (OutputSize{}).nativeRatioWarning("豆包", 1536, 1536) != "" {
+		t.Fatal("原生尺寸、取整差异、其他平台或自动模式不应提示比例错误")
+	}
+	e := NewEngine(nil, nil, nil, "")
+	e.opts = Options{OutputPath: t.TempDir(), OutputSize: opt}
+	task := Task{Platform: "豆包", Prompt: "风景", QualityNote: "保留已有提示"}
+	var results []strategy.Result
+	for i, w := range []int{336, 144, 144} {
+		var buf bytes.Buffer
+		if err := png.Encode(&buf, washQualityTexturedRect(w, 144, uint8(i))); err != nil {
+			t.Fatal(err)
+		}
+		results = append(results, strategy.Result{Data: buf.Bytes(), WatermarkRemoved: true})
+	}
+	files, err := e.saveResults(t.Context(), &task, strategy.Factory("豆包"), nil, results)
+	if err != nil || len(files) != len(results) {
+		t.Fatalf("应保留所有原图: %v %v", files, err)
+	}
+	if !strings.HasPrefix(task.QualityNote, "保留已有提示；") || strings.Count(task.QualityNote, "21:9") != 1 ||
+		!strings.Contains(task.QualityNote, "144×144") || strings.Contains(task.QualityNote, "336×144") {
+		t.Fatalf("混合比例质检应合并相同的提醒: %q", task.QualityNote)
+	}
+	for i, file := range files {
+		if data, err := os.ReadFile(file); err != nil || !bytes.Equal(data, results[i].Data) {
+			t.Fatalf("第 %d 张原图被改写: %v", i, err)
 		}
 	}
 }

@@ -13,7 +13,7 @@ const VARIANT_CLASSES: Record<BadgeVariant, string> = {
   danger:
     "border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] text-status-danger",
   neutral:
-    "border-hairline bg-sunken text-muted",
+    "border-transparent bg-transparent px-0 text-muted",
 };
 
 const DOT_CLASSES: Record<BadgeVariant, string> = {
@@ -28,7 +28,6 @@ export interface BadgeProps extends HTMLAttributes<HTMLSpanElement> {
   variant?: BadgeVariant;
   text?: string;
   dot?: boolean;
-  pulseDot?: boolean;
   children?: ReactNode;
 }
 
@@ -36,7 +35,6 @@ export function Badge({
   variant = "neutral",
   text,
   dot = false,
-  pulseDot = false,
   className,
   children,
   ...rest
@@ -51,18 +49,7 @@ export function Badge({
       {...rest}
     >
       {dot ? (
-        <span className="relative inline-flex size-1.5 shrink-0 items-center justify-center">
-          {pulseDot ? (
-            <span
-              aria-hidden="true"
-              className={cn(
-                "animate-tulai-live-ring absolute inset-0 rounded-full",
-                DOT_CLASSES[variant],
-              )}
-            />
-          ) : null}
-          <span className={cn("relative size-1.5 rounded-full", DOT_CLASSES[variant])} />
-        </span>
+        <span aria-hidden="true" className={cn("size-1.5 shrink-0 rounded-full", DOT_CLASSES[variant])} />
       ) : null}
       {text !== undefined ? text : children}
     </span>
@@ -78,7 +65,7 @@ export function OutlineBadge({ text, className, children, ...rest }: OutlineBadg
   return (
     <span
       className={cn(
-        "tnum inline-flex shrink-0 items-center justify-center rounded-full border border-strong bg-transparent px-2 py-0.5 text-[11px] font-medium leading-4 text-ink whitespace-nowrap select-none",
+        "tnum inline-flex shrink-0 items-center justify-center py-0.5 text-[11px] font-medium leading-4 text-muted whitespace-nowrap select-none",
         className,
       )}
       {...rest}

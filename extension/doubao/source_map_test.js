@@ -93,6 +93,71 @@ assert.deepStrictEqual(resolved.indices, [3, 1, 2], 'resolve 补全后应返回�
   assert.strictEqual(TULAIDoubaoSourceMap.resolve({ a: repeated, b: state(uploads, outputs) }, batch, visible), null, '多个候选回合不得混配')
 }
 
+// 豆包有时把同一次发送拆成相邻的附件、正文两条用户消息，列表倒序返回。
+{
+  const map = TULAIDoubaoSourceMap
+  const base = { user_type: 1, sender: 'sender', conversation_id: 'chat', section_id: 'section',
+    ext: { group: '1234567890', inner_log_id: 'request' } }
+  const [reply, upload] = state([...attachments].reverse(), creations).loaderData.page.messageList.message_list
+  const files = { ...base, ...upload }
+  const text = { ...base, index: '2', content_block: [{ content: { text_block: { text: names.join('\n') } } }] }
+  const turn = { message_list: [{ ...reply, index: '4', user_type: 2 }, text, files] }
+  const diagnostic = {}
+  assert.deepStrictEqual(map.resolve(turn, names, images, diagnostic)?.indices, [3, 1, 2])
+  assert.deepStrictEqual(diagnostic.batch, { lists: 1, matches: 1, sent: 0, count: 3, named: 3, uris: 3 })
+  assert.deepStrictEqual(map.recover(turn, names)?.indices, [1, 2, 3])
+  assert.ok(map.inspectRoute(turn, names)?.hasCreations)
+  assert.deepStrictEqual(map.match({ message_list: [files, text, reply] }, names, images), [3, 1, 2])
+  const check = (fileMessage, prompt = text, sent) =>
+    map.resolve({ message_list: [reply, prompt, fileMessage] }, names, images, {}, sent)
+  for (const change of [
+    { ext: {} }, { ext: { ...base.ext, group: 'other' } }, { ext: { ...base.ext, inner_log_id: 'other' } },
+    { sender: 'other' }, { section_id: 'other' }, { conversation_id: 'other' }, { user_type: 2 },
+    { index: '0' }, { index: '2' }, { index: 'unknown' },
+  ]) assert.strictEqual(check({ ...files, ...change }), null, '不能拼接其他回合或顺序不明的附件')
+  assert.strictEqual(check(files, { ...text, content_block: [] }), null, '正文必须点名本批所有附件')
+  assert.strictEqual(map.match({ message_list: [...turn.message_list, { ...files, index: '0' }] }, names, images), null)
+  const sent = attachments.map(a => a.image)
+  assert.strictEqual(check(files, text, [{ ...sent[0], uri: 'different' }, ...sent.slice(1)]), null,
+    '同组附件与提交证据冲突时不能退回到仅凭正文匹配')
+}
+
+// 会话页可能丢掉附件名；只允许使用本次实际提交的名称和 URI，不能按位置推断。
+{
+  const map = TULAIDoubaoSourceMap
+  const sent = map.submittedAttachments(JSON.stringify({ messages: [{ content_block: [
+    { content: { attachment_block: { attachments: [...attachments].reverse() } } },
+  ] }] }))
+  const unnamed = attachments.map(a => input('', a.image.uri))
+  const diagnostic = {}
+  const check = (entries, proof = sent) => map.resolve(state(entries, creations), names, images, diagnostic, proof)
+  assert.strictEqual(check(unnamed, null), null)
+  assert.deepStrictEqual(diagnostic.batch, { lists: 1, matches: 0, sent: 0, count: 3, named: 0, uris: 3 })
+  const outer = attachments.map(({image}) => ({name: image.name, image: {uri: image.uri}}))
+  assert.deepStrictEqual(check(outer, null).indices, [3, 1, 2])
+  assert.strictEqual(check([{...attachments[0], name: names[1]}, ...attachments.slice(1)], null), null)
+  const zero = state(attachments, creations)
+  zero.loaderData.page.messageList.message_list[1].index = 0
+  assert.deepStrictEqual(map.resolve(zero, names, images).indices, [3, 1, 2])
+  assert.deepStrictEqual(check(unnamed).indices, [3, 1, 2])
+  assert.deepStrictEqual(check([unnamed[1], unnamed[2], unnamed[0]]).indices, [3, 1, 2])
+  assert.strictEqual(check([input(names[2], 'tos-input/1'), ...unnamed.slice(1)]), null)
+  assert.strictEqual(check([input('', 'old/1'), ...unnamed.slice(1)]), null)
+  assert.strictEqual(check(unnamed, sent.slice(1)), null)
+  assert.strictEqual(check(unnamed, [sent[0], sent[0], sent[2]]), null)
+  assert.strictEqual(check(attachments, [sent[0], { name: names[1], uri: 'other' }, sent[2]]), null)
+  assert.strictEqual(check([]), null, '没有本轮附件或提示词，不能用旧对话中的图')
+  const stripped = state([], creations)
+  const user = stripped.loaderData.page.messageList.message_list[1]
+  user.user_type = 1
+  user.content_block = [{ content: { text_block: { text: names.join('\n') } } }]
+  assert.deepStrictEqual(map.resolve(stripped, names, images, diagnostic, sent).indices, [3, 1, 2])
+  user.content_block[0].content.text_block.text = names.slice(1).join(' ')
+  assert.strictEqual(map.resolve(stripped, names, images, diagnostic, sent), null)
+  assert.strictEqual(map.submittedAttachments('bad json'), null)
+  assert.strictEqual(map.submittedAttachments(JSON.stringify({messages:[{attachments},{attachments}]})), null)
+}
+
 const recovered = TULAIDoubaoSourceMap.recover(state(attachments, [creations[2], creations[0], creations[1]]), names)
 assert.deepStrictEqual(recovered.indices, [1, 2, 3], '没有图卡时以会话附件名和引用 URI 恢复')
 assert.deepStrictEqual(recovered.images.map(item => item.rawUrl), [raw(1), raw(2), raw(3)])
@@ -169,6 +234,13 @@ assert.deepStrictEqual(
     ],
   }
   assert.strictEqual(TULAIDoubaoSourceMap.resolveFromSSE(conflict, names, images), null)
+  assert.strictEqual(TULAIDoubaoSourceMap.resolveFromSSE(sseState, names, [{url: preview(1), rawUrl: raw(3)}]), null)
+  assert.strictEqual(TULAIDoubaoSourceMap.streamCreations('data: {"gen_params":'), null)
+  const wrong = structuredClone(creations)
+  wrong[0].image.image_preview = {url: preview(2)}
+  assert.strictEqual(TULAIDoubaoSourceMap.streamCreations('data: ' + JSON.stringify(wrong)), null)
+  const repeated = { ...sseState, creations: [...sseState.creations, { ...sseState.creations[0], imgUri: 'tos-input/2' }] }
+  assert.strictEqual(TULAIDoubaoSourceMap.resolveFromSSE(repeated, names, images), null)
 }
 
 // 服务端静默路由降级检测：区分 flow.agent.shell（纯文本代理）与 flow.agent.creation（生图代理）。
@@ -292,6 +364,14 @@ async function verifyConversationReads() {
     pending.splice(0, pending.length, ...states)
     return env.TULAIDoubaoSourceMap.resolveFromConversation('https://www.doubao.com/chat/1', names, visible)
   }
+  const diag = {}
+  const noHistory = async (...states) => {
+    pending.splice(0, pending.length, ...states)
+    await env.TULAIDoubaoSourceMap.resolveFromConversation('https://www.doubao.com/chat/1', names, images, diag)
+    return diag.noHistory
+  }
+  assert.strictEqual(await noHistory(null, {}, null), true)
+  assert.strictEqual(await noHistory(stale, null, {}), false, '早先读到的冲突不能因末次记录为空而被流覆盖')
   const partial = state(attachments, [creations[2], creations[0]])
   const conflict = state(attachments, [output(3, ['tos-input/1']), output(1, ['tos-input/3'])])
   assert.ok(!(await read(null, partial, partial)).review, '连续两次一致才判为明确缺图')

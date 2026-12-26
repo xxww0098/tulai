@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"image/color"
 	"math"
 )
 
@@ -47,7 +48,10 @@ func finalizeProcessed(ctx context.Context, img *image.NRGBA, sourceFormat strin
 	if target == "original" {
 		target = sourceFormat
 	}
-	data, err := encodeImage(img, target, n.JPEGQuality)
+	if n.Format == "original" && options.Tools != nil && (options.Tools.Background == "transparent" || (n.ResizeMode == "contain" && options.Tools.PadColor == "transparent")) && (target == "jpeg" || target == "bmp") {
+		target = "png"
+	}
+	data, img, err := encodeOutput(ctx, img, target, n.JPEGQuality, options.Tools)
 	if err != nil {
 		return nil, err
 	}
@@ -60,53 +64,128 @@ func finalizeProcessed(ctx context.Context, img *image.NRGBA, sourceFormat strin
 	}, nil
 }
 
-// Preview 生成界面预览：按选项处理后等比缩到 maxSide 内，再编码成 JPEG。
+// Preview 生成界面预览，按选项处理后等比缩到 maxSide 内。
 // 和 moza 的预览一致，不放大。
 func Preview(ctx context.Context, source []byte, options Options, maxSide int) ([]byte, error) {
 	if maxSide <= 0 {
 		maxSide = 1000
 	}
-	img, _, err := render(ctx, source, options)
-	if err != nil {
-		return nil, err
-	}
-	w, h := img.Bounds().Dx(), img.Bounds().Dy()
-	if w > maxSide || h > maxSide {
-		nw, nh := containedSize(w, h, maxSide, maxSide)
-		img = resizeImage(img, nw, nh)
-	}
-	var buf []byte
 	if err := checkContext(ctx); err != nil {
 		return nil, err
 	}
-	buf, err = encodeImage(img, "jpeg", 78)
+	img, format, err := LoadDecoded(source)
 	if err != nil {
 		return nil, err
 	}
-	return buf, nil
+	return PreviewDecoded(ctx, img, format, options, maxSide)
+}
+
+// PreviewDecodedWithSize 返回缩放预览和完整输出尺寸。带透明通道时使用 PNG。
+func PreviewDecodedWithSize(ctx context.Context, decoded *image.NRGBA, sourceFormat string, options Options, maxSide int) ([]byte, int, int, error) {
+	return PreviewDecodedWithLayout(ctx, decoded, sourceFormat, options, maxSide, nil)
+}
+
+// PreviewDecodedWithLayout records the exact width/height of each unrotated
+// stamp while painting it, avoiding another font rasterization or asset decode.
+func PreviewDecodedWithLayout(ctx context.Context, decoded *image.NRGBA, sourceFormat string, options Options, maxSide int, aspects []float64) ([]byte, int, int, error) {
+	if maxSide <= 0 {
+		maxSide = 1000
+	}
+	if err := checkContext(ctx); err != nil {
+		return nil, 0, 0, err
+	}
+	if decoded == nil {
+		return nil, 0, 0, errors.New("imageedit: nil image")
+	}
+	n, err := Normalize(options)
+	if err != nil {
+		return nil, 0, 0, err
+	}
+	box, err := cropBounds(options, n, decoded.Rect.Dx(), decoded.Rect.Dy())
+	if err != nil {
+		return nil, 0, 0, err
+	}
+	w, h, err := outputSize(n, box)
+	if err != nil {
+		return nil, 0, 0, err
+	}
+	pw, ph := containedSize(w, h, maxSide, maxSide)
+	// Preserve the source crop even when the final width and height are
+	// rounded to fit the preview. Effects run on the scaled canvas.
+	if (pw != w || ph != h) && (n.ResizeMode != "contain" || n.ResizeUpscale) {
+		options.CropWidth, options.CropHeight = box.Dx(), box.Dy()
+		options.CropLeft, options.CropTop = Int(box.Min.X), Int(box.Min.Y)
+		options.CropRefWidth, options.CropRefHeight, options.CropRatio = 0, 0, ""
+		options.ResizeWidth, options.ResizeHeight = pw, ph
+		if n.ResizeMode != "contain" {
+			options.ResizeMode = "fill"
+		}
+		if options.Blur > 0 {
+			options.Blur = math.Max(.3, options.Blur*float64(max(pw, ph))/float64(max(w, h)))
+		}
+	}
+	img, _, err := renderWithLayout(ctx, decoded, sourceFormat, options, aspects)
+	if err != nil {
+		return nil, 0, 0, err
+	}
+	if img.Rect.Dx() != pw || img.Rect.Dy() != ph {
+		img = resizeImage(img, pw, ph)
+	}
+	if err := checkContext(ctx); err != nil {
+		return nil, 0, 0, err
+	}
+	previewFormat := "jpeg"
+	if n.Format != "jpeg" && n.Format != "bmp" && !isOpaqueNRGBA(img) {
+		previewFormat = "png"
+	}
+	data, err := encodeImage(img, previewFormat, 86)
+	if err != nil {
+		return nil, 0, 0, err
+	}
+	return data, w, h, nil
+}
+
+// DownscalePreview 返回不超过 maxSide 的等比缩放副本，供交互滑杆缓存复用；未超过时返回原引用。
+func DownscalePreview(src *image.NRGBA, maxSide int) *image.NRGBA {
+	if src == nil || maxSide <= 0 {
+		return src
+	}
+	b := src.Bounds()
+	w, h := b.Dx(), b.Dy()
+	if w <= maxSide && h <= maxSide {
+		return src
+	}
+	nw, nh := containedSize(w, h, maxSide, maxSide)
+	return resizeImage(src, nw, nh)
+}
+
+// PreviewDecoded 直接从已解码的 *image.NRGBA 生成预览，并在满足条件时先降采样再做色调/模糊/锐化以加速交互滑杆。
+// 调用方无需担心 decoded 被修改。
+func PreviewDecoded(ctx context.Context, decoded *image.NRGBA, sourceFormat string, options Options, maxSide int) ([]byte, error) {
+	data, _, _, err := PreviewDecodedWithSize(ctx, decoded, sourceFormat, options, maxSide)
+	return data, err
 }
 
 // Thumbnail 生成方形缩略图：短边缩到 box，再居中裁成正方形。
 func Thumbnail(source []byte, box int) (*image.NRGBA, error) {
-	meta, err := inspect(source)
+	if box < 1 || box > MaxPixels/box {
+		return nil, ErrImageTooLarge
+	}
+	n, err := Load(source)
 	if err != nil {
 		return nil, err
 	}
-	img, err := decodeSource(source, meta.format)
-	if err != nil {
-		return nil, err
-	}
-	n := toNRGBA(img)
 	w, h := n.Bounds().Dx(), n.Bounds().Dy()
-	scale := float64(box) / float64(min(w, h))
-	nw := max(box, int(math.Floor(float64(w)*scale+0.5)))
-	nh := max(box, int(math.Floor(float64(h)*scale+0.5)))
-	if nw != w || nh != h {
-		n = resizeImage(n, nw, nh)
+	// Crop before scaling. A panorama only needs the centered square, and
+	// scaling its full width to fit a tiny height can exhaust memory.
+	side := min(w, h)
+	if w != h {
+		n = cropImage(n, (w-side)/2, (h-side)/2, side, side)
 	}
-	x := (n.Bounds().Dx() - box) / 2
-	y := (n.Bounds().Dy() - box) / 2
-	return cropImage(n, x, y, box, box), nil
+	if side != box {
+		return resizeImage(n, box, box), nil
+	}
+	return n, nil
 }
 
 // render 跑完整处理流程，返回还没编码的图。
@@ -126,13 +205,9 @@ func render(ctx context.Context, source []byte, options Options) (*image.NRGBA, 
 	if srcWidth <= 0 || srcHeight <= 0 || srcWidth > MaxPixels/srcHeight {
 		return nil, "", fmt.Errorf("%w: %dx%d", ErrImageTooLarge, srcWidth, srcHeight)
 	}
-	if n.CropWidth > srcWidth || n.CropHeight > srcHeight {
-		return nil, "", fmt.Errorf(
-			"imageedit: crop %dx%d exceeds source %dx%d",
-			n.CropWidth, n.CropHeight, srcWidth, srcHeight,
-		)
+	if _, err := cropBounds(options, n, srcWidth, srcHeight); err != nil {
+		return nil, "", err
 	}
-
 	decoded, err := decodeSource(source, meta.format)
 	if err != nil {
 		if errors.Is(err, ErrAnimatedGIF) {
@@ -144,6 +219,10 @@ func render(ctx context.Context, source []byte, options Options) (*image.NRGBA, 
 }
 
 func renderImage(ctx context.Context, decoded image.Image, sourceFormat string, options Options) (*image.NRGBA, string, error) {
+	return renderWithLayout(ctx, decoded, sourceFormat, options, nil)
+}
+
+func renderWithLayout(ctx context.Context, decoded image.Image, sourceFormat string, options Options, aspects []float64) (*image.NRGBA, string, error) {
 	if err := checkContext(ctx); err != nil {
 		return nil, "", err
 	}
@@ -159,53 +238,18 @@ func renderImage(ctx context.Context, decoded image.Image, sourceFormat string, 
 	if srcWidth <= 0 || srcHeight <= 0 || srcWidth > MaxPixels/srcHeight {
 		return nil, "", fmt.Errorf("%w: %dx%d", ErrImageTooLarge, srcWidth, srcHeight)
 	}
-	if n.CropWidth > srcWidth || n.CropHeight > srcHeight {
-		return nil, "", fmt.Errorf(
-			"imageedit: crop %dx%d exceeds source %dx%d",
-			n.CropWidth, n.CropHeight, srcWidth, srcHeight,
-		)
+	box, err := cropBounds(options, n, srcWidth, srcHeight)
+	if err != nil {
+		return nil, "", err
+	}
+	tw, th, err := outputSize(n, box)
+	if err != nil {
+		return nil, "", err
 	}
 	img := toNRGBA(decoded)
-	width, height := srcWidth, srcHeight
-
-	// 1. 裁剪。只给比例时取居中最大矩形。
-	cropW := width
-	cropH := height
-	if n.CropWidth > 0 {
-		cropW = n.CropWidth
-	}
-	if n.CropHeight > 0 {
-		cropH = n.CropHeight
-	}
-	if n.CropRatio != "" && n.CropWidth <= 0 && n.CropHeight <= 0 {
-		rw, rh, ok := parseRatio(n.CropRatio)
-		if ok && rh != 0 {
-			r := rw / rh
-			if float64(srcWidth)/float64(srcHeight) > r {
-				cropH = srcHeight
-				cropW = max(1, int(math.Round(float64(srcHeight)*r)))
-			} else {
-				cropW = srcWidth
-				cropH = max(1, int(math.Round(float64(srcWidth)/r)))
-			}
-		}
-	}
-	if cropW > srcWidth || cropH > srcHeight {
-		return nil, "", fmt.Errorf(
-			"imageedit: crop %dx%d exceeds source %dx%d",
-			cropW, cropH, srcWidth, srcHeight,
-		)
-	}
-	if cropW != srcWidth || cropH != srcHeight {
-		var x, y int
-		if n.CropLeft >= 0 && n.CropTop >= 0 {
-			x = min(n.CropLeft, srcWidth-cropW)
-			y = min(n.CropTop, srcHeight-cropH)
-		} else {
-			x, y = cropOffset(srcWidth, srcHeight, cropW, cropH, n.CropPosition)
-		}
-		img = cropImage(img, x, y, cropW, cropH)
-		width, height = cropW, cropH
+	width, height := box.Dx(), box.Dy()
+	if width != srcWidth || height != srcHeight {
+		img = cropImage(img, box.Min.X, box.Min.Y, width, height)
 	}
 	if err := checkContext(ctx); err != nil {
 		return nil, "", err
@@ -228,39 +272,59 @@ func renderImage(ctx context.Context, decoded image.Image, sourceFormat string, 
 		img = grayscaleImage(img)
 	}
 
-	// 3. 改尺寸：inside 等比缩进且不放大；fill 拉伸到指定宽高；
-	// contain 等比缩进后铺白底补满。
-	if n.ResizeWidth > 0 || n.ResizeHeight > 0 {
-		switch n.ResizeMode {
-		case "fill", "contain":
-			tw := n.ResizeWidth
-			if tw == 0 {
-				tw = width
-			}
-			th := n.ResizeHeight
-			if th == 0 {
-				th = height
-			}
-			if n.ResizeMode == "contain" {
-				img = containImage(img, tw, th, n.ResizeUpscale)
-			} else {
-				img = resizeImage(img, tw, th)
-			}
-			width, height = tw, th
-		default:
-			nw, nh := containedSize(width, height, n.ResizeWidth, n.ResizeHeight)
-			if nw != width || nh != height {
-				img = resizeImage(img, nw, nh)
-				width, height = nw, nh
-			}
+	// 3. 改尺寸。纯色背景补满画布，其他模式已在 outputSize 计算目标尺寸。
+	if n.ResizeMode == "contain" && (n.ResizeWidth > 0 || n.ResizeHeight > 0) {
+		bg := color.NRGBA{255, 255, 255, 255}
+		if options.Tools != nil {
+			bg = parseColor(options.Tools.PadColor, bg)
 		}
+		img = containWithColor(img, tw, th, n.ResizeUpscale, bg)
+	} else if tw != width || th != height {
+		img = resizeImage(img, tw, th)
 	}
+	width, height = tw, th
 	if err := checkContext(ctx); err != nil {
 		return nil, "", err
 	}
 
+	// No-op crop/resize may have returned the cached decoder buffer. Never
+	// apply in-place edits to it, even when two previews overlap.
+	t := options.Tools
+	if img == decoded && (n.Brightness != 0 || n.Contrast != 0 || n.Saturation != 0 || t.Active()) {
+		img = cropImage(img, 0, 0, width, height)
+	}
+	if t != nil {
+		if len(t.AutoErase) > 0 {
+			if err := eraseDetected(img, t.AutoErase, len(t.Erase) > 0); err != nil {
+				return nil, "", err
+			}
+		}
+		for _, area := range t.Erase {
+			if err := checkContext(ctx); err != nil {
+				return nil, "", err
+			}
+			healArea(img, area)
+		}
+		if t.Background != "" {
+			img, err = replaceBackground(img, t)
+			if err != nil {
+				return nil, "", err
+			}
+		}
+		if err := checkContext(ctx); err != nil {
+			return nil, "", err
+		}
+		if len(t.Tuning) > 0 {
+			if err := retouch(img, t.Tuning); err != nil {
+				return nil, "", err
+			}
+		}
+	}
 	// 4. 色调调整放在改尺寸之后，模糊和锐化作用在最终像素上。
 	adjustTone(img, n.Brightness, n.Contrast, n.Saturation)
+	if t != nil && (t.Filter != "" || t.Enhance != "" || len(t.Tuning) > 0) {
+		grade(img, t)
+	}
 	if n.Blur > 0 {
 		img = blurImage(img, n.Blur)
 	}
@@ -269,6 +333,20 @@ func renderImage(ctx context.Context, decoded image.Image, sourceFormat string, 
 	}
 	if err := checkContext(ctx); err != nil {
 		return nil, "", err
+	}
+	if t != nil {
+		for i, layer := range t.Layers {
+			if err := checkContext(ctx); err != nil {
+				return nil, "", err
+			}
+			var aspect *float64
+			if i < len(aspects) {
+				aspect = &aspects[i]
+			}
+			if err := drawLayer(img, layer, aspect); err != nil {
+				return nil, "", err
+			}
+		}
 	}
 	return img, sourceFormat, nil
 }

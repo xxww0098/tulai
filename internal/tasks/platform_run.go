@@ -11,9 +11,9 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
-	"github.com/xxww0098/tulai/internal/browser"
 	"github.com/xxww0098/tulai/internal/captcha"
 	"github.com/xxww0098/tulai/internal/logging"
+	"github.com/xxww0098/tulai/internal/provider"
 	"github.com/xxww0098/tulai/internal/store"
 )
 
@@ -44,35 +44,11 @@ func (e *Engine) runPlatforms(ctx context.Context, _ chan struct{}, queue []Task
 		}
 		e.mu.Unlock()
 	}()
-	var checkLauncher func(string) error
+	var checkLauncher func() error
 	if attempt == nil {
 		attempt = e.attempt
 		if e.browsers != nil && e.store != nil {
-			rows, fallback := e.store.Browsers(), e.pageBackend()
-			checks := map[string]func() error{}
-			defer e.unavailableEngines.Clear()
-			for _, kind := range []string{browser.KindFingerprint} {
-				checks[kind] = sync.OnceValue(func() error {
-					err := e.browsers.CheckLauncher(ctx, kind)
-					if err != nil {
-						e.unavailableEngines.Store(kind, true)
-					}
-					return err
-				})
-			}
-			checkLauncher = func(platform string) error {
-				var errs []error
-				kinds := browser.AccountEngines(rows, platform, fallback)
-				for _, kind := range kinds {
-					if err := checks[kind](); err != nil {
-						errs = append(errs, err)
-					}
-				}
-				if len(errs) < len(kinds) {
-					return nil
-				}
-				return errors.Join(errs...)
-			}
+			checkLauncher = sync.OnceValue(func() error { return e.browsers.CheckLauncher(ctx) })
 		}
 	}
 	var g errgroup.Group
@@ -80,8 +56,8 @@ func (e *Engine) runPlatforms(ctx context.Context, _ chan struct{}, queue []Task
 		tasks := groups[name]
 		platform := name
 		g.Go(func() error {
-			if checkLauncher != nil && (platform == "豆包" || platform == "千问" || platform == "千问国际" || platform == "Gemini" || platform == "即梦") {
-				if err := checkLauncher(platform); err != nil {
+			if _, managed := provider.ByName(platform); managed && checkLauncher != nil {
+				if err := checkLauncher(); err != nil {
 					if ctx.Err() != nil {
 						e.stopQueued(tasks, events)
 						return nil
@@ -204,7 +180,7 @@ func (e *Engine) drivePlatform(ctx context.Context, platform string, queue []Tas
 	var wg sync.WaitGroup
 	defer wg.Wait()
 
-	budget := e.taskBudget()
+	budget := e.taskBudget(platform)
 	active := 0
 	pending := queue
 	ctxDone := ctx.Done()
@@ -213,6 +189,7 @@ func (e *Engine) drivePlatform(ctx context.Context, platform string, queue []Tas
 	splitSaves := 0
 	switchAfter := 0
 	completedByAccount := map[int64]int{}
+	soloWash := map[int64]bool{}
 	if e.opts.TaskSwitching {
 		switchAfter = max(1, e.opts.TaskSwitchingCount)
 	}
@@ -243,6 +220,10 @@ func (e *Engine) drivePlatform(ctx context.Context, platform string, queue []Tas
 			t.Elapsed = 0
 			t.Undispatched = false
 			t.AccountName = name
+			if t.Reassigned != "" {
+				// 预选账号仍忙时，调度器可能把这一单交给另一个空闲账号。
+				t.Reassigned = name
+			}
 			t.Status = StatusRunning
 			if t.submitted {
 				t.Phase = PhaseGenerating
@@ -353,6 +334,11 @@ func (e *Engine) drivePlatform(ctx context.Context, platform string, queue []Tas
 		if taskHitExitRisk(t) {
 			e.noteExitRisk(platform, used)
 		}
+		// 仅调整这个账号后续未发送的任务，不拆开或重发已经生成的批次。
+		if t.washUnmapped && t.submitted && !soloWash[used] {
+			soloWash[used] = true
+			logging.Log.Warning("[queue] #%d 豆包本批无法关联源图，请核对原对话。本次运行该账号后续未发送的洗图改为逐张发送", t.Index)
+		}
 		// 多个错误可以同时出现。需要核对的批次不能因为错误里另有审核或少图提示而重新发送。
 		canSplit := e.opts.Wash && washBatchCap(platform) > 1 && ctxDone != nil && ctx.Err() == nil &&
 			len(t.batch) > 1 && t.Status == StatusFailed && t.CanRetryInBatch()
@@ -417,7 +403,8 @@ func (e *Engine) drivePlatform(ctx context.Context, platform string, queue []Tas
 		}
 		if t.rotated && t.Status == StatusPending {
 			t.rotated = false
-			if t.Attempts > 0 || t.pauseNote == "shrink" {
+			// 换号不消耗重试次数。先续跑当前批次，避免新任务抢走剩余额度。
+			if t.Attempts > 0 || t.pauseNote == "shrink" || t.pauseNote == "account" {
 				t.pauseNote = ""
 				pending = append([]Task{t}, pending...)
 			} else {
@@ -696,6 +683,9 @@ func (e *Engine) drivePlatform(ctx context.Context, platform string, queue []Tas
 					task.retryAfter = time.Time{}
 					pending[i] = task
 					maxImages := washChatTasks
+					if soloWash[task.BrowserID] {
+						maxImages = 1
+					}
 					if remaining := switchAfter - completedByAccount[task.BrowserID]; switchAfter > 0 && remaining > 0 {
 						maxImages = min(maxImages, remaining)
 					}
@@ -950,9 +940,9 @@ func (e *Engine) budgetContext(parent context.Context, id int64, limit time.Dura
 	return ctx, func() { stop(context.Canceled) }
 }
 
-func (e *Engine) taskBudget() time.Duration {
+func (e *Engine) taskBudget(platform string) time.Duration {
 	// ponytail: 预算里只留一次人工验证。第二次再等满 5 分钟，外层时限仍可能先到。
-	return e.resultWait() + humanVerifyLimit + 3*time.Minute
+	return e.resultWait(platform) + humanVerifyLimit + 3*time.Minute
 }
 
 func (e *Engine) accountName(id int64) string {

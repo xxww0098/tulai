@@ -102,18 +102,9 @@ type jimengConfigArgs struct {
 	TimeoutMs  int    `json:"timeoutMs"`
 }
 
-// jimengEnsureConfigJS 在即梦生成页工具栏中自动选好：
-// 1. 创作类型：图片生成
-// 2. 模型：Seedream 4.7
-// 3. 画面比例与分辨率：如 3:4 · 2K
-// 4. 生成数量：1张..6张
-// 已一致的项零点击跳过，操作完毕自动关闭浮层。
-const jimengEnsureConfigJS = `(async (cfg, trace) => {
+// jimengConfigControlsJS 在设置参数、写入提示词和点击生成时回读同一组控件。
+const jimengConfigControlsJS = `
 	function norm(v) { return String(v || '').replace(/\s+/g, ' ').trim(); }
-	function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
-	function classStr(el) {
-		return String((el && ((el.className && el.className.baseVal) || el.className)) || '');
-	}
 	function escapeRe(s) {
 		return String(s || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 	}
@@ -132,6 +123,97 @@ const jimengEnsureConfigJS = `(async (cfg, trace) => {
 		if (r.width <= 4 || r.height <= 4) return false;
 		var st = getComputedStyle(el);
 		return st.display !== 'none' && st.visibility !== 'hidden' && parseFloat(st.opacity) > 0.05;
+	}
+` + cdp.JimengToolbarControlJS + `
+	function findRatioButton(gen, trace) {
+		if (!gen) return null;
+		var selector = 'button,[role="button"]';
+		var btns = Array.from(gen.querySelectorAll(selector));
+		var hit = btns.find(function (el) {
+			if (!shown(el)) return false;
+			if (el.getAttribute('data-testid') === 'dreamina.generator.submit') return false;
+			if (el.getAttribute('role') === 'combobox') return false;
+			var aria = norm(el.getAttribute('aria-label'));
+			if (aria === '模型' || aria === '创作类型' || /^选择生成数量/.test(aria) || /上传参考/.test(aria)) return false;
+			var t = norm(el.innerText || el.textContent);
+			if (!t || /^\d+\s*张$/.test(t)) return false;
+			return /比例|\d+:\d+|1\.5K|2K|3K|4K/i.test(t);
+		});
+		trace?.match('比例和分辨率入口', selector, btns.length, hit);
+		return hit || null;
+	}
+	function findCountButton(gen, trace) {
+		if (!gen) return null;
+		var selector = 'button[aria-label^="选择生成数量"],[role="button"][aria-label^="选择生成数量"]';
+		var btns = Array.from(gen.querySelectorAll(selector));
+		var exact = btns.find(shown);
+		trace?.match('生成数量入口', selector, btns.length, exact);
+		if (exact) return exact;
+		selector = 'button,[role="button"]';
+		btns = Array.from(gen.querySelectorAll(selector));
+		var hit = btns.find(function (el) {
+			if (!shown(el) || el.getAttribute('role') === 'combobox') return false;
+			var t = norm(el.innerText || el.textContent);
+			return /^\d+\s*张$/.test(t);
+		});
+		trace?.match('按张数文字查找', selector, btns.length, hit);
+		return hit || null;
+	}
+	function currentCountOf(btn) {
+		if (!btn) return 0;
+		var aria = norm(btn.getAttribute('aria-label'));
+		var m = aria.match(/(\d+)/);
+		if (m) return parseInt(m[1], 10);
+		var txt = norm(btn.innerText || btn.textContent);
+		var m2 = txt.match(/^(\d+)\s*张$/);
+		return m2 ? parseInt(m2[1], 10) : 0;
+	}
+	function isAutoRatio(v) {
+		var s = norm(v);
+		return s === '' || /^智能(?:比例)?$/i.test(s) || /^(?:smart|auto)$/i.test(s);
+	}
+	function ratioMatches(btn, wantRatio, wantRes) {
+		if (!btn) return false;
+		var t = norm(btn.innerText || btn.textContent);
+		var hasRatio = false;
+		if (isAutoRatio(wantRatio)) {
+			hasRatio = /智能比例|智能/.test(t);
+		} else {
+			var er = escapeRe(norm(wantRatio));
+			hasRatio = new RegExp('(?:^|[^\\d:])' + er + '(?:$|[^\\d:])').test(t);
+		}
+		var hasRes = !wantRes || new RegExp('(?:^|[^a-z0-9.])' + escapeRe(norm(wantRes)) + '(?:$|[^a-z0-9.])', 'i').test(t);
+		return hasRatio && hasRes;
+	}
+	function targetRatio(cfg) {
+		return cfg.ratio == null ? '3:4' : String(cfg.ratio);
+	}
+	function configActive(cfg, composer) {
+		const gen = findGen();
+		if (!gen || (composer && !gen.contains(composer))) return false;
+		const mode = findCombobox(gen, '创作类型');
+		const type = gen.getAttribute('data-generator-type');
+		if (type && type !== 'image') return false;
+		if (!mode && type !== 'image') return false;
+		if (mode && !textMatchesToken(mode.innerText || mode.textContent, cfg.mode || '图片生成')) return false;
+		const model = findCombobox(gen, '模型');
+		return !!model && textMatchesToken(model.innerText || model.textContent, cfg.model || 'Seedream 4.7') &&
+			ratioMatches(findRatioButton(gen), targetRatio(cfg), cfg.resolution || '2k') &&
+			currentCountOf(findCountButton(gen)) === (cfg.count || 6);
+	}
+`
+
+// jimengEnsureConfigJS 在即梦生成页工具栏中自动选好：
+// 1. 创作类型：图片生成
+// 2. 模型：Seedream 4.7
+// 3. 画面比例与分辨率：如 3:4 · 2K
+// 4. 生成数量：1张..6张
+// 已一致的项零点击跳过，操作完毕自动关闭浮层。
+const jimengEnsureConfigJS = `(async (cfg, trace) => {
+` + jimengConfigControlsJS + `
+	function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+	function classStr(el) {
+		return String((el && ((el.className && el.className.baseVal) || el.className)) || '');
 	}
 	function visible(el) {
 		if (!shown(el)) return false;
@@ -160,12 +242,6 @@ const jimengEnsureConfigJS = `(async (cfg, trace) => {
 			el.click();
 			return true;
 		} catch (e) { return false; }
-	}
-	function findGen() {
-		var selector = '[data-testid="dreamina.generator"]';
-		var gen = document.querySelector(selector);
-		trace?.match('生图工具栏', selector, null, gen);
-		return gen;
 	}
 	function isToolbarPopup(el) {
 		if (!shown(el)) return false;
@@ -229,67 +305,6 @@ const jimengEnsureConfigJS = `(async (cfg, trace) => {
 				for (var w2 = 0; w2 < 10 && shown(modal); w2++) await sleep(25);
 			}
 		}
-	}
-` + cdp.JimengToolbarControlJS + `
-	function findRatioButton(gen) {
-		if (!gen) return null;
-		var selector = 'button,[role="button"]';
-		var btns = Array.from(gen.querySelectorAll(selector));
-		var hit = btns.find(function (el) {
-			if (!shown(el)) return false;
-			if (el.getAttribute('data-testid') === 'dreamina.generator.submit') return false;
-			if (el.getAttribute('role') === 'combobox') return false;
-			var aria = norm(el.getAttribute('aria-label'));
-			if (/^选择生成数量/.test(aria) || /上传参考/.test(aria)) return false;
-			var t = norm(el.innerText || el.textContent);
-			if (!t || /^\d+\s*张$/.test(t)) return false;
-			return /比例|\d+:\d+|1\.5K|2K|3K|4K/i.test(t);
-		});
-		trace?.match('比例和分辨率入口', selector, btns.length, hit);
-		return hit || null;
-	}
-	function findCountButton(gen) {
-		if (!gen) return null;
-		var selector = 'button[aria-label^="选择生成数量"],[role="button"][aria-label^="选择生成数量"]';
-		var btns = Array.from(gen.querySelectorAll(selector));
-		var exact = btns.find(shown);
-		trace?.match('生成数量入口', selector, btns.length, exact);
-		if (exact) return exact;
-		selector = 'button,[role="button"]';
-		btns = Array.from(gen.querySelectorAll(selector));
-		var hit = btns.find(function (el) {
-			if (!shown(el) || el.getAttribute('role') === 'combobox') return false;
-			var t = norm(el.innerText || el.textContent);
-			return /^\d+\s*张$/.test(t);
-		});
-		trace?.match('按张数文字查找', selector, btns.length, hit);
-		return hit || null;
-	}
-	function currentCountOf(btn) {
-		if (!btn) return 0;
-		var aria = norm(btn.getAttribute('aria-label'));
-		var m = aria.match(/(\d+)/);
-		if (m) return parseInt(m[1], 10);
-		var txt = norm(btn.innerText || btn.textContent);
-		var m2 = txt.match(/^(\d+)\s*张$/);
-		return m2 ? parseInt(m2[1], 10) : 0;
-	}
-	function isAutoRatio(v) {
-		var s = norm(v);
-		return s === '' || /^智能(?:比例)?$/i.test(s) || /^(?:smart|auto)$/i.test(s);
-	}
-	function ratioMatches(btn, wantRatio, wantRes) {
-		if (!btn) return false;
-		var t = norm(btn.innerText || btn.textContent);
-		var hasRatio = false;
-		if (isAutoRatio(wantRatio)) {
-			hasRatio = /智能比例|智能/.test(t);
-		} else {
-			var er = escapeRe(norm(wantRatio));
-			hasRatio = new RegExp('(?:^|[^\\d:])' + er + '(?:$|[^\\d:])').test(t);
-		}
-		var hasRes = !wantRes || new RegExp('(?:^|[^a-z0-9.])' + escapeRe(norm(wantRes)) + '(?:$|[^a-z0-9.])', 'i').test(t);
-		return hasRatio && hasRes;
 	}
 ` + cdp.JimengSelectJS + `
 	async function waitForControl(getter, deadline, maxMs) {
@@ -473,7 +488,7 @@ const jimengEnsureConfigJS = `(async (cfg, trace) => {
 	var deadline = Date.now() + (cfg.timeoutMs || 10000);
 	var gen = null;
 	while (Date.now() < deadline) {
-		gen = findGen();
+		gen = findGen(trace);
 		if (gen && (findCombobox(gen, '创作类型', shown, trace) || findCombobox(gen, '模型', shown, trace))) break;
 		await sleep(40);
 	}
@@ -490,74 +505,26 @@ const jimengEnsureConfigJS = `(async (cfg, trace) => {
 	var r2 = await ensureCombobox('模型', cfg.model || 'Seedream 4.7', deadline, trace);
 	if (!r2.ok) return JSON.stringify(r2);
 
-	var ratioBtn = await waitForControl(function () { return findRatioButton(findGen()); }, deadline, 3500);
+	var ratioBtn = await waitForControl(function () { return findRatioButton(findGen(), trace); }, deadline, 3500);
 	if (!ratioBtn) return JSON.stringify({ ok: false, error: '未找到即梦比例与分辨率入口' });
-	var targetRatio = (cfg.ratio === undefined || cfg.ratio === null) ? '3:4' : String(cfg.ratio);
-	var r3 = await ensureRatioAndRes(targetRatio, cfg.resolution || '2k', deadline);
+	var r3 = await ensureRatioAndRes(targetRatio(cfg), cfg.resolution || '2k', deadline);
 	if (!r3.ok) return JSON.stringify(r3);
 
-	var countBtn = await waitForControl(function () { return findCountButton(findGen()); }, deadline, 3500);
+	var countBtn = await waitForControl(function () { return findCountButton(findGen(), trace); }, deadline, 3500);
 	if (!countBtn) return JSON.stringify({ ok: false, error: '未找到即梦生成数量入口' });
 	var r4 = await ensureCount(cfg.count || 6, deadline);
 	if (!r4.ok) return JSON.stringify(r4);
 
+	if (!configActive(cfg)) return JSON.stringify({ ok: false, error: '即梦参数已变化，未能确认模型、比例、分辨率和张数' });
+	// 编辑器和按钮可能在写词后重绘，点击前再从当前工具栏读取，避免使用旧节点。
+	window.tulaiJimengConfigActive = composer => configActive(cfg, composer);
 	window.__tulaiJimengExpectedCount = cfg.count || 6;
 	return JSON.stringify({ ok: true });
 })`
 
 const jimengConfigActiveJS = `((cfg) => {
-	function norm(v) { return String(v || '').replace(/\s+/g, ' ').trim(); }
-	function escapeRe(s) { return String(s || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
-	function textMatchesToken(text, want) {
-		var clean = norm(text).toLowerCase();
-		var target = norm(want).toLowerCase();
-		if (!clean || !target) return false;
-		if (clean === target) return true;
-		var pat = escapeRe(target).replace(/\s+/g, '\\s+');
-		return new RegExp('(?:^|[^a-z0-9.])' + pat + '(?:$|[^a-z0-9.])', 'i').test(clean);
-	}
-	function shown(el) {
-		if (!el || !el.isConnected) return false;
-		if (el.closest && el.closest('[aria-hidden="true"],[data-generator-preview-ignore="true"],[class*="prompt-editor-sizer"]')) return false;
-		var r = el.getBoundingClientRect ? el.getBoundingClientRect() : { width: 0, height: 0 };
-		if (r.width <= 4 || r.height <= 4) return false;
-		var st = getComputedStyle(el);
-		return st.display !== 'none' && st.visibility !== 'hidden' && parseFloat(st.opacity) > 0.05;
-	}
-	var gen = document.querySelector('[data-testid="dreamina.generator"]');
-	if (!gen) return false;
-` + cdp.JimengToolbarControlJS + `
-	var modeBox = findCombobox(gen, '创作类型');
-	var modelBox = findCombobox(gen, '模型');
-	if (!modeBox || !textMatchesToken(modeBox.innerText || modeBox.textContent, cfg.mode || '图片生成')) return false;
-	if (!modelBox || !textMatchesToken(modelBox.innerText || modelBox.textContent, cfg.model || 'Seedream 4.7')) return false;
-	var btns = Array.from(gen.querySelectorAll('button,[role="button"]')).filter(shown);
-	var ratioBtn = btns.find(function (el) {
-		if (el.getAttribute('data-testid') === 'dreamina.generator.submit' || el.getAttribute('role') === 'combobox') return false;
-		var aria = norm(el.getAttribute('aria-label'));
-		if (/^选择生成数量/.test(aria) || /上传参考/.test(aria)) return false;
-		var t = norm(el.innerText || el.textContent);
-		return t && !/^\d+\s*张$/.test(t) && /比例|\d+:\d+|1\.5K|2K|3K|4K/i.test(t);
-	});
-	if (!ratioBtn) return false;
-	var rt = norm(ratioBtn.innerText || ratioBtn.textContent);
-	var wantAuto = cfg.ratio === '' || /^智能(?:比例)?$/i.test(norm(cfg.ratio)) || /^(?:smart|auto)$/i.test(norm(cfg.ratio));
-	if (wantAuto) {
-		if (!/智能比例|智能/.test(rt)) return false;
-	} else if (cfg.ratio && !new RegExp('(?:^|[^\\d:])' + escapeRe(norm(cfg.ratio)) + '(?:$|[^\\d:])').test(rt)) {
-		return false;
-	}
-	if (cfg.resolution && !new RegExp('(?:^|[^a-z0-9.])' + escapeRe(norm(cfg.resolution)) + '(?:$|[^a-z0-9.])', 'i').test(rt)) return false;
-	if (cfg.count > 0) {
-		var countBtn = btns.find(function (el) {
-			var aria = norm(el.getAttribute('aria-label'));
-			return /^选择生成数量/.test(aria) || /^\d+\s*张$/.test(norm(el.innerText || el.textContent));
-		});
-		if (!countBtn) return false;
-		var m = (norm(countBtn.getAttribute('aria-label')) + ' ' + norm(countBtn.innerText || countBtn.textContent)).match(/(\d+)/);
-		if (!m || parseInt(m[1], 10) !== cfg.count) return false;
-	}
-	return true;
+` + jimengConfigControlsJS + `
+	return configActive(cfg, window.__tulaiComposer);
 })`
 
 func (j *Jimeng) configArgs(timeoutMs int) jimengConfigArgs {

@@ -41,6 +41,10 @@ jobs:
           go-version-file: go.mod
           cache: true
       - uses: oven-sh/setup-bun@v2
+      - name: Test standalone fingerprint module
+        run: |
+          go -C fingerprint vet ./...
+          go -C fingerprint test -short -race ./...
       - name: Test
         run: go test ./... -short -race -timeout 20m
       - name: Vet and build all commands
@@ -54,9 +58,9 @@ jobs:
           bun run --cwd frontend test
           bun run --cwd frontend build
       - name: Install fingerprint test dependencies
-        run: npm ci --prefix internal/fingerprint/driver --ignore-scripts --omit=dev --no-audit --no-fund
+        run: npm ci --prefix fingerprint/kernel/driver --ignore-scripts --omit=dev --no-audit --no-fund
       - name: Fingerprint policy tests
-        run: node --test internal/fingerprint/driver/*.test.mjs
+        run: node --test fingerprint/kernel/driver/*.test.mjs
       - name: Extension tests
         run: |
           for f in $(find extension -name '*_test.js' | LC_ALL=C sort); do
@@ -81,8 +85,8 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-      - name: Test Windows browser, runtime, downloads, and updater
-        run: go test ./internal/browser ./internal/fingerprint ./internal/download ./internal/update ./cmd/tulai -short
+      - name: Test Windows browser, runtime, and updater
+        run: go test ./internal/browser github.com/xxww0098/tulai/fingerprint/... ./internal/fingerprint ./internal/update ./cmd/tulai -short
       - name: Build all commands on Windows
         run: go build ./cmd/...
       - name: Vet
@@ -100,7 +104,7 @@ jobs:
         os: ${{ fromJSON(github.event_name == 'pull_request' && '["windows-latest","macos-latest"]' || '["windows-latest"]') }}
         suite:
           - name: browser
-            packages: ./internal/browser ./internal/cdp ./internal/captcha
+            packages: github.com/xxww0098/tulai/fingerprint/... ./internal/fingerprint ./internal/browser ./internal/cdp ./internal/captcha
           - name: strategy
             packages: ./internal/strategy
     steps:
@@ -109,27 +113,25 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-      # The smoke install downloads Node, playwright-core and the pinned
-      # fingerprint-chromium archive into the user config dir; cache it keyed
-      # on the pinned versions and lockfile so runs skip the downloads.
-      - name: Cache Fingerprint runtime
+      # The smoke command and all browser fixtures share this test-only runtime.
+      - name: Cache Chromium runtime
         uses: actions/cache@v6
         with:
-          path: |
-            ~/AppData/Roaming/tulai/runtime/fingerprint
-            ~/Library/Application Support/tulai/runtime/fingerprint
-          key: fingerprint-runtime-${{ matrix.os }}-${{ hashFiles('go.mod', 'internal/fingerprint/install.go', 'internal/fingerprint/fingerprint.go', 'internal/fingerprint/driver/package-lock.json') }}
-          restore-keys: fingerprint-runtime-${{ matrix.os }}-
-      - name: Install and smoke-test Fingerprint
+          path: ${{ runner.temp }}/tulai-fingerprint/runtime/chromium
+          key: chromium-runtime-moltskin-${{ matrix.os }}-${{ hashFiles('fingerprint/go.mod', 'fingerprint/kernel/runtime.go', 'fingerprint/kernel/install.go', 'fingerprint/kernel/release.go', 'fingerprint/kernel/driver/package-lock.json') }}
+          restore-keys: chromium-runtime-moltskin-${{ matrix.os }}-
+      - name: Install and smoke-test Chromium
         env:
-          GITHUB_TOKEN: ${{ github.token }}
+          TULAI_FINGERPRINT_TEST_DATA: ${{ runner.temp }}/tulai-fingerprint
         run: go run ./cmd/tulai-fingerprint-smoke
       - name: Account isolation, persistence and page operations
+        env:
+          TULAI_FINGERPRINT_TEST_DATA: ${{ runner.temp }}/tulai-fingerprint
         run: go test -count=1 -timeout 30m -p 1 ${{ matrix.suite.packages }}
 
   fingerprint-bundle:
     needs: guard
-    name: prepare Windows Fingerprint runtime
+    name: prepare Windows Chromium driver
     runs-on: windows-latest
     timeout-minutes: 30
     env:
@@ -143,13 +145,13 @@ jobs:
       - name: Prepare pinned Node and launcher dependencies
         run: go run ./cmd/tulai-fingerprint-bundle
       - name: Verify bundled runtime on Windows
-        run: go test -tags=tulai_fingerprint_bundle -run '^TestEmbeddedWindowsRuntimeLoadsWithoutNetwork$' -count=1 ./internal/fingerprint
+        run: go test -tags=tulai_fingerprint_bundle -run '^TestEmbeddedWindowsRuntimeLoadsWithoutNetwork$' -count=1 github.com/xxww0098/tulai/fingerprint/kernel
       - uses: actions/upload-artifact@v7
         with:
           name: fingerprint-runtime-windows-amd64
           if-no-files-found: error
           retention-days: 1
-          path: internal/fingerprint/bundled/windows-amd64.zip
+          path: fingerprint/kernel/bundled/windows-amd64.zip
 
   package:
     needs: [guard, fingerprint-bundle]
@@ -170,11 +172,11 @@ jobs:
       - uses: actions/download-artifact@v7
         with:
           name: fingerprint-runtime-windows-amd64
-          path: internal/fingerprint/bundled
+          path: fingerprint/kernel/bundled
       - name: Verify Windows runtime bundle before packaging
         env:
           TULAI_REQUIRE_WINDOWS_BUNDLE: "1"
-        run: go test -run '^TestBundledWindowsArchiveUnpacks$' -count=1 ./internal/fingerprint
+        run: go test -run '^TestBundledWindowsArchiveUnpacks$' -count=1 github.com/xxww0098/tulai/fingerprint/kernel
       - name: Package
         env:
           CGO_ENABLED: "0"

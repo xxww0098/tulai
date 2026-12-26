@@ -22,6 +22,7 @@ import (
 	"image/color"
 	"io"
 	"math"
+	"math/bits"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -124,6 +125,10 @@ func Hash(path string) (Signature, error) { return hashFile(path, false) }
 
 // hashFile 和 Hash 一样，scene 为 true 时顺带算同场景角点，省一次解码。
 func hashFile(path string, scene bool) (Signature, error) {
+	return hashFileWithOpts(path, true, scene)
+}
+
+func hashFileWithOpts(path string, needVisual, needScene bool) (Signature, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return Signature{}, err
@@ -132,11 +137,10 @@ func hashFile(path string, scene bool) (Signature, error) {
 	if err != nil {
 		return Signature{}, fmt.Errorf("解码 %s: %w", filepath.Base(path), err)
 	}
-	sig := HashImage(img)
+	sig := hashImageFused(img, needVisual, true)
 	sig.Path = path
 	sig.Bytes = int64(len(data))
-	sig.Pixels = pixelDigest(img)
-	if scene {
+	if needScene {
 		sig.scene = sceneFeatures(img)
 	}
 	return sig, nil
@@ -144,13 +148,716 @@ func hashFile(path string, scene bool) (Signature, error) {
 
 // HashImage 直接对已解码的图像计算感知哈希、平均色、色块布局、视觉指纹与平坦度，不读盘也不算整图像素 SHA-256。
 func HashImage(img image.Image) Signature {
-	sig := PerceptualHashImage(img)
+	return hashImageFused(img, true, false)
+}
+
+func hashImageFused(img image.Image, needVisual, needDigest bool) Signature {
 	if img == nil {
+		return Signature{Flat: true}
+	}
+	b := img.Bounds()
+	w, h := b.Dx(), b.Dy()
+	sig := Signature{Width: w, Height: h}
+	if w <= 0 || h <= 0 {
+		sig.Flat = true
+		if needDigest {
+			sum := sha256.Sum256(nil)
+			sig.Pixels = hex.EncodeToString(sum[:])
+		}
 		return sig
 	}
+	var gray [sampleSide * sampleSide]uint8
+	var px48 [visualSampleSide * visualSampleSide * 3]uint8
+	wantVisual := needVisual && min(w, h) >= visualMinDim
+	if fusedScan(img, gray[:], &sig, &px48, wantVisual, needDigest) {
+		sig.Flat = variance(gray[:]) < flatVariance
+		sig.Hash = phash(gray[:])
+		if wantVisual {
+			sig.visual = visualFeaturesFromRGB48(w, h, &px48)
+		}
+		return sig
+	}
+	sampleGray(img, gray[:])
+	sig.Flat = variance(gray[:]) < flatVariance
+	sig.Hash = phash(gray[:])
 	sig.MeanR, sig.MeanG, sig.MeanB, sig.Layout = colorStats(img)
-	sig.visual = visualFeatures(img)
+	if wantVisual {
+		sig.visual = visualFeatures(img)
+	}
+	if needDigest {
+		sig.Pixels = pixelDigest(img)
+	}
 	return sig
+}
+
+// ycbcrShifts returns bit shifts for YCbCr subsampling ratio, or ok=false for exotic ratios.
+func ycbcrShifts(ratio image.YCbCrSubsampleRatio) (xShift, yShift uint, ok bool) {
+	switch ratio {
+	case image.YCbCrSubsampleRatio444:
+		return 0, 0, true
+	case image.YCbCrSubsampleRatio422:
+		return 1, 0, true
+	case image.YCbCrSubsampleRatio420:
+		return 1, 1, true
+	case image.YCbCrSubsampleRatio440:
+		return 0, 1, true
+	case image.YCbCrSubsampleRatio411:
+		return 2, 0, true
+	case image.YCbCrSubsampleRatio410:
+		return 2, 1, true
+	default:
+		return 0, 0, false
+	}
+}
+
+// fusedScan computes sampleGray (32×32), colorStats (8×8 + mean), optional sampleRGB48 (48×48),
+// and optional pixelDigest (streaming SHA-256) in a single L1-resident row sweep.
+func fusedScan(img image.Image, gray []uint8, sig *Signature, px48 *[visualSampleSide * visualSampleSide * 3]uint8, wantVisual, wantDigest bool) bool {
+	b := img.Bounds()
+	w, h := b.Dx(), b.Dy()
+	// Verify supported concrete type up front.
+	var (
+		srcRGBA  *image.RGBA
+		srcNRGBA *image.NRGBA
+		srcYCbCr *image.YCbCr
+		srcGray  *image.Gray
+		xShift   uint
+		yShift   uint
+	)
+	switch s := img.(type) {
+	case *image.RGBA:
+		srcRGBA = s
+	case *image.NRGBA:
+		srcNRGBA = s
+	case *image.YCbCr:
+		xs, ys, ok := ycbcrShifts(s.SubsampleRatio)
+		if !ok {
+			return false
+		}
+		srcYCbCr, xShift, yShift = s, xs, ys
+	case *image.Gray:
+		srcGray = s
+	default:
+		return false
+	}
+
+	// Precompute column -> layout cell index.
+	var cellXStack [4096]int
+	var cellX []int
+	if w <= len(cellXStack) {
+		cellX = cellXStack[:w]
+	} else {
+		cellX = make([]int, w)
+	}
+	for x := 0; x < w; x++ {
+		cellX[x] = x * layoutSide / w
+	}
+
+	// Precompute exact 32×32 sampleGray X and Y boundaries (matches sampleGray* identically).
+	var gx0, gx1 [sampleSide]int
+	var gy0, gy1 [sampleSide]int
+	for gx := 0; gx < sampleSide; gx++ {
+		x0 := gx * w / sampleSide
+		x1 := (gx + 1) * w / sampleSide
+		if x1 <= x0 {
+			x1 = x0 + 1
+		}
+		gx0[gx], gx1[gx] = x0, x1
+	}
+	for gy := 0; gy < sampleSide; gy++ {
+		y0 := gy * h / sampleSide
+		y1 := (gy + 1) * h / sampleSide
+		if y1 <= y0 {
+			y1 = y0 + 1
+		}
+		gy0[gy], gy1[gy] = y0, y1
+	}
+
+	// Precompute exact 48×48 sampleRGB48 X and Y boundaries (matches sampleRGB48* identically).
+	var vx0, vx1 [visualSampleSide]int
+	var vy0, vy1 [visualSampleSide]int
+	if wantVisual {
+		for gx := 0; gx < visualSampleSide; gx++ {
+			x0 := gx * w / visualSampleSide
+			x1 := min(w, max(x0+1, (gx+1)*w/visualSampleSide))
+			vx0[gx], vx1[gx] = x0, x1
+		}
+		for gy := 0; gy < visualSampleSide; gy++ {
+			y0 := gy * h / visualSampleSide
+			y1 := min(h, max(y0+1, (gy+1)*h/visualSampleSide))
+			vy0[gy], vy1[gy] = y0, y1
+		}
+	}
+
+	var sha = sha256.New()
+	var rowBuf []byte
+	if wantDigest {
+		var dims [8]byte
+		binary.BigEndian.PutUint32(dims[:4], uint32(w))
+		binary.BigEndian.PutUint32(dims[4:], uint32(h))
+		sha.Write(dims[:])
+		if srcRGBA == nil {
+			rowBuf = make([]byte, w*4)
+		}
+	}
+
+	// Accumulators for colorStats (8×8), sampleGray (32×32 rows), and sampleRGB48 (48×48 rows).
+	var sums [layoutSide * layoutSide][3]uint64
+	// Fast column map for layout when w >= 8; row index in active g/v bins.
+	// Note: for images smaller than 32 (or 48), multiple output bins overlap the same source pixel,
+	// so we use the exact fallback for tiny images where w < 48 || h < 48.
+	if w < sampleSide || h < sampleSide || (wantVisual && (w < visualSampleSide || h < visualSampleSide)) {
+		return false
+	}
+
+	// For w >= sampleSide && h >= sampleSide, every source pixel belongs to EXACTLY ONE gx bin
+	// (because floor((gx+1)*w/32) > floor(gx*w/32) strictly!). Same for gy, vx, vy when >= 48!
+	var gColStack [4096]uint8
+	var gCol []uint8
+	if w <= len(gColStack) {
+		gCol = gColStack[:w]
+	} else {
+		gCol = make([]uint8, w)
+	}
+	for gx := 0; gx < sampleSide; gx++ {
+		for x := gx0[gx]; x < gx1[gx]; x++ {
+			gCol[x] = uint8(gx)
+		}
+	}
+	var vColStack [4096]uint8
+	var vCol []uint8
+	if wantVisual {
+		if w <= len(vColStack) {
+			vCol = vColStack[:w]
+		} else {
+			vCol = make([]uint8, w)
+		}
+		for gx := 0; gx < visualSampleSide; gx++ {
+			for x := vx0[gx]; x < vx1[gx]; x++ {
+				vCol[x] = uint8(gx)
+			}
+		}
+	}
+
+	// For w*h >= 256*256 && !wantDigest, scan horizontal strips in parallel and reduce
+	// the tiny fixed-size accumulators deterministically for bit-for-bit parity.
+	if !wantDigest && w*h >= 256*256 {
+		workers := min(runtime.GOMAXPROCS(0), 8, h/32)
+		if workers >= 2 {
+			type stripAcc struct {
+				sums    [layoutSide * layoutSide][3]uint64
+				gSum    [sampleSide * sampleSide]uint64
+				gCnt    [sampleSide * sampleSide]uint64
+				vSumR   [visualSampleSide * visualSampleSide]uint64
+				vSumG   [visualSampleSide * visualSampleSide]uint64
+				vSumB   [visualSampleSide * visualSampleSide]uint64
+				vCnt    [visualSampleSide * visualSampleSide]uint64
+			}
+			// Build row -> gy / vy bin maps (for h >= 48 every row belongs to one bin).
+			var gRowMapStack [4096]uint8
+			var gRowMap []uint8
+			if h <= len(gRowMapStack) {
+				gRowMap = gRowMapStack[:h]
+			} else {
+				gRowMap = make([]uint8, h)
+			}
+			for gy := 0; gy < sampleSide; gy++ {
+				for y := gy0[gy]; y < gy1[gy]; y++ {
+					gRowMap[y] = uint8(gy)
+				}
+			}
+			var vRowMapStack [4096]uint8
+			var vRowMap []uint8
+			if wantVisual {
+				if h <= len(vRowMapStack) {
+					vRowMap = vRowMapStack[:h]
+				} else {
+					vRowMap = make([]uint8, h)
+				}
+				for gy := 0; gy < visualSampleSide; gy++ {
+					for y := vy0[gy]; y < vy1[gy]; y++ {
+						vRowMap[y] = uint8(gy)
+					}
+				}
+			}
+			accs := make([]stripAcc, workers)
+			rowsPer := (h + workers - 1) / workers
+			var wg sync.WaitGroup
+			for wi := 0; wi < workers; wi++ {
+				y0 := wi * rowsPer
+				if y0 >= h {
+					break
+				}
+				y1 := min(h, y0+rowsPer)
+				wg.Add(1)
+				go func(wi, y0, y1 int) {
+					defer wg.Done()
+					acc := &accs[wi]
+					for y := y0; y < y1; y++ {
+						sy := b.Min.Y + y
+						cRow := (y * layoutSide / h) * layoutSide
+						gBase := int(gRowMap[y]) * sampleSide
+						var vBase int
+						if wantVisual {
+							vBase = int(vRowMap[y]) * visualSampleSide
+						}
+						if srcYCbCr != nil {
+							cy := (sy >> yShift) - (srcYCbCr.Rect.Min.Y >> yShift)
+							cbRow := srcYCbCr.Cb[cy*srcYCbCr.CStride:]
+							crRow := srcYCbCr.Cr[cy*srcYCbCr.CStride:]
+							yOff := (sy-srcYCbCr.Rect.Min.Y)*srcYCbCr.YStride + (b.Min.X - srcYCbCr.Rect.Min.X)
+							yPix := srcYCbCr.Y[yOff : yOff+w]
+							cxBase := srcYCbCr.Rect.Min.X >> xShift
+							bxMin := b.Min.X
+							for x := 0; x < w; x++ {
+								ci := ((bxMin + x) >> xShift) - cxBase
+								yy1 := int32(yPix[x]) * 0x10101
+								cb1 := int32(cbRow[ci]) - 128
+								cr1 := int32(crRow[ci]) - 128
+								ri := yy1 + 91881*cr1
+								if uint32(ri)&0xff000000 == 0 {
+									ri >>= 16
+								} else {
+									ri = ^(ri >> 31)
+								}
+								gi := yy1 - 22554*cb1 - 46802*cr1
+								if uint32(gi)&0xff000000 == 0 {
+									gi >>= 16
+								} else {
+									gi = ^(gi >> 31)
+								}
+								bi := yy1 + 116130*cb1
+								if uint32(bi)&0xff000000 == 0 {
+									bi >>= 16
+								} else {
+									bi = ^(bi >> 31)
+								}
+								r, g, bl := uint8(ri), uint8(gi), uint8(bi)
+								s := &acc.sums[cRow+cellX[x]]
+								s[0] += uint64(r)
+								s[1] += uint64(g)
+								s[2] += uint64(bl)
+								gx := gBase + int(gCol[x])
+								acc.gSum[gx] += gray16FromRGB8(r, g, bl)
+								acc.gCnt[gx]++
+								if wantVisual {
+									vx := vBase + int(vCol[x])
+									acc.vSumR[vx] += uint64(r)
+									acc.vSumG[vx] += uint64(g)
+									acc.vSumB[vx] += uint64(bl)
+									acc.vCnt[vx]++
+								}
+							}
+						} else if srcRGBA != nil {
+							off := (sy-srcRGBA.Rect.Min.Y)*srcRGBA.Stride + (b.Min.X-srcRGBA.Rect.Min.X)*4
+							pix := srcRGBA.Pix[off : off+w*4]
+							for x := 0; x < w; x++ {
+								i := x * 4
+								r, g, bl := pix[i], pix[i+1], pix[i+2]
+								s := &acc.sums[cRow+cellX[x]]
+								s[0] += uint64(r)
+								s[1] += uint64(g)
+								s[2] += uint64(bl)
+								gx := gBase + int(gCol[x])
+								acc.gSum[gx] += gray16FromRGB8(r, g, bl)
+								acc.gCnt[gx]++
+								if wantVisual {
+									vx := vBase + int(vCol[x])
+									acc.vSumR[vx] += uint64(r)
+									acc.vSumG[vx] += uint64(g)
+									acc.vSumB[vx] += uint64(bl)
+									acc.vCnt[vx]++
+								}
+							}
+						} else if srcNRGBA != nil {
+							off := (sy-srcNRGBA.Rect.Min.Y)*srcNRGBA.Stride + (b.Min.X-srcNRGBA.Rect.Min.X)*4
+							pix := srcNRGBA.Pix[off : off+w*4]
+							for x := 0; x < w; x++ {
+								i := x * 4
+								a := uint32(pix[i+3])
+								var r, g, bl uint8
+								if a == 255 {
+									r, g, bl = pix[i], pix[i+1], pix[i+2]
+								} else if a > 0 {
+									r = uint8(((uint32(pix[i]) * 0x101 * a) / 0xff) >> 8)
+									g = uint8(((uint32(pix[i+1]) * 0x101 * a) / 0xff) >> 8)
+									bl = uint8(((uint32(pix[i+2]) * 0x101 * a) / 0xff) >> 8)
+								}
+								s := &acc.sums[cRow+cellX[x]]
+								s[0] += uint64(r)
+								s[1] += uint64(g)
+								s[2] += uint64(bl)
+								gx := gBase + int(gCol[x])
+								if a == 255 {
+									acc.gSum[gx] += gray16FromRGB8(r, g, bl)
+								} else if a > 0 {
+									r16 := (uint32(pix[i]) * 0x101 * a) / 0xff
+									g16 := (uint32(pix[i+1]) * 0x101 * a) / 0xff
+									b16 := (uint32(pix[i+2]) * 0x101 * a) / 0xff
+									acc.gSum[gx] += uint64((19595*r16 + 38470*g16 + 7471*b16 + 1<<15) >> 16)
+								}
+								acc.gCnt[gx]++
+								if wantVisual {
+									vx := vBase + int(vCol[x])
+									acc.vSumR[vx] += uint64(r)
+									acc.vSumG[vx] += uint64(g)
+									acc.vSumB[vx] += uint64(bl)
+									acc.vCnt[vx]++
+								}
+							}
+						} else {
+							off := (sy-srcGray.Rect.Min.Y)*srcGray.Stride + (b.Min.X - srcGray.Rect.Min.X)
+							pix := srcGray.Pix[off : off+w]
+							for x, v := range pix {
+								s := &acc.sums[cRow+cellX[x]]
+								s[0] += uint64(v)
+								s[1] += uint64(v)
+								s[2] += uint64(v)
+								gx := gBase + int(gCol[x])
+								acc.gSum[gx] += uint64(v) * 0x101
+								acc.gCnt[gx]++
+								if wantVisual {
+									vx := vBase + int(vCol[x])
+									acc.vSumR[vx] += uint64(v)
+									acc.vCnt[vx]++
+								}
+							}
+						}
+					}
+				}(wi, y0, y1)
+			}
+			wg.Wait()
+			var gSum [sampleSide * sampleSide]uint64
+			var gCnt [sampleSide * sampleSide]uint64
+			var vSumR, vSumG, vSumB [visualSampleSide * visualSampleSide]uint64
+			var vCnt [visualSampleSide * visualSampleSide]uint64
+			for wi := range accs {
+				a := &accs[wi]
+				for c := range sums {
+					sums[c][0] += a.sums[c][0]
+					sums[c][1] += a.sums[c][1]
+					sums[c][2] += a.sums[c][2]
+				}
+				for i := range gSum {
+					gSum[i] += a.gSum[i]
+					gCnt[i] += a.gCnt[i]
+				}
+				if wantVisual {
+					for i := range vSumR {
+						vSumR[i] += a.vSumR[i]
+						vSumG[i] += a.vSumG[i]
+						vSumB[i] += a.vSumB[i]
+						vCnt[i] += a.vCnt[i]
+					}
+				}
+			}
+			for i := range gSum {
+				if n := gCnt[i]; n > 0 {
+					gray[i] = uint8(gSum[i] / n >> 8)
+				}
+			}
+			if wantVisual {
+				if srcGray != nil {
+					for i := range vSumR {
+						if n := vCnt[i]; n > 0 {
+							v := uint8(vSumR[i] / n)
+							dst := i * 3
+							px48[dst], px48[dst+1], px48[dst+2] = v, v, v
+						}
+					}
+				} else {
+					for i := range vSumR {
+						if n := vCnt[i]; n > 0 {
+							dst := i * 3
+							px48[dst] = uint8(vSumR[i] / n)
+							px48[dst+1] = uint8(vSumG[i] / n)
+							px48[dst+2] = uint8(vSumB[i] / n)
+						}
+					}
+				}
+			}
+			var total [3]uint64
+			for _, s := range sums {
+				total[0] += s[0]
+				total[1] += s[1]
+				total[2] += s[2]
+			}
+			n := uint64(w) * uint64(h)
+			sig.MeanR, sig.MeanG, sig.MeanB = uint8(total[0]/n), uint8(total[1]/n), uint8(total[2]/n)
+			if w >= layoutSide && h >= layoutSide {
+				var cols, rows [layoutSide]uint64
+				for _, c := range cellX {
+					cols[c]++
+				}
+				for y := 0; y < h; y++ {
+					rows[y*layoutSide/h]++
+				}
+				layout := make([]uint8, layoutLen)
+				for cy := 0; cy < layoutSide; cy++ {
+					for cx := 0; cx < layoutSide; cx++ {
+						cell := cy*layoutSide + cx
+						count := cols[cx] * rows[cy]
+						layout[cell*3] = uint8(sums[cell][0] / count)
+						layout[cell*3+1] = uint8(sums[cell][1] / count)
+						layout[cell*3+2] = uint8(sums[cell][2] / count)
+					}
+				}
+				sig.Layout = layout
+			}
+			return true
+		}
+	}
+
+	var gRowSum [sampleSide]uint64
+	var gRowCnt [sampleSide]uint64
+	var vRowR, vRowG, vRowB [visualSampleSide]uint64
+	var vRowCnt [visualSampleSide]uint64
+	gyCur, vyCur := 0, 0
+
+	// Precompute cRow/cX base offsets for YCbCr if needed.
+	var cbRow, crRow []uint8
+	for y := 0; y < h; y++ {
+		sy := b.Min.Y + y
+		cRow := (y * layoutSide / h) * layoutSide
+		var pix []byte
+		if srcYCbCr != nil {
+			cy := (sy >> yShift) - (srcYCbCr.Rect.Min.Y >> yShift)
+			cbRow = srcYCbCr.Cb[cy*srcYCbCr.CStride:]
+			crRow = srcYCbCr.Cr[cy*srcYCbCr.CStride:]
+			yOff := (sy-srcYCbCr.Rect.Min.Y)*srcYCbCr.YStride + (b.Min.X - srcYCbCr.Rect.Min.X)
+			yPix := srcYCbCr.Y[yOff : yOff+w]
+			cxBase := srcYCbCr.Rect.Min.X >> xShift
+			bxMin := b.Min.X
+			if wantVisual {
+				for x := 0; x < w; x++ {
+					ci := ((bxMin + x) >> xShift) - cxBase
+					r, g, bl := color.YCbCrToRGB(yPix[x], cbRow[ci], crRow[ci])
+					if wantDigest {
+						i := x * 4
+						rowBuf[i], rowBuf[i+1], rowBuf[i+2], rowBuf[i+3] = r, g, bl, 255
+					}
+					s := &sums[cRow+cellX[x]]
+					s[0] += uint64(r)
+					s[1] += uint64(g)
+					s[2] += uint64(bl)
+					gx := gCol[x]
+					gRowSum[gx] += gray16FromRGB8(r, g, bl)
+					gRowCnt[gx]++
+					vx := vCol[x]
+					vRowR[vx] += uint64(r)
+					vRowG[vx] += uint64(g)
+					vRowB[vx] += uint64(bl)
+					vRowCnt[vx]++
+				}
+			} else {
+				for x := 0; x < w; x++ {
+					ci := ((bxMin + x) >> xShift) - cxBase
+					r, g, bl := color.YCbCrToRGB(yPix[x], cbRow[ci], crRow[ci])
+					if wantDigest {
+						i := x * 4
+						rowBuf[i], rowBuf[i+1], rowBuf[i+2], rowBuf[i+3] = r, g, bl, 255
+					}
+					s := &sums[cRow+cellX[x]]
+					s[0] += uint64(r)
+					s[1] += uint64(g)
+					s[2] += uint64(bl)
+					gx := gCol[x]
+					gRowSum[gx] += gray16FromRGB8(r, g, bl)
+					gRowCnt[gx]++
+				}
+			}
+			if wantDigest {
+				sha.Write(rowBuf)
+			}
+		} else if srcRGBA != nil {
+			off := (sy-srcRGBA.Rect.Min.Y)*srcRGBA.Stride + (b.Min.X-srcRGBA.Rect.Min.X)*4
+			pix = srcRGBA.Pix[off : off+w*4]
+			if wantDigest {
+				sha.Write(pix)
+			}
+			if wantVisual {
+				for x := 0; x < w; x++ {
+					i := x * 4
+					r, g, bl := pix[i], pix[i+1], pix[i+2]
+					s := &sums[cRow+cellX[x]]
+					s[0] += uint64(r)
+					s[1] += uint64(g)
+					s[2] += uint64(bl)
+					gx := gCol[x]
+					gRowSum[gx] += gray16FromRGB8(r, g, bl)
+					gRowCnt[gx]++
+					vx := vCol[x]
+					vRowR[vx] += uint64(r)
+					vRowG[vx] += uint64(g)
+					vRowB[vx] += uint64(bl)
+					vRowCnt[vx]++
+				}
+			} else {
+				for x := 0; x < w; x++ {
+					i := x * 4
+					r, g, bl := pix[i], pix[i+1], pix[i+2]
+					s := &sums[cRow+cellX[x]]
+					s[0] += uint64(r)
+					s[1] += uint64(g)
+					s[2] += uint64(bl)
+					gx := gCol[x]
+					gRowSum[gx] += gray16FromRGB8(r, g, bl)
+					gRowCnt[gx]++
+				}
+			}
+		} else if srcNRGBA != nil {
+			off := (sy-srcNRGBA.Rect.Min.Y)*srcNRGBA.Stride + (b.Min.X-srcNRGBA.Rect.Min.X)*4
+			pix = srcNRGBA.Pix[off : off+w*4]
+			opaqueRow := true
+			if wantDigest {
+				for i := 3; i < len(pix); i += 4 {
+					if pix[i] != 255 {
+						opaqueRow = false
+						break
+					}
+				}
+				if opaqueRow {
+					sha.Write(pix)
+				}
+			}
+			for x := 0; x < w; x++ {
+				i := x * 4
+				a := uint32(pix[i+3])
+				var r, g, bl uint8
+				if a == 255 {
+					r, g, bl = pix[i], pix[i+1], pix[i+2]
+				} else if a > 0 {
+					r = uint8(((uint32(pix[i]) * 0x101 * a) / 0xff) >> 8)
+					g = uint8(((uint32(pix[i+1]) * 0x101 * a) / 0xff) >> 8)
+					bl = uint8(((uint32(pix[i+2]) * 0x101 * a) / 0xff) >> 8)
+				}
+				if wantDigest && !opaqueRow {
+					rowBuf[i], rowBuf[i+1], rowBuf[i+2], rowBuf[i+3] = r, g, bl, byte(a)
+				}
+				s := &sums[cRow+cellX[x]]
+				s[0] += uint64(r)
+				s[1] += uint64(g)
+				s[2] += uint64(bl)
+				gx := gCol[x]
+				if a == 255 {
+					gRowSum[gx] += gray16FromRGB8(r, g, bl)
+				} else if a > 0 {
+					r16 := (uint32(pix[i]) * 0x101 * a) / 0xff
+					g16 := (uint32(pix[i+1]) * 0x101 * a) / 0xff
+					b16 := (uint32(pix[i+2]) * 0x101 * a) / 0xff
+					gRowSum[gx] += uint64((19595*r16 + 38470*g16 + 7471*b16 + 1<<15) >> 16)
+				}
+				gRowCnt[gx]++
+				if wantVisual {
+					vx := vCol[x]
+					vRowR[vx] += uint64(r)
+					vRowG[vx] += uint64(g)
+					vRowB[vx] += uint64(bl)
+					vRowCnt[vx]++
+				}
+			}
+			if wantDigest && !opaqueRow {
+				sha.Write(rowBuf)
+			}
+		} else {
+			off := (sy-srcGray.Rect.Min.Y)*srcGray.Stride + (b.Min.X - srcGray.Rect.Min.X)
+			pix = srcGray.Pix[off : off+w]
+			for x, v := range pix {
+				if wantDigest {
+					i := x * 4
+					rowBuf[i], rowBuf[i+1], rowBuf[i+2], rowBuf[i+3] = v, v, v, 255
+				}
+				s := &sums[cRow+cellX[x]]
+				s[0] += uint64(v)
+				s[1] += uint64(v)
+				s[2] += uint64(v)
+				gx := gCol[x]
+				gRowSum[gx] += uint64(v) * 0x101
+				gRowCnt[gx]++
+				if wantVisual {
+					vx := vCol[x]
+					vRowR[vx] += uint64(v)
+					vRowCnt[vx]++
+				}
+			}
+			if wantDigest {
+				sha.Write(rowBuf)
+			}
+		}
+
+		// Flush 32×32 gray bin row when reaching gy1[gyCur].
+		if y+1 == gy1[gyCur] {
+			rowOff := gyCur * sampleSide
+			for gx := 0; gx < sampleSide; gx++ {
+				if n := gRowCnt[gx]; n > 0 {
+					gray[rowOff+gx] = uint8(gRowSum[gx] / n >> 8)
+				}
+			}
+			gRowSum = [sampleSide]uint64{}
+			gRowCnt = [sampleSide]uint64{}
+			gyCur++
+		}
+		// Flush 48×48 RGB bin row when reaching vy1[vyCur].
+		if wantVisual && y+1 == vy1[vyCur] {
+			base := vyCur * visualSampleSide * 3
+			if srcGray != nil {
+				for gx := 0; gx < visualSampleSide; gx++ {
+					if n := vRowCnt[gx]; n > 0 {
+						v := uint8(vRowR[gx] / n)
+						dst := base + gx*3
+						px48[dst], px48[dst+1], px48[dst+2] = v, v, v
+					}
+				}
+			} else {
+				for gx := 0; gx < visualSampleSide; gx++ {
+					if n := vRowCnt[gx]; n > 0 {
+						dst := base + gx*3
+						px48[dst] = uint8(vRowR[gx] / n)
+						px48[dst+1] = uint8(vRowG[gx] / n)
+						px48[dst+2] = uint8(vRowB[gx] / n)
+					}
+				}
+			}
+			vRowR = [visualSampleSide]uint64{}
+			vRowG = [visualSampleSide]uint64{}
+			vRowB = [visualSampleSide]uint64{}
+			vRowCnt = [visualSampleSide]uint64{}
+			vyCur++
+		}
+	}
+
+	if wantDigest {
+		sig.Pixels = hex.EncodeToString(sha.Sum(nil))
+	}
+	var total [3]uint64
+	for _, s := range sums {
+		total[0] += s[0]
+		total[1] += s[1]
+		total[2] += s[2]
+	}
+	n := uint64(w) * uint64(h)
+	sig.MeanR, sig.MeanG, sig.MeanB = uint8(total[0]/n), uint8(total[1]/n), uint8(total[2]/n)
+	if w >= layoutSide && h >= layoutSide {
+		var cols, rows [layoutSide]uint64
+		for _, c := range cellX {
+			cols[c]++
+		}
+		for y := 0; y < h; y++ {
+			rows[y*layoutSide/h]++
+		}
+		layout := make([]uint8, layoutLen)
+		for cy := 0; cy < layoutSide; cy++ {
+			for cx := 0; cx < layoutSide; cx++ {
+				cell := cy*layoutSide + cx
+				count := cols[cx] * rows[cy]
+				layout[cell*3] = uint8(sums[cell][0] / count)
+				layout[cell*3+1] = uint8(sums[cell][1] / count)
+				layout[cell*3+2] = uint8(sums[cell][2] / count)
+			}
+		}
+		sig.Layout = layout
+	}
+	return true
 }
 
 // PerceptualHashImage 仅计算洗图质检所需的 32×32 感知哈希与平坦度，跳过全图平均色与像素 SHA-256。
@@ -594,75 +1301,57 @@ func variance(gray []uint8) float64 {
 	return acc / float64(len(gray))
 }
 
-// cosTable 是 DCT 的余弦表，算一次就够。k 行 i 列是 cos(π(2i+1)k/2N)。
-var cosTable = sync.OnceValue(func() [sampleSide][sampleSide]float64 {
-	var t [sampleSide][sampleSide]float64
-	for k := 0; k < sampleSide; k++ {
+// dctTableLow 是仅取低频 0..lowFreq-1 行的预归一化余弦表，算一次就够。
+var dctTableLow = sync.OnceValue(func() [lowFreq][sampleSide]float64 {
+	var t [lowFreq][sampleSide]float64
+	c0 := math.Sqrt(1.0 / float64(sampleSide))
+	ck := math.Sqrt(2.0 / float64(sampleSide))
+	for k := 0; k < lowFreq; k++ {
+		scale := ck
+		if k == 0 {
+			scale = c0
+		}
 		for i := 0; i < sampleSide; i++ {
-			t[k][i] = math.Cos(math.Pi * float64((2*i+1)*k) / float64(2*sampleSide))
+			t[k][i] = scale * math.Cos(math.Pi*float64((2*i+1)*k)/float64(2*sampleSide))
 		}
 	}
 	return t
 })
 
-// dct1d 就地做一维 DCT-II，用正交归一化系数。
-func dct1d(v []float64) {
-	tab := cosTable()
-	out := make([]float64, len(v))
-	for k := range v {
-		var sum float64
-		row := tab[k]
-		for i := range v {
-			sum += v[i] * row[i]
-		}
-		c := math.Sqrt(2.0 / float64(len(v)))
-		if k == 0 {
-			c = math.Sqrt(1.0 / float64(len(v)))
-		}
-		out[k] = c * sum
-	}
-	copy(v, out)
-}
-
-// phash 先对 32×32 灰度做二维 DCT，再取左上 8×8 的低频系数（不含直流项），
-// 以中位数为界取 63 位。频域表示对整体亮度、对比度和压缩噪声都不敏感。
+// phash 先对 32×32 灰度做截断二维 DCT（仅算左上 8×8 低频系数，零堆分配），
+// 再以中位数为界取 63 位（不含直流项）。
 func phash(gray []uint8) uint64 {
-	field := make([][]float64, sampleSide)
-	flat := make([]float64, sampleSide*sampleSide)
+	tab := dctTableLow()
+	var rowDCT [sampleSide][lowFreq]float64
 	for y := 0; y < sampleSide; y++ {
-		field[y] = flat[y*sampleSide : (y+1)*sampleSide]
-		for x := 0; x < sampleSide; x++ {
-			field[y][x] = float64(gray[y*sampleSide+x])
+		gRow := gray[y*sampleSide : (y+1)*sampleSide]
+		for k := 0; k < lowFreq; k++ {
+			tk := &tab[k]
+			var sum float64
+			for x := 0; x < sampleSide; x++ {
+				sum += float64(gRow[x]) * tk[x]
+			}
+			rowDCT[y][k] = sum
 		}
 	}
-	for y := 0; y < sampleSide; y++ {
-		dct1d(field[y])
-	}
-	col := make([]float64, sampleSide)
-	for x := 0; x < sampleSide; x++ {
-		for y := 0; y < sampleSide; y++ {
-			col[y] = field[y][x]
-		}
-		dct1d(col)
-		for y := 0; y < sampleSide; y++ {
-			field[y][x] = col[y]
-		}
-	}
-	// 左上 8×8 是低频，直流项 (0,0) 只反映平均亮度，丢掉。
-	values := make([]float64, 0, lowFreq*lowFreq-1)
-	for y := 0; y < lowFreq; y++ {
-		for x := 0; x < lowFreq; x++ {
-			if x == 0 && y == 0 {
+	var values [lowFreq*lowFreq - 1]float64
+	idx := 0
+	for ky := 0; ky < lowFreq; ky++ {
+		tky := &tab[ky]
+		for kx := 0; kx < lowFreq; kx++ {
+			if kx == 0 && ky == 0 {
 				continue
 			}
-			values = append(values, field[y][x])
+			var sum float64
+			for y := 0; y < sampleSide; y++ {
+				sum += rowDCT[y][kx] * tky[y]
+			}
+			values[idx] = sum
+			idx++
 		}
 	}
-	if len(values) == 0 {
-		return 0
-	}
-	sorted := append([]float64(nil), values...)
-	sort.Float64s(sorted)
+	sorted := values
+	sort.Float64s(sorted[:])
 	median := sorted[len(sorted)/2]
 	var h uint64
 	for i, v := range values {
@@ -675,13 +1364,7 @@ func phash(gray []uint8) uint64 {
 
 // Hamming 两个指纹差几位，0 到 63。
 func Hamming(a, b uint64) int {
-	x := a ^ b
-	n := 0
-	for x != 0 {
-		x &= x - 1
-		n++
-	}
-	return n
+	return bits.OnesCount64(a ^ b)
 }
 
 // Similar 两张图算不算重复。
@@ -737,7 +1420,26 @@ func layoutDiffers(a, b []uint8) bool {
 	if len(a) != layoutLen || len(b) != layoutLen {
 		return false
 	}
-	return colorDiffCount(a, b) > layoutMaxCells
+	ka, kb := 1.0, 1.0
+	switch la, lb := layoutLuma(a), layoutLuma(b); {
+	case la > lb && lb > 0:
+		kb = min(la/lb, layoutMaxGain)
+	case lb > la && la > 0:
+		ka = min(lb/la, layoutMaxGain)
+	}
+	cells := 0
+	for i := 0; i+2 < len(a); i += 3 {
+		for c := i; c < i+3; c++ {
+			if math.Abs(min(float64(a[c])*ka, 255)-min(float64(b[c])*kb, 255)) > layoutCellGap {
+				cells++
+				if cells > layoutMaxCells {
+					return true
+				}
+				break
+			}
+		}
+	}
+	return false
 }
 
 // colorDiffCount 逐个比较两串等长的 RGB 色块，先按整体平均亮度对齐，再数有几块颜色差得多。
@@ -810,26 +1512,45 @@ func GroupInto(sigs []Signature, opts Options) []Group {
 	sort.SliceStable(order, func(x, y int) bool { return better(sigs[order[x]], sigs[order[y]]) })
 	keepOf := make([]int, n)
 	var keeps []int
-	exact := map[string]int{}
+	var keepHashes []uint64
+	exact := make(map[string]int, n)
+	maxDist := opts.MaxDistance
 	for _, i := range order {
-		p := sigs[i].Pixels
-		if k, ok := exact[p]; ok && p != "" {
-			keepOf[i] = k
-			continue
-		}
-		best, bestDist := -1, 0
-		similar := similarToKeeps(sigs, keeps, i, opts)
-		for x, k := range keeps {
-			if !similar[x] {
+		si := sigs[i]
+		p := si.Pixels
+		if p != "" {
+			if k, ok := exact[p]; ok {
+				keepOf[i] = k
 				continue
 			}
-			if d := Hamming(sigs[k].Hash, sigs[i].Hash); best < 0 || d < bestDist {
+		}
+		best, bestDist := -1, maxDist+1
+		if maxDist > 0 {
+			hi := si.Hash
+			for x, kh := range keepHashes {
+				d := bits.OnesCount64(kh ^ hi)
+				if d >= bestDist {
+					continue
+				}
+				k := keeps[x]
+				sk := sigs[k]
+				if sk.Flat && si.Flat {
+					if !opts.IgnoreFlatColor && colorGap(sk, si) > flatColorGap {
+						continue
+					}
+				} else if layoutDiffers(sk.Layout, si.Layout) {
+					continue
+				}
 				best, bestDist = k, d
+				if bestDist == 0 {
+					break
+				}
 			}
 		}
 		if best < 0 {
 			best = i
 			keeps = append(keeps, i)
+			keepHashes = append(keepHashes, si.Hash)
 		}
 		keepOf[i] = best
 		if p != "" {
@@ -927,21 +1648,132 @@ func groupIntoMedoid(sigs []Signature, opts Options) []Group {
 	}
 	upper := make([][]adjEdge, m)
 	if m >= 2 {
-		workers := min(runtime.NumCPU(), 8, m)
-		var wg sync.WaitGroup
-		for w := 0; w < workers; w++ {
-			wg.Go(func() {
-				for a := w; a < m; a += workers {
-					sa := sigs[canon[a]]
-					for b := a + 1; b < m; b++ {
-						if ok, weight := pairMatch(sa, sigs[canon[b]], opts); ok {
-							upper[a] = append(upper[a], adjEdge{to: b, weight: weight})
+		if !opts.Scene {
+			// pHash pass with flat POPCNT array + edge-sorted visual sweep window.
+			canonHashes := make([]uint64, m)
+			for i, idx := range canon {
+				canonHashes[i] = sigs[idx].Hash
+			}
+			vm := effectiveVisual(opts)
+			broad := vm >= VisualStrict
+			edgeOrder := make([]int, 0, m)
+			for i, idx := range canon {
+				s := sigs[idx]
+				if !s.Flat && s.visual != nil {
+					edgeOrder = append(edgeOrder, i)
+				}
+			}
+			sort.Slice(edgeOrder, func(i, j int) bool {
+				return sigs[canon[edgeOrder[i]]].visual.edge < sigs[canon[edgeOrder[j]]].visual.edge
+			})
+			edgeLimit := make([]int, len(edgeOrder))
+			for pos, c := range edgeOrder {
+				maxEdge := float32(float64(sigs[canon[c]].visual.edge) / 0.62)
+				hi := pos + 1
+				for hi < len(edgeOrder) && sigs[canon[edgeOrder[hi]]].visual.edge <= maxEdge {
+					hi++
+				}
+				edgeLimit[pos] = hi
+			}
+			edgeWorkers := min(runtime.NumCPU(), 8, max(1, m/32))
+			pHashEdges := make([][]adjEdge, m)
+			var wg sync.WaitGroup
+			for w := 0; w < edgeWorkers; w++ {
+				wg.Go(func() {
+					maxDist := opts.MaxDistance
+					if maxDist <= 0 {
+						return
+					}
+					for a := w; a < m; a += edgeWorkers {
+						sa := sigs[canon[a]]
+						ha := canonHashes[a]
+						for b := a + 1; b < m; b++ {
+							d := bits.OnesCount64(ha ^ canonHashes[b])
+							if d > maxDist {
+								continue
+							}
+							sb := sigs[canon[b]]
+							if sa.Flat && sb.Flat {
+								if !opts.IgnoreFlatColor && colorGap(sa, sb) > flatColorGap {
+									continue
+								}
+							} else if layoutDiffers(sa.Layout, sb.Layout) {
+								continue
+							}
+							pHashEdges[a] = append(pHashEdges[a], adjEdge{to: b, weight: 1.5 - float64(d)/100.0})
 						}
 					}
+				})
+			}
+			wg.Wait()
+			// Build fast lookup for already-matched pHash edges only when visual pass is active.
+			for a := 0; a < m; a++ {
+				if len(pHashEdges[a]) > 0 {
+					upper[a] = pHashEdges[a]
 				}
-			})
+			}
+			if vm != VisualOff && len(edgeOrder) >= 2 {
+				type fullEdge struct {
+					from, to int
+					weight   float64
+				}
+				visualEdges := make([][]fullEdge, len(edgeOrder))
+				vWorkers := min(runtime.NumCPU(), 8, max(1, len(edgeOrder)/16))
+				var vwg sync.WaitGroup
+				for w := 0; w < vWorkers; w++ {
+					vwg.Go(func() {
+						for pa := w; pa < len(edgeOrder); pa += vWorkers {
+							a := edgeOrder[pa]
+							sa := sigs[canon[a]]
+							hi := edgeLimit[pa]
+							for pb := pa + 1; pb < hi; pb++ {
+								b := edgeOrder[pb]
+								lo, hiIdx := a, b
+								if b < a {
+									lo, hiIdx = b, a
+								}
+								// Skip pairs already linked by the pHash pass.
+								already := false
+								for _, e := range pHashEdges[lo] {
+									if e.to == hiIdx {
+										already = true
+										break
+									}
+								}
+								if already {
+									continue
+								}
+								if ok, sc := visualMatch(sa, sigs[canon[b]], broad); ok {
+									visualEdges[pa] = append(visualEdges[pa], fullEdge{from: lo, to: hiIdx, weight: sc})
+								}
+							}
+						}
+					})
+				}
+				vwg.Wait()
+				for _, es := range visualEdges {
+					for _, e := range es {
+						upper[e.from] = append(upper[e.from], adjEdge{to: e.to, weight: e.weight})
+					}
+				}
+			}
+		} else {
+			workers := min(runtime.NumCPU(), 8, m)
+			var wg sync.WaitGroup
+			for w := 0; w < workers; w++ {
+				wg.Go(func() {
+					for a := w; a < m; a += workers {
+						sa := sigs[canon[a]]
+						for b := a + 1; b < m; b++ {
+							if ok, weight := pairMatch(sa, sigs[canon[b]], opts); ok {
+								upper[a] = append(upper[a], adjEdge{to: b, weight: weight})
+							}
+						}
+					}
+				})
+			}
+			wg.Wait()
 		}
-		wg.Wait()
 	}
 
 	adj := make([][]adjEdge, m)
@@ -953,6 +1785,26 @@ func groupIntoMedoid(sigs []Signature, opts Options) []Group {
 	}
 
 	assigned := make([]bool, m)
+	deg := make([]int, m)
+	wsum := make([]float64, m)
+	for u := 0; u < m; u++ {
+		deg[u] = len(adj[u])
+		var ws float64
+		for _, e := range adj[u] {
+			ws += e.weight
+		}
+		wsum[u] = ws
+	}
+	markAssigned := func(u int) {
+		assigned[u] = true
+		for _, e := range adj[u] {
+			v := e.to
+			if !assigned[v] {
+				deg[v]--
+				wsum[v] -= e.weight
+			}
+		}
+	}
 	type taggedGroup struct {
 		minIdx int
 		group  Group
@@ -994,32 +1846,22 @@ func groupIntoMedoid(sigs []Signature, opts Options) []Group {
 	for {
 		bestU, bestDeg, bestW := -1, 0, -1.0
 		for u := 0; u < m; u++ {
-			if assigned[u] {
+			if assigned[u] || deg[u] <= 0 {
 				continue
 			}
-			deg := 0
-			var wsum float64
-			for _, e := range adj[u] {
-				if !assigned[e.to] {
-					deg++
-					wsum += e.weight
-				}
-			}
-			if deg == 0 {
-				continue
-			}
-			if deg > bestDeg || (deg == bestDeg && (wsum > bestW || (wsum == bestW && better(sigs[canon[u]], sigs[canon[bestU]])))) {
-				bestU, bestDeg, bestW = u, deg, wsum
+			d, ws := deg[u], wsum[u]
+			if d > bestDeg || (d == bestDeg && (ws > bestW || (ws == bestW && better(sigs[canon[u]], sigs[canon[bestU]])))) {
+				bestU, bestDeg, bestW = u, d, ws
 			}
 		}
 		if bestU < 0 {
 			break
 		}
-		assigned[bestU] = true
+		markAssigned(bestU)
 		all := append([]int(nil), canonCopies[bestU]...)
 		for _, e := range adj[bestU] {
 			if !assigned[e.to] {
-				assigned[e.to] = true
+				markAssigned(e.to)
 				all = append(all, canonCopies[e.to]...)
 			}
 		}
@@ -1085,13 +1927,14 @@ func Run(paths []string, outDir string, opts Options, progress func(done, total 
 	if workers > total {
 		workers = total
 	}
+	needVisual := effectiveVisual(opts) != VisualOff
 	var wg sync.WaitGroup
 	for w := 0; w < workers; w++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			for i := range jobs {
-				sig, err := hashFile(files[i], opts.Scene)
+				sig, err := hashFileWithOpts(files[i], needVisual, opts.Scene)
 				if err != nil {
 					errs[i] = err.Error()
 				} else {
@@ -1139,13 +1982,48 @@ func Run(paths []string, outDir string, opts Options, progress func(done, total 
 	rep.Duplicates = len(dupOf)
 	rep.Unique = len(kept) - rep.Duplicates
 	used := map[string]bool{}
+	type copyJob struct {
+		src, dst string
+	}
+	var copyJobs []copyJob
 	for i := range kept {
 		if dupOf[i] {
 			continue
 		}
-		if err := copyFile(kept[i].Path, outDir, used); err != nil {
-			rep.Failed = append(rep.Failed, err.Error())
-			rep.Unique--
+		dst := reserveDest(kept[i].Path, outDir, used)
+		copyJobs = append(copyJobs, copyJob{src: kept[i].Path, dst: dst})
+	}
+	if len(copyJobs) > 0 {
+		copyWorkers := min(workers, len(copyJobs))
+		if copyWorkers <= 1 {
+			for _, cj := range copyJobs {
+				if err := copyFileTo(cj.src, cj.dst); err != nil {
+					rep.Failed = append(rep.Failed, err.Error())
+					rep.Unique--
+				}
+			}
+		} else {
+			copyErrs := make([]error, len(copyJobs))
+			cjCh := make(chan int, len(copyJobs))
+			for i := range copyJobs {
+				cjCh <- i
+			}
+			close(cjCh)
+			var cwg sync.WaitGroup
+			for range copyWorkers {
+				cwg.Go(func() {
+					for i := range cjCh {
+						copyErrs[i] = copyFileTo(copyJobs[i].src, copyJobs[i].dst)
+					}
+				})
+			}
+			cwg.Wait()
+			for _, err := range copyErrs {
+				if err != nil {
+					rep.Failed = append(rep.Failed, err.Error())
+					rep.Unique--
+				}
+			}
 		}
 	}
 	if err := writeReport(rep); err != nil {
@@ -1168,8 +2046,8 @@ func dedupePaths(paths []string) []string {
 	return out
 }
 
-// copyFile 复制一张图，重名时加 _2、_3，不覆盖输出目录里已有的文件。
-func copyFile(src, dir string, used map[string]bool) error {
+// reserveDest picks a non-colliding destination path and records it in used.
+func reserveDest(src, dir string, used map[string]bool) string {
 	base := filepath.Base(src)
 	ext := filepath.Ext(base)
 	stem := strings.TrimSuffix(base, ext)
@@ -1177,7 +2055,13 @@ func copyFile(src, dir string, used map[string]bool) error {
 	for n := 2; used[name] || exists(filepath.Join(dir, name)); n++ {
 		name = fmt.Sprintf("%s_%d%s", stem, n, ext)
 	}
-	dst := filepath.Join(dir, name)
+	used[name] = true
+	return filepath.Join(dir, name)
+}
+
+func copyFileTo(src, dst string) error {
+	base := filepath.Base(src)
+	name := filepath.Base(dst)
 	in, err := os.Open(src)
 	if err != nil {
 		return fmt.Errorf("读取 %s: %w", base, err)
@@ -1194,8 +2078,12 @@ func copyFile(src, dir string, used map[string]bool) error {
 	if err := out.Close(); err != nil {
 		return fmt.Errorf("写入 %s: %w", name, err)
 	}
-	used[name] = true
 	return nil
+}
+
+// copyFile 复制一张图，重名时加 _2、_3，不覆盖输出目录里已有的文件。
+func copyFile(src, dir string, used map[string]bool) error {
+	return copyFileTo(src, reserveDest(src, dir, used))
 }
 
 func exists(path string) bool {

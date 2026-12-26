@@ -3,6 +3,7 @@ import { resetAppForTests } from "./resetApp";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "@/App";
+import { Tabs } from "@/components/ui/Tabs";
 import {
   getDrawerFrameUrl,
   getEditOrigUrl,
@@ -18,6 +19,7 @@ import {
   TAB_DEDUP,
   TAB_FISSION,
   TAB_GEN,
+  TAB_PROMPTS,
   TAB_WASH,
   useAppStore,
 } from "@/store";
@@ -124,7 +126,77 @@ describe("useSyncedDraft CJK IME & external sync", () => {
   });
 });
 
+describe("Tabs keyboard navigation", () => {
+  it("skips disabled tabs, wraps and leaves IME navigation alone", () => {
+    const change = vi.fn();
+    render(
+      <Tabs
+        options={[
+          { value: "wash", label: "洗图" },
+          { value: "gen", label: "生图", disabled: true },
+          { value: "edit", label: "改图" },
+        ]}
+        value="wash"
+        onValueChange={change}
+      />,
+    );
+    const [first, disabled, last] = screen.getAllByRole("tab");
+    expect(first.tabIndex).toBe(0);
+    expect(disabled.tabIndex).toBe(-1);
+    first.focus();
+    fireEvent.keyDown(first, { key: "ArrowRight", isComposing: true });
+    expect(first).toHaveFocus();
+    expect(change).not.toHaveBeenCalled();
+    fireEvent.keyDown(first, { key: "ArrowRight" });
+    expect(last).toHaveFocus();
+    expect(change).toHaveBeenCalledWith("edit");
+    fireEvent.keyDown(last, { key: "ArrowRight" });
+    expect(first).toHaveFocus();
+    fireEvent.keyDown(first, { key: "End" });
+    expect(last).toHaveFocus();
+    fireEvent.keyDown(last, { key: "Home" });
+    expect(first).toHaveFocus();
+  });
+});
+
 describe("App shell contracts", () => {
+  it("restores a standalone page and ignores unknown view options", () => {
+    window.history.replaceState(null, "", "#tulai?page=prompts&promptView=unknown");
+    render(<App />);
+    expect(useAppStore.getState().shell.tab).toBe(TAB_PROMPTS);
+    expect(window.location.hash).toBe("#tulai?page=prompts");
+    fireEvent.click(screen.getByTestId("nav-dedup"));
+    expect(window.location.hash).toBe("#tulai?page=dedup");
+  });
+
+  it("shares host geometry with portals and keeps mode controls outside drag regions", () => {
+    useAppStore.setState((st) => ({
+      shell: { ...st.shell, tab: TAB_WASH, os: "windows", navManual: true, navCollapsed: false },
+    }));
+    const { unmount } = render(<App />);
+    const main = screen.getByRole("main");
+    expect(document.documentElement).toHaveAttribute("data-os", "windows");
+    expect(main).not.toHaveAttribute("data-folded");
+    const toolbar = main.querySelector(".app-floating-toolbar");
+    expect(toolbar).toHaveClass("app-drag-region");
+    expect(toolbar).toContainElement(screen.getByTestId("wb-mode-tabs").closest(".app-no-drag"));
+
+    act(() => {
+      useAppStore.setState((st) => ({
+        shell: { ...st.shell, os: "darwin", navCollapsed: true },
+      }));
+    });
+    expect(document.documentElement).toHaveAttribute("data-os", "darwin");
+    expect(main).toHaveAttribute("data-folded", "true");
+    expect(screen.queryByTestId("topbar")).not.toBeInTheDocument();
+    expect(screen.getByTestId("wb-composer")).toContainElement(screen.getByTestId("wb-mode-tabs"));
+    expect(screen.getByTestId("wb-config-card")).toContainElement(screen.getByTestId("wb-platform-select"));
+    expect(screen.getByTestId("wb-mode-tabs").closest(".app-no-drag")).toHaveClass("app-rail-overhang");
+    expect(screen.getByTestId("wb-platform-select")).toHaveClass("app-no-drag");
+    unmount();
+    expect(document.documentElement).not.toHaveAttribute("data-os");
+  });
+
   it("renders workbench mode tabs in exact order and hides running/pool badges on workbench", () => {
     useAppStore.setState((st) => ({
       shell: {
@@ -210,7 +282,7 @@ describe("App shell contracts", () => {
     expect(drawer).toBeInTheDocument();
     const expectedLeft = `${Math.round(Math.max(12, (window.innerWidth - Math.min(880, Math.max(320, window.innerWidth - 24))) / 2))}px`;
     const expectedTop = `${Math.round(Math.max(12, (window.innerHeight - Math.min(520, Math.max(260, window.innerHeight - 24))) / 2))}px`;
-    expect(drawer).toHaveStyle({ left: expectedLeft, top: expectedTop });
+    expect(drawer).toHaveStyle({ left: expectedLeft, top: `max(${expectedTop}, var(--app-controls-bottom))` });
     expect(logBtn).toHaveAttribute("aria-pressed", "true");
 
     act(() => {
@@ -225,7 +297,7 @@ describe("App shell contracts", () => {
     });
 
     expect(logBtn).toHaveAttribute("aria-label", "运行日志 (3 条错误)");
-    expect(drawer).toHaveStyle({ left: expectedLeft, top: expectedTop });
+    expect(drawer).toHaveStyle({ left: expectedLeft, top: `max(${expectedTop}, var(--app-controls-bottom))` });
   });
 
   it("hides pool summary on BrowserPage while keeping running badge", () => {
@@ -330,7 +402,8 @@ describe("App shell contracts", () => {
     expect(card).toHaveTextContent("更新 v0.1.41");
     expect(screen.getByTestId("sidebar-update-percent")).toHaveTextContent("64%");
     expect(screen.getByTestId("sidebar-update-progress")).toHaveAttribute("aria-valuenow", "64");
-    expect(card).toHaveTextContent("6.0 MB/s · 剩余 6 秒");
+    expect(card).toHaveTextContent("6.0 MB/s");
+    expect(card).toHaveTextContent("剩余 6 秒");
   });
 
   it("forwards mouse drag buttons bitmask and flushes pending move before mouseReleased", async () => {

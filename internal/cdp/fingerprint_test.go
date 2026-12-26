@@ -21,21 +21,21 @@ import (
 	"testing"
 	"time"
 
-	fpprofile "github.com/xxww0098/realbrowser/fingerprintkernel/profile"
-
+	"github.com/xxww0098/tulai/fingerprint/kernel"
+	fpprofile "github.com/xxww0098/tulai/fingerprint/profile"
 	"github.com/xxww0098/tulai/internal/fingerprint"
 )
 
-func startFingerprintFixture(t *testing.T, headless bool) (*fingerprint.Process, string, *Client) {
+func startFingerprintFixture(t *testing.T, headless bool) (*kernel.Process, string, *Client) {
 	t.Helper()
 	config := os.Getenv("TULAI_FINGERPRINT_TEST_DATA")
-	if _, ok := fingerprint.Installed(config); !ok || testing.Short() {
-		t.Skip("requires a tulai-managed Fingerprint test runtime")
+	if _, ok := kernel.Installed(config); !ok || testing.Short() {
+		t.Skip("requires a tulai-managed Chromium test runtime")
 	}
 	for _, name := range []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"} {
 		t.Setenv(name, "")
 	}
-	proc, err := fingerprint.Start(t.Context(), config, fingerprint.Options{
+	proc, err := kernel.Start(t.Context(), config, kernel.Options{
 		Headless:      headless,
 		Profile:       filepath.Join(t.TempDir(), "fp-profile"),
 		DirectNetwork: true,
@@ -531,7 +531,7 @@ func TestFingerprintCrossOriginIframeAndPageViewAndInputs(t *testing.T) {
 	}
 	// Iframe sits at fixed viewport offset (40, 120); track is (0, 0, 300, 40) and
 	// handle is (10, 4, 44, 32) inside the iframe. Allow 1 CSS px tolerance for
-	// fingerprint-chromium's deterministic sub-pixel ClientRects noise while strictly
+	// fractional display scaling while strictly
 	// verifying the (40, 120) iframe offset was applied.
 	assertSliderRectNear(t, "Handle", look.Hit.Handle, 50, 124, 44, 32, 1.0)
 	assertSliderRectNear(t, "Track", look.Hit.Track, 40, 120, 300, 40, 1.0)
@@ -675,8 +675,8 @@ func assertSliderRectNear(t *testing.T, label string, got SliderRect, wantX, wan
 
 func TestFingerprintProxyEnforcesWebRTCDisableNonProxiedUDP(t *testing.T) {
 	config := os.Getenv("TULAI_FINGERPRINT_TEST_DATA")
-	if _, ok := fingerprint.Installed(config); !ok || testing.Short() {
-		t.Skip("requires a tulai-managed Fingerprint test runtime")
+	if _, ok := kernel.Installed(config); !ok || testing.Short() {
+		t.Skip("requires a tulai-managed Chromium test runtime")
 	}
 	for _, name := range []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"} {
 		t.Setenv(name, "")
@@ -805,7 +805,7 @@ func TestFingerprintProxyEnforcesWebRTCDisableNonProxiedUDP(t *testing.T) {
 		}()
 
 		hitsBefore := proxyHits.Load()
-		proc, err := fingerprint.Start(t.Context(), config, fingerprint.Options{
+		proc, err := kernel.Start(t.Context(), config, kernel.Options{
 			Headless:      true,
 			Profile:       profile,
 			Proxy:         proxyURL,
@@ -891,8 +891,8 @@ func TestFingerprintProxyEnforcesWebRTCDisableNonProxiedUDP(t *testing.T) {
 
 func TestFingerprintCDPStealthAndEdgeSerialization(t *testing.T) {
 	config := os.Getenv("TULAI_FINGERPRINT_TEST_DATA")
-	if _, ok := fingerprint.Installed(config); !ok || testing.Short() {
-		t.Skip("requires a tulai-managed Fingerprint test runtime")
+	if _, ok := kernel.Installed(config); !ok || testing.Short() {
+		t.Skip("requires a tulai-managed Chromium test runtime")
 	}
 	for _, name := range []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"} {
 		t.Setenv(name, "")
@@ -999,7 +999,7 @@ func TestFingerprintCDPStealthAndEdgeSerialization(t *testing.T) {
 	defer server.Close()
 
 	profile := filepath.Join(t.TempDir(), "fp-cdp-stealth")
-	proc, err := fingerprint.Start(t.Context(), config, fingerprint.Options{
+	proc, err := kernel.Start(t.Context(), config, kernel.Options{
 		Headless:      true,
 		Profile:       profile,
 		DirectNetwork: true,
@@ -1161,21 +1161,20 @@ func TestFingerprintCDPStealthAndEdgeSerialization(t *testing.T) {
 		}
 	}
 
-	persisted, err := fpprofile.ReadProfile(profile)
+	persisted, err := fpprofile.Read(profile)
 	if err != nil {
 		t.Fatalf("read persisted identity: %v", err)
 	}
-	if persisted.PlatformVersion == "" || report.PlatformVersion != persisted.PlatformVersion {
-		t.Fatalf("JS platformVersion=%q does not match persisted %q", report.PlatformVersion, persisted.PlatformVersion)
+	if report.PlatformVersion == "" {
+		t.Fatal("missing native platform version")
 	}
 	chMu.Lock()
 	hdrPV := lastPlatformVersionHeader
 	chMu.Unlock()
-	if hdrPV != "" && hdrPV != persisted.PlatformVersion {
-		t.Fatalf("HTTP Sec-CH-UA-Platform-Version=%q does not match persisted %q", hdrPV, persisted.PlatformVersion)
+	if hdrPV != "" && hdrPV != report.PlatformVersion {
+		t.Fatalf("HTTP Sec-CH-UA-Platform-Version=%q does not match JS platform version %q", hdrPV, report.PlatformVersion)
 	}
-	if persisted.Screen == nil || persisted.Screen.WindowX == nil || persisted.Screen.WindowY == nil ||
-		report.ScreenX != *persisted.Screen.WindowX || report.ScreenY != *persisted.Screen.WindowY {
+	if report.ScreenX != persisted.Screen.WindowX || report.ScreenY != persisted.Screen.WindowY {
 		t.Fatalf("headless screenX/Y=(%d,%d) != persisted screen %+v",
 			report.ScreenX, report.ScreenY, persisted.Screen)
 	}

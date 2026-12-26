@@ -466,7 +466,7 @@ export function AccountColumnHeader({
                     closePopover();
                   }
                 }}
-                className="font-mono-console"
+                className="tnum"
               />
             </div>
           </div>
@@ -477,7 +477,7 @@ export function AccountColumnHeader({
 
   return (
     <th ref={thRef} scope="col" aria-sort={ariaSort} className={className}>
-      <TooltipGroup className="group/th inline-flex max-w-full items-center gap-0.5">
+      <TooltipGroup className="group/th inline-flex items-center">
         <Tooltip content={`按${label}排序`} side="top">
           <button
             type="button"
@@ -485,8 +485,8 @@ export function AccountColumnHeader({
             aria-label={`按${label}排序`}
             onClick={() => onCycleSort(colKey)}
             className={cn(
-              "inline-flex cursor-pointer items-center gap-1 rounded-[6px] px-1 py-0.5 transition-colors hover:bg-sunken hover:text-ink",
-              activeSortDir ? "font-semibold text-accent" : "text-muted",
+              "inline-flex cursor-pointer items-center gap-0.5 rounded-[6px] py-0.5 transition-colors hover:bg-sunken hover:text-ink",
+              activeSortDir ? "text-accent" : "text-muted",
             )}
           >
             <span>{label}</span>
@@ -497,7 +497,7 @@ export function AccountColumnHeader({
                 "shrink-0 transition-opacity",
                 activeSortDir
                   ? "text-accent opacity-100"
-                  : "text-subtle opacity-35 group-hover/th:opacity-85",
+                  : "text-subtle group-hover/th:text-ink",
               )}
             />
           </button>
@@ -515,7 +515,7 @@ export function AccountColumnHeader({
               "inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-[6px] transition-colors",
               filterActive || isOpen
                 ? "bg-accent-soft text-accent opacity-100"
-                : "text-subtle opacity-40 hover:bg-sunken hover:text-ink group-hover/th:opacity-90",
+                : "text-subtle hover:bg-sunken hover:text-ink",
             )}
           >
             <Icon name="list-filter" size={11} />

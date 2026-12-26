@@ -18,7 +18,6 @@ const (
 	pageDedup
 	pageBrowser
 	pagePrompts
-	pageDownload
 	pageRename
 	pageImageEdit
 	pageSettings

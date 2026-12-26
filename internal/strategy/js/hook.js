@@ -19,11 +19,23 @@
   function generationURL(url) { return /sse|event-stream|chat|completion|stream|message|segment|generation/i.test(url); }
   function jimengAPIURL(url) { return /\/mweb\/v1\/(?:aigc_draft\/generate|get_history_by_ids)\b/i.test(String(url || '')); }
   function doubaoCompletionURL(url) { return /(^|\.)doubao\.com$/.test(pageHost()) && /\/chat\/completion\b/i.test(String(url || '')); }
+  function observeDoubaoAttachments(turn, url, body) {
+    if (!turn || !window.TULAIDoubaoSourceMap) return;
+    try {
+      var endpoint = new URL(url, location.href);
+      if (endpoint.protocol !== 'https:' || !/(^|\.)doubao\.com$/i.test(endpoint.hostname) ||
+          !/\/chat\/completion\/?$/.test(endpoint.pathname)) return;
+      // 仅使用同一回合的一次发送。重复提交或多个请求不混合取证。
+      if (turn.sentAttachments !== undefined) { turn.sentAttachments = null; return; }
+      turn.sentAttachments = window.TULAIDoubaoSourceMap.submittedAttachments(body);
+      return turn.sentAttachments ? turn : null;
+    } catch (e) { turn.sentAttachments = null; }
+  }
   function resetDoubaoRoute() {
     doubaoRoute = { psm: '', sawCreation: false, streamDone: false };
     window.__tulaiDoubaoRoute = doubaoRoute;
   }
-  function observeDoubaoStream(url, txt, reqTask) {
+  function observeDoubaoStream(url, txt, reqTask, turn) {
     if (reqTask !== taskNumber || !doubaoCompletionURL(url) || !txt) return;
     var re = /(?:\\*"agent_psm\\*")\s*:\s*(?:\\*"(flow\.agent\.[a-z0-9_.-]+)\\*")/gi;
     var m;
@@ -41,6 +53,9 @@
       doubaoRoute.psm = 'flow.agent.creation';
     }
     doubaoRoute.streamDone = true;
+    if (turn && turn === doubaoTurn && turn.sentAttachments) {
+      turn.creations = window.TULAIDoubaoSourceMap.streamCreations(txt);
+    }
   }
   function resetJimengTurn() {
     jimengTurn = {
@@ -567,6 +582,7 @@
       var input = args[0];
       var url = (typeof input === 'string') ? input : (input && input.url) || (input && typeof input.href === 'string' ? input.href : '') || '';
       var requestTask = taskNumber, isJimengAPI = jimengAPIURL(url), relevant = generationURL(url), ticket = relevant ? beginGeneration(url) : null, p;
+      if (ticket && ticket.turn) ticket.wash = observeDoubaoAttachments(ticket.turn, url, args[1] && args[1].body);
       if (isJimengAPI) observeJimengRequest(url, args[1] && args[1].body, requestTask);
       try { p = Reflect.apply(target, realWindowReceiver(receiver), args); } catch (e) { finishGeneration(ticket); throw e; }
       if (relevant || isJimengAPI) {
@@ -582,7 +598,7 @@
                 if (isJimengAPI || jimengAPIURL(finalUrl)) {
                   observeJimengAPI(finalUrl, txt, requestTask);
                 }
-                observeDoubaoStream(finalUrl, txt, requestTask);
+                observeDoubaoStream(finalUrl, txt, requestTask, ticket && ticket.wash);
                 if (relevant) {
                   var re = /https?:\/\/[^\s"'\\]+?(?:\.(?:png|jpe?g|webp)(?:\?[^\s"'\\]*)?|tosv[^"'\\]*|object_(?:basic|image)[^\s"'\\]*)/gi;
                   var m;
@@ -628,6 +644,7 @@
   var origSend = XMLHttpRequest.prototype.send;
   var wrappedSend = new Proxy(origSend, {apply: function (target, xhr, args) {
     var url = xhrURLs.get(xhr) || '', requestTask = taskNumber, isJimengAPI = jimengAPIURL(url), ticket = generationURL(url) ? beginGeneration(url) : null;
+    if (ticket && ticket.turn) ticket.wash = observeDoubaoAttachments(ticket.turn, url, args[0]);
     if (isJimengAPI) observeJimengRequest(url, args[0], requestTask);
     xhr.addEventListener('loadend', function () { finishGeneration(ticket); }, { once: true });
     xhr.addEventListener('load', function () {
@@ -644,8 +661,9 @@
           if ((xhr.responseType === '' || xhr.responseType === 'blob') && xhr.response && xhr.response.size > 20480) {
             window.__tulaiAddResult(finalUrl, 'net');
           }
-        } else if (/json|text/i.test(mime)) {
+        } else if (/json|text|event-stream/i.test(mime)) {
           var txt = readXHRText(xhr);
+          observeDoubaoStream(finalUrl, txt, requestTask, ticket && ticket.wash);
           var re = /https?:\/\/[^\s"'\\]+?(?:\.(?:png|jpe?g|webp)(?:\?[^\s"'\\]*)?|tosv[^"'\\]*|object_(?:basic|image)[^\s"'\\]*)/gi;
           var m;
           while ((m = re.exec(txt))) window.__tulaiAddResult(m[0], 'xhr');
@@ -778,6 +796,7 @@
     var buttons = root.querySelectorAll('button,[role="button"],a');
     for (var i = 0; i < buttons.length; i++) {
       if (baselineActions.has(buttons[i])) continue;
+      if (geminiPage() && !geminiIndicatorVisible(buttons[i])) continue;
       var tid = buttons[i].getAttribute && (buttons[i].getAttribute('data-testid') || '');
       if (tid === 'message_action_regenerate' || tid === 'message_action_copy') return true;
       if (/重新生成|再次生成|再试一次|复制|拷贝|^copy$/i.test(labelOf(buttons[i]))) return true;
@@ -840,12 +859,10 @@
       var el = nodes[i];
       if (baselineActions.has(el)) continue;
       var isStopBtn = !!(el.classList && (el.classList.contains('stop-button') || (el.classList.contains('send-button') && el.classList.contains('stop'))));
-      if (!isStopBtn && geminiPage() && el.querySelector && el.querySelector('.stop-icon,mat-icon[fonticon="stop"]')) {
-        isStopBtn = true;
-      }
       if (!isStopBtn && !/停止生成|^停止$|停止响应|Stop generating|Stop response/i.test(labelOf(el))) {
         if (!(qwenIntlPage() && /^Stop$/i.test(labelOf(el)) && el.closest && el.closest('.message-input-container'))) continue;
       }
+      if (geminiPage() && !geminiIndicatorVisible(el)) continue;
       var box = el.getBoundingClientRect ? el.getBoundingClientRect() : { width: 1, height: 1 };
       if (box.width > 8 && box.height > 8) return true;
     }
@@ -1230,6 +1247,34 @@
     if (/额度|次数已用|次数用完|免费次数|已达上限|已达到.*上限|image generation limit|reached your.*limit|daily limit|try again tomorrow/i.test(text)) return '';
     return box || geminiFaultPattern.test(text) ? text : '';
   }
+  function geminiIndicatorVisible(el) {
+    if (!qwenIntlElVisible(el) || el.closest('[aria-hidden="true"],[hidden]')) return false;
+    return parseFloat(getComputedStyle(el).opacity || '1') > 0.05;
+  }
+  function geminiResponseText(root) {
+    // 工具条、思考状态和图片说明会先于实图出现。只有回复正文可以触发纯文本判定。
+    var controls = 'message-actions,response-footer,button,thinking-overlay,generated-image,single-image';
+    var nodes = root.querySelectorAll('message-content,.markdown,model-response-text,[data-test-id="message-content"],p');
+    for (var i = 0; i < nodes.length; i++) {
+      var node = nodes[i];
+      if (node.closest(controls) || node.querySelector(controls) || !geminiIndicatorVisible(node)) continue;
+      var text = String(node.innerText || '').replace(/\s+/g, ' ').trim();
+      if (text) return text.slice(0, 120);
+    }
+    return '';
+  }
+  var geminiCards = 'single-image,generated-image,.generated-images-container';
+  var geminiScrolled = new WeakSet();
+  function geminiPendingTarget(card) {
+    // 实页预先给外框占位，内层 inline 的 single-image 在解码前可能一直是 0×0。
+    if (card.closest('[aria-hidden="true"],[hidden]')) return null;
+    for (var node = card; node; node = node.parentElement && node.parentElement.closest(geminiCards)) {
+      var style = getComputedStyle(node);
+      if (style.display === 'none' || style.visibility === 'hidden') return null;
+      if (geminiIndicatorVisible(node)) return node;
+    }
+    return null;
+  }
   function geminiLiveImages() {
     if (!geminiOnChat()) {
       return { busy: false, done: false, expect: 0, bar: false, replies: 0, reason: 'off-chat', here: window.__tulaiConversationKey(location.href), images: [] };
@@ -1241,55 +1286,69 @@
     if (!busy) {
       var stops = document.querySelectorAll('button.send-button.stop,.stop-icon,mat-icon[fonticon="stop"]');
       for (var si = 0; si < stops.length; si++) {
-        if (qwenIntlElVisible(stops[si])) { busy = true; break; }
+        if (geminiIndicatorVisible(stops[si])) { busy = true; break; }
       }
     }
     var hasFooter = false;
     var pendingImgs = [];
     replies.forEach(function (root) {
-      if (replyBusy(root)) busy = true;
-      var loaders = root.querySelectorAll('mat-progress-spinner,mat-progress-bar,thinking-overlay,chat-loading-animation,.response-loading,[class*="image-loading"],[class*="generating"],[aria-busy="true"],[role="progressbar"]');
+      var loaders = root.querySelectorAll('mat-progress-spinner,mat-progress-bar,thinking-overlay,chat-loading-animation,.response-loading,[class*="image-loading"],[class*="generating"],[aria-busy="true"],[role="progressbar"],[aria-label*="停止"],[data-testid*="stop"]');
       for (var li = 0; li < loaders.length; li++) {
-        if (qwenIntlElVisible(loaders[li])) { busy = true; break; }
+        if (geminiIndicatorVisible(loaders[li])) { busy = true; break; }
       }
-      if (root.querySelector('message-actions,button[data-test-id="download-generated-image-button"],button[aria-label*="下载"],button[aria-label*="Download" i],button[aria-label*="重新生成"],button[aria-label*="Regenerate" i],button[aria-label*="复制"],button[aria-label*="Copy" i]') || actionBar(root)) {
+      var actions = root.querySelectorAll('message-actions,button[data-test-id="download-generated-image-button"],button[aria-label*="下载"],button[aria-label*="Download" i],button[aria-label*="重新生成"],button[aria-label*="Regenerate" i],button[aria-label*="复制"],button[aria-label*="Copy" i]');
+      if (Array.prototype.some.call(actions, geminiIndicatorVisible) || actionBar(root)) {
         hasFooter = true;
       }
       var rootImgs = 0;
+      var readyCards = new Set();
+      var loadingCards = new Set();
       Array.prototype.forEach.call(root.querySelectorAll('img'), function (img) {
         if (!inResult(img) || isBaselineImage(img)) return;
-        var src = bestURL(img);
-        if (!src || junkURL(src) || geminiNoise(src)) return;
         var lazy = String((img.loading || (img.getAttribute && img.getAttribute('loading')) || '')).toLowerCase();
         if (lazy === 'lazy') {
           try { if (typeof img.setAttribute === 'function') img.setAttribute('loading', 'eager'); } catch (e) {}
           try { img.loading = 'eager'; } catch (e) {}
         }
-        if (realImg(img)) {
+        var src = bestURL(img);
+        if (!src || junkURL(src) || geminiNoise(src)) return;
+        var card = img.closest(geminiCards);
+        if (img.complete === false) {
+          if (card && !img.closest('[aria-hidden="true"],[hidden]')) loadingCards.add(card);
+          return;
+        }
+        // 生成卡片先有 width/height 和占位盒，待解码完成再交给下载层。
+        if (img.naturalWidth >= 128 && img.naturalHeight >= 128) {
           rootImgs++;
+          readyCards.add(card);
           if (seen[src]) return;
           seen[src] = true;
-          var aw = parseInt((img.getAttribute && img.getAttribute('width')) || '0', 10) || 0;
-          var ah = parseInt((img.getAttribute && img.getAttribute('height')) || '0', 10) || 0;
           images.push({
             url: src,
             src: 'dom',
-            w: img.naturalWidth || aw || 0,
-            h: img.naturalHeight || ah || 0
+            w: img.naturalWidth,
+            h: img.naturalHeight
           });
-        } else if (img.closest && img.closest('generated-image,.generated-images-container,single-image')) {
-          pendingImgs.push(img);
-          busy = true;
         }
+      });
+      // 一个 generated-image 可包住多个 single-image，也可能直接包 img。只检查最内层图卡。
+      root.querySelectorAll(geminiCards).forEach(function (card) {
+        if (card.querySelector(geminiCards) || (readyCards.has(card) && !loadingCards.has(card))) return;
+        var target = geminiPendingTarget(card);
+        if (!target) return;
+        pendingImgs.push(target);
       });
       if (rootImgs === 0) {
         var rText = String(root.innerText || root.textContent || '').replace(/\s+/g, ' ').trim();
         if (/正在生成|正在创建|生成中|绘制中|Generating|Creating image|Just a sec/i.test(rText)) busy = true;
       }
     });
+    var generating = busy;
     if (pendingImgs.length) {
-      var target = pendingImgs[0];
+      busy = true;
+      var target = pendingImgs.find(function (node) { return !geminiScrolled.has(node); });
       if (target && typeof target.scrollIntoView === 'function') {
+        geminiScrolled.add(target);
         try { target.scrollIntoView({ block: 'center', inline: 'nearest' }); } catch (e) {
           try { target.scrollIntoView(); } catch (err) {}
         }
@@ -1303,7 +1362,7 @@
       if (!fault && hasFooter) {
         // 回复已完成却没有图：带上回复开头，Go 端据此判断「只回了文字」并提前结束等待。
         replies.forEach(function (root) {
-          if (!replyText) replyText = String(root.innerText || root.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+          if (!replyText) replyText = geminiResponseText(root);
         });
       }
     }
@@ -1314,7 +1373,12 @@
     else if (!images.length) reason = 'no-new-image';
     else if (!done) reason = 'unfinished';
     else reason = 'images-ready';
-    return { busy: busy, done: done, expect: 0, bar: hasFooter, replies: replies.length, reason: reason, fault: fault || replyText, here: window.__tulaiConversationKey(location.href), images: images };
+    var here = window.__tulaiConversationKey(location.href);
+    var ownQuery = !!(here && window.__tulaiGeminiOwnQuery && window.__tulaiGeminiOwnQuery());
+    // 回复已结束且只有空白图卡/操作栏时，可只读重载一次。生成指示仍在时绝不刷新。
+    var recheck = ownQuery && replies.length === 1 && hasFooter && !generating && !images.length && !fault && !replyText;
+    return { busy: busy, pending: pendingImgs.length > 0, done: done, expect: 0, bar: hasFooter, replies: replies.length,
+      reason: reason, fault: fault || replyText, here: here, images: images, geminiQuery: ownQuery, geminiRecheck: recheck };
   }
   function qwenIntlReplies() {
     var all = qwenIntlTopReplies();
@@ -1669,6 +1733,15 @@
     if (qwenPage() && !busy && images.length) finished = true;
     var doubaoHost = /(^|\.)doubao\.com$/.test(pageHost());
     var freshReplies = scoped ? replies : replies.filter(function (root) { return !baselineReplies.has(root); });
+    // 只认已结束的新回复。一个未加载的图格也可能代表稍后会产出的图片。
+    var quotaText = doubaoHost && !images.length && typeof window.__tulaiIsQuotaReply === 'function' &&
+      freshReplies.some(function (root) { return window.__tulaiIsQuotaReply(root.innerText || root.textContent); });
+    var quotaRejected = quotaText && !busy && !pending && (scoped || pendingGeneration === 0) &&
+      freshReplies.every(function (root) {
+        return replyFinished(root) && !imageSlots(root).length &&
+          root.getAttribute('data-streaming') !== 'true' && root.getAttribute('data-finished') !== 'false' &&
+          !root.querySelector('[data-streaming="true"],[data-finished="false"]');
+      });
     var fault = '';
     var routePsm = '';
     var textOnly = null;
@@ -1693,6 +1766,7 @@
     }
     var reason = 'no-reply';
     if (!replies.length && !images.length) reason = 'no-reply';
+    else if (quotaText) reason = quotaRejected ? 'quota-reply' : 'quota-pending';
     else if (degraded) reason = 'degraded-reply';
     else if (fault && !textOnly) reason = 'error-reply';
     else if (textOnly) reason = 'text-only';
@@ -1702,7 +1776,7 @@
     else reason = 'images-ready';
     return {
       busy: busy,
-      pending: pending || slots > images.length,
+      pending: pending || slots > images.length || reason === 'quota-pending',
       here: scoped ? location.origin + location.pathname : '',
       done: !busy && images.length > 0 && finished,
       expect: expect,
@@ -1972,6 +2046,7 @@
     window.__tulaiQwenReplyBaseline = document.querySelectorAll('.chat-answers-card-wrap[data-chat-answers-wrap]').length;
     window.__tulaiQwenIntlReplyBaseline = qwenIntlTopReplies().length;
     window.__tulaiGeminiReplyBaseline = geminiTopReplies().length;
+    window.__tulaiGeminiOwnQuery = null;
     existingImages = new WeakSet();
     ignoredURLs = new Set();
     baselineURLs = new Set();

@@ -22,13 +22,44 @@ func WhiteSideCrop(img image.Image) image.Rectangle {
 	return b
 }
 
+func makeRGBAAccessor(img image.Image) func(x, y int) (r, g, b, a uint32) {
+	switch s := img.(type) {
+	case *image.RGBA:
+		return func(x, y int) (uint32, uint32, uint32, uint32) {
+			i := (y-s.Rect.Min.Y)*s.Stride + (x-s.Rect.Min.X)*4
+			return uint32(s.Pix[i]) * 257, uint32(s.Pix[i+1]) * 257, uint32(s.Pix[i+2]) * 257, uint32(s.Pix[i+3]) * 257
+		}
+	case *image.NRGBA:
+		return func(x, y int) (uint32, uint32, uint32, uint32) {
+			i := (y-s.Rect.Min.Y)*s.Stride + (x-s.Rect.Min.X)*4
+			a := uint32(s.Pix[i+3])
+			if a == 255 {
+				return uint32(s.Pix[i]) * 257, uint32(s.Pix[i+1]) * 257, uint32(s.Pix[i+2]) * 257, 0xffff
+			}
+			return uint32(s.Pix[i]) * a * 257 / 255, uint32(s.Pix[i+1]) * a * 257 / 255, uint32(s.Pix[i+2]) * a * 257 / 255, a * 257
+		}
+	case *image.YCbCr:
+		return func(x, y int) (uint32, uint32, uint32, uint32) {
+			yi := s.YOffset(x, y)
+			ci := s.COffset(x, y)
+			r, g, b := color.YCbCrToRGB(s.Y[yi], s.Cb[ci], s.Cr[ci])
+			return uint32(r) * 257, uint32(g) * 257, uint32(b) * 257, 0xffff
+		}
+	default:
+		return func(x, y int) (uint32, uint32, uint32, uint32) {
+			return img.At(x, y).RGBA()
+		}
+	}
+}
+
 func whiteSideWidth(img image.Image, edge, step int, horizontal bool) int {
 	b := img.Bounds()
 	depth, start, span := b.Dx(), b.Min.Y, b.Dy()
-	at := img.At
+	rawAt := makeRGBAAccessor(img)
+	at := rawAt
 	if horizontal {
 		depth, start, span = b.Dy(), b.Min.X, b.Dx()
-		at = func(y, x int) color.Color { return img.At(x, y) }
+		at = func(y, x int) (uint32, uint32, uint32, uint32) { return rawAt(x, y) }
 	}
 	samples := min(96, span)
 	limit := depth / 2
@@ -37,7 +68,7 @@ func whiteSideWidth(img image.Image, edge, step int, horizontal bool) int {
 		white := 0
 		for i := 0; i < samples; i++ {
 			pos := start + i*(span-1)/(samples-1)
-			r, g, bl, a := at(edge+step*width, pos).RGBA()
+			r, g, bl, a := at(edge+step*width, pos)
 			if a == 0xffff && min(r, g, bl) >= 245*257 && max(r, g, bl)-min(r, g, bl) <= 10*257 {
 				white++
 			}
@@ -58,7 +89,7 @@ func whiteSideWidth(img image.Image, edge, step int, horizontal bool) int {
 		pos := start + i*(span-1)/(samples-1)
 		found := false
 		for offset := 0; offset < min(len(firstContrast), depth-width); offset++ {
-			r, g, bl, a := at(edge+step*(width+offset), pos).RGBA()
+			r, g, bl, a := at(edge+step*(width+offset), pos)
 			if a == 0xffff && min(r, g, bl) < 225*257 {
 				firstContrast[offset]++
 				found = true
@@ -88,7 +119,7 @@ func whiteSideWidth(img image.Image, edge, step int, horizontal bool) int {
 	_, subsampled := img.(*image.YCbCr)
 	for dx := 0; dx < width; dx++ {
 		for pos := start; pos < start+span; pos++ {
-			r, g, bl, a := at(edge+step*dx, pos).RGBA()
+			r, g, bl, a := at(edge+step*dx, pos)
 			lower, spread := min(r, g, bl), max(r, g, bl)-min(r, g, bl)
 			if subsampled && width-dx <= len(firstContrast) {
 				if lower >= 225*257 && spread <= 27*257 || width-dx <= 2 && lower >= 190*257 && spread <= 65*257 {

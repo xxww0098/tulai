@@ -11,7 +11,6 @@ import {
   DEFAULT_PLATFORMS,
   TAB_BROWSER,
   TAB_DEDUP,
-  TAB_DOWNLOAD,
   TAB_FISSION,
   TAB_IMAGE_EDIT,
   TAB_PROMPTS,
@@ -35,7 +34,7 @@ const WORKBENCH_NAV: NavItem = {
   id: "workbench",
   tab: TAB_WASH,
   label: "图片生成",
-  icon: "sparkles",
+  icon: "image",
   shortcutIndex: 1,
   match: (t) => t <= TAB_FISSION,
 };
@@ -61,19 +60,11 @@ const CORE_NAV: NavItem[] = [
 
 const TOOL_NAV: NavItem[] = [
   {
-    id: "download",
-    tab: TAB_DOWNLOAD,
-    label: "下载",
-    icon: "download",
-    shortcutIndex: 4,
-    match: (t) => t === TAB_DOWNLOAD,
-  },
-  {
     id: "dedup",
     tab: TAB_DEDUP,
     label: "去重",
     icon: "layers",
-    shortcutIndex: 5,
+    shortcutIndex: 4,
     match: (t) => t === TAB_DEDUP,
   },
   {
@@ -81,15 +72,15 @@ const TOOL_NAV: NavItem[] = [
     tab: TAB_RENAME,
     label: "批量重命名",
     icon: "pencil",
-    shortcutIndex: 6,
+    shortcutIndex: 5,
     match: (t) => t === TAB_RENAME,
   },
   {
     id: "imageedit",
     tab: TAB_IMAGE_EDIT,
-    label: "图片编辑",
-    icon: "wand-sparkles",
-    shortcutIndex: 7,
+    label: "批处理",
+    icon: "sliders-horizontal",
+    shortcutIndex: 6,
     match: (t) => t === TAB_IMAGE_EDIT,
   },
 ];
@@ -99,7 +90,7 @@ const SETTINGS_NAV: NavItem = {
   tab: TAB_SETTINGS,
   label: "设置",
   icon: "settings",
-  shortcutIndex: 8,
+  shortcutIndex: 7,
   match: (t) => t === TAB_SETTINGS,
 };
 
@@ -120,6 +111,7 @@ function RailNavButton({
     <button
       type="button"
       data-testid={`nav-${nav.id}`}
+      aria-label={nav.label}
       aria-current={active ? "page" : undefined}
       onClick={() => {
         clearHoverPreview();
@@ -130,15 +122,15 @@ function RailNavButton({
         }
       }}
       className={cn(
-        "group relative flex w-full cursor-pointer items-center gap-2 rounded-[10px] border transition-[background-color,border-color,color,transform] duration-150 select-none active:scale-[0.98]",
-        folded ? "size-8 justify-center px-0" : "px-2 py-1.5",
+        "group relative flex w-full cursor-pointer items-center gap-2 rounded-[10px] border transition-colors select-none",
+        folded ? "size-8 justify-center px-0" : "h-9 px-3",
         active
           ? "border-rail-active-border bg-rail-active text-ink shadow-[0_1px_2px_rgba(15,23,42,0.04)] dark:shadow-none"
           : "border-transparent bg-transparent text-muted hover:bg-rail-hover hover:text-ink",
       )}
     >
       {!folded && active ? (
-        <span className="animate-tulai-indicator-in -ml-0.5 h-3.5 w-[3px] shrink-0 rounded-full bg-accent" />
+        <span className="absolute left-1 h-4 w-[3px] rounded-full bg-accent" />
       ) : null}
       <Icon
         name={nav.icon}
@@ -151,8 +143,8 @@ function RailNavButton({
       {!folded ? (
         <span
           className={cn(
-            "min-w-0 flex-1 truncate text-left text-xs",
-            active ? "font-semibold text-ink" : "font-medium text-muted group-hover:text-ink",
+            "min-w-0 flex-1 truncate text-left text-[13px] font-medium",
+            active ? "text-ink" : "text-muted group-hover:text-ink",
           )}
         >
           {nav.label}
@@ -196,8 +188,8 @@ function SidebarLogButton({
     ) : total > 0 ? (
       <span
         className={cn(
-          "tnum shrink-0 rounded-full px-1.5 text-[10px] leading-4 font-medium",
-          open ? "bg-accent-soft text-accent" : "bg-card/90 text-muted dark:bg-sunken",
+          "tnum shrink-0 text-[11px] leading-4 font-medium",
+          open ? "text-accent" : "text-muted",
         )}
       >
         {total}
@@ -220,8 +212,8 @@ function SidebarLogButton({
           void toggleLogDrawer(!open);
         }}
         className={cn(
-          "group relative flex w-full cursor-pointer items-center gap-2 rounded-[10px] border transition-[background-color,border-color,color,transform] duration-150 select-none active:scale-[0.98]",
-          folded ? "size-8 justify-center px-0" : "px-2 py-1.5",
+          "group relative flex w-full cursor-pointer items-center gap-2 rounded-[10px] border transition-colors select-none",
+          folded ? "size-8 justify-center px-0" : "h-9 px-3",
           open
             ? "border-rail-active-border bg-rail-active text-ink shadow-[0_1px_2px_rgba(15,23,42,0.04)] dark:shadow-none"
             : "border-transparent bg-transparent text-muted hover:bg-rail-hover hover:text-ink",
@@ -243,8 +235,8 @@ function SidebarLogButton({
           <>
             <span
               className={cn(
-                "min-w-0 flex-1 truncate text-left text-xs",
-                open ? "font-semibold text-ink" : "font-medium text-muted group-hover:text-ink",
+                "min-w-0 flex-1 truncate text-left text-[13px] font-medium",
+                open ? "text-ink" : "text-muted group-hover:text-ink",
               )}
             >
               日志
@@ -273,7 +265,6 @@ export function SidebarRail({
   const tab = s.tab;
   const activePlatform = s.platform || "豆包";
   const navPlatforms = s.platforms && s.platforms.length > 0 ? s.platforms : DEFAULT_PLATFORMS;
-  const isMac = s.os === "darwin";
 
   const openUpdateSettings = () => {
     clearHoverPreview();
@@ -289,13 +280,7 @@ export function SidebarRail({
         folded ? "w-[52px]" : "w-[160px]",
       )}
     >
-      {/* macOS hiddenInset traffic-light safe drag strip */}
-      {isMac ? (
-        <div
-          className="app-drag-region shrink-0"
-          style={{ height: "calc(var(--mygo-titlebar-controls-bottom, 28px) + 4px)" }}
-        />
-      ) : null}
+      <div className="app-drag-region app-rail-inset shrink-0" />
 
       {/* Brand & collapse header */}
       <div
@@ -317,26 +302,18 @@ export function SidebarRail({
           </Tooltip>
         ) : (
           <>
-            <span className="w-6 shrink-0" aria-hidden="true" />
-            <div className="flex min-w-0 flex-1 items-center justify-center gap-2">
-              <Tooltip content="打开 GitHub 仓库" side="right">
-                <button
-                  type="button"
-                  data-testid="brand-repo-btn"
-                  aria-label="打开 GitHub 仓库"
-                  onClick={() => openExternalUrl(GITHUB_REPO_URL)}
-                  className="app-no-drag inline-flex shrink-0 cursor-pointer items-center justify-center rounded-[5px] transition-transform duration-150 ease-out hover:scale-105 active:scale-95"
-                >
-                  <BrandLogo size={18} />
-                </button>
-              </Tooltip>
-              <div className="flex min-w-0 flex-col leading-tight">
-                <span className="truncate text-xs font-semibold text-ink">图来</span>
-                <span className="tnum truncate text-[10px] text-muted">
-                  {s.version ? `v${s.version}` : "工作台"}
-                </span>
-              </div>
-            </div>
+            <Tooltip content="打开 GitHub 仓库" side="right">
+              <button
+                type="button"
+                data-testid="brand-repo-btn"
+                aria-label="打开 GitHub 仓库"
+                onClick={() => openExternalUrl(GITHUB_REPO_URL)}
+                className="app-no-drag flex cursor-pointer items-center gap-2 rounded-[8px] px-2.5 py-1.5 text-[14px] font-semibold text-ink hover:bg-rail-hover"
+              >
+                <BrandLogo size={22} />
+                图来
+              </button>
+            </Tooltip>
             <Tooltip content="收起侧边栏" shortcut={`${modKeyLabel()}\\`} side="right">
               <IconButton
                 icon="panel-left-close"
@@ -360,11 +337,6 @@ export function SidebarRail({
         )}
       >
         <TooltipGroup className={cn("flex flex-col gap-1", folded ? "items-center" : "items-stretch")}>
-          {!folded ? (
-            <div className="px-2 pt-0.5 pb-0.5 text-[10px] font-semibold tracking-wider text-subtle">
-              工作区
-            </div>
-          ) : null}
 
           {/* Workbench item + provider submenu */}
           {folded ? (
@@ -393,10 +365,10 @@ export function SidebarRail({
                     void goTab(getLastWorkbenchTab());
                     if (!providersOpen) setProvidersOpen(true);
                   }}
-                  className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 py-1.5 pr-1 pl-2 text-left select-none"
+                  className="relative flex h-[34px] min-w-0 flex-1 cursor-pointer items-center gap-2 pr-1 pl-3 text-left select-none"
                 >
                   {isWorkbenchTab(tab) ? (
-                    <span className="animate-tulai-indicator-in -ml-0.5 h-3.5 w-[3px] shrink-0 rounded-full bg-accent" />
+                    <span className="absolute left-1 h-4 w-[3px] rounded-full bg-accent" />
                   ) : null}
                   <Icon
                     name={WORKBENCH_NAV.icon}
@@ -405,10 +377,10 @@ export function SidebarRail({
                   />
                   <span
                     className={cn(
-                      "min-w-0 flex-1 truncate text-xs",
+                      "min-w-0 flex-1 truncate text-[13px] font-medium",
                       isWorkbenchTab(tab)
-                        ? "font-semibold text-ink"
-                        : "font-medium text-muted",
+                        ? "text-ink"
+                        : "text-muted",
                     )}
                   >
                     {WORKBENCH_NAV.label}
@@ -436,7 +408,7 @@ export function SidebarRail({
               {providersOpen ? (
                 <div
                   data-testid="nav-platform-submenu"
-                  className="animate-tulai-banner-in mt-0.5 ml-3.5 flex flex-col gap-0.5 border-l border-rail-submenu-border pl-2"
+                  className="ml-5 flex flex-col gap-0.5"
                 >
                   {navPlatforms.map((p) => {
                     const name = p.name || "";
@@ -450,13 +422,14 @@ export function SidebarRail({
                         type="button"
                         data-testid={`nav-platform-${p.id || ""}`}
                         disabled={locked}
+                        aria-pressed={isActive}
                         onClick={() => {
                           if (locked || !name) return;
                           clearHoverPreview();
                           void openPlatformWorkbench(name);
                         }}
                         className={cn(
-                          "flex w-full items-center gap-1.5 rounded-[8px] px-2 py-1 text-left transition-colors duration-150 select-none",
+                          "flex h-7 w-full items-center gap-2 rounded-[8px] px-2 text-left transition-colors duration-150 select-none",
                           locked ? "cursor-not-allowed opacity-50" : "cursor-pointer",
                           isActive
                             ? "bg-rail-active"
@@ -470,7 +443,7 @@ export function SidebarRail({
                             src={markSrc}
                             alt=""
                             draggable={false}
-                            className="size-3.5 shrink-0 object-contain"
+                            className="size-4 shrink-0 object-contain"
                           />
                         ) : (
                           <span
@@ -482,10 +455,8 @@ export function SidebarRail({
                         )}
                         <span
                           className={cn(
-                            "min-w-0 flex-1 truncate text-[11px]",
-                            isActive
-                              ? "font-semibold text-accent"
-                              : "font-medium text-muted",
+                            "min-w-0 flex-1 truncate text-xs font-medium",
+                            isActive ? "text-accent" : "text-muted",
                           )}
                         >
                           {name}
@@ -521,13 +492,8 @@ export function SidebarRail({
             />
           ))}
 
-          <div className="my-1.5 h-px w-full bg-rail-border" />
+          <div className="my-1.5 h-px w-full bg-rail-submenu-border" />
 
-          {!folded ? (
-            <div className="px-2 pt-0.5 pb-0.5 text-[10px] font-semibold tracking-wider text-subtle">
-              工具箱
-            </div>
-          ) : null}
 
           {TOOL_NAV.map((item) => (
             <RailNavButton

@@ -8,15 +8,15 @@ export type ButtonSize = "xs" | "small" | "default";
 
 const VARIANT_CLASSES: Record<ButtonVariant, string> = {
   primary:
-    "border-transparent bg-accent text-on-accent hover:bg-accent-hover active:bg-accent-pressed shadow-[0_1px_2px_rgba(37,99,235,0.18)] dark:shadow-none",
+    "border-transparent bg-accent text-on-accent enabled:hover:bg-accent-hover enabled:active:bg-accent-pressed",
   secondary:
-    "border-hairline bg-sunken text-ink hover:bg-sunken-hover active:bg-[var(--bg-surface-pressed)]",
+    "border-hairline bg-sunken text-ink enabled:hover:bg-sunken-hover enabled:active:bg-[var(--bg-surface-pressed)]",
   outline:
-    "border-strong bg-card text-ink hover:bg-sunken active:bg-sunken-hover",
+    "border-strong bg-card text-ink enabled:hover:bg-sunken enabled:active:bg-sunken-hover",
   ghost:
-    "border-transparent bg-transparent text-muted hover:bg-sunken hover:text-ink active:bg-sunken-hover",
+    "border-transparent bg-transparent text-muted enabled:hover:bg-sunken enabled:hover:text-ink enabled:active:bg-sunken-hover",
   danger:
-    "border-transparent bg-danger-solid text-on-danger hover:bg-danger-solid-hover active:bg-danger-solid-pressed",
+    "border-transparent bg-danger-solid text-on-danger enabled:hover:bg-danger-solid-hover enabled:active:bg-danger-solid-pressed",
 };
 
 const SIZE_CLASSES: Record<ButtonSize, string> = {
@@ -58,10 +58,11 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       ref={ref}
       type={type}
       disabled={isDisabled}
+      aria-busy={busy || undefined}
       className={cn(
-        "inline-flex shrink-0 items-center justify-center border font-medium whitespace-nowrap transition-[background-color,border-color,color,transform,opacity] duration-150 ease-out",
-        "select-none cursor-pointer active:scale-[0.98]",
-        "disabled:pointer-events-none disabled:opacity-45",
+        "tnum inline-flex shrink-0 items-center justify-center border font-medium whitespace-nowrap transition-[background-color,border-color,color,transform,opacity] duration-150 ease-out",
+        "select-none cursor-pointer enabled:active:scale-[0.98]",
+        "disabled:cursor-not-allowed disabled:opacity-45",
         VARIANT_CLASSES[variant],
         SIZE_CLASSES[size],
         className,
@@ -120,6 +121,7 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(functio
       ref={ref}
       type={type}
       disabled={isDisabled}
+      aria-busy={busy || undefined}
       style={
         numericSize
           ? { width: numericSize, height: numericSize, ...style }
@@ -127,8 +129,8 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(functio
       }
       className={cn(
         "inline-flex shrink-0 items-center justify-center border transition-[background-color,border-color,color,transform,opacity] duration-150 ease-out",
-        "select-none cursor-pointer active:scale-[0.96]",
-        "disabled:pointer-events-none disabled:opacity-45",
+        "select-none cursor-pointer enabled:active:scale-[0.96]",
+        "disabled:cursor-not-allowed disabled:opacity-45",
         VARIANT_CLASSES[variant],
         numericSize ? "rounded-[8px]" : ICON_BTN_SIZES[size as ButtonSize],
         className,

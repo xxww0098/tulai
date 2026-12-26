@@ -16,7 +16,6 @@ export function areResultTilesEqual(a: ResultTileDTO, b: ResultTileDTO): boolean
       a.platform === b.platform &&
       a.accountId === b.accountId &&
       a.accountName === b.accountName &&
-      a.engine === b.engine &&
       a.elapsed === b.elapsed &&
       a.prompt === b.prompt &&
       a.rewritten === b.rewritten &&

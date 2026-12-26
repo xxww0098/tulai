@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/xxww0098/tulai/internal/fingerprint"
+	"github.com/xxww0098/tulai/fingerprint/kernel"
 	"github.com/xxww0098/tulai/internal/fingerprinttest"
 )
 
@@ -42,7 +42,7 @@ func TestPageViewKeepsBusyTaskPage(t *testing.T) {
 		}
 	}()
 	closed := make(chan struct{}, 1)
-	unsubscribe := proc.Subscribe(func(event fingerprint.Event) {
+	unsubscribe := proc.Subscribe(func(event kernel.Event) {
 		if event.Event == "closed" && event.Target == proc.Page {
 			closed <- struct{}{}
 		}

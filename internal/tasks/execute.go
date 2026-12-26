@@ -136,7 +136,11 @@ func (e *Engine) execute(ctx context.Context, t Task, attempt func(context.Conte
 			return t
 		}
 		if len(t.batch) > 1 && t.submitted {
-			if kind := classifyFault(err); kind == faultQuota || kind == faultRate || kind == faultDegraded || kind == faultReply {
+			if kind := classifyFault(err); kind == faultQuota {
+				if e.maybeRotate(&t, err, time.Now()) {
+					return t
+				}
+			} else if kind == faultRate || kind == faultDegraded || kind == faultReply {
 				id := t.ranOnOr(t.BrowserID)
 				e.noteFault(id, kind, err, time.Now())
 				e.announceAccount(id, kind)
@@ -214,7 +218,7 @@ func (e *Engine) execute(ctx context.Context, t Task, attempt func(context.Conte
 			t.Status = StatusNeedsUser
 			return t
 		}
-		if kind == faultQuota || kind == faultRate || kind == faultAuth || kind == faultDegraded {
+		if kind == faultQuota || kind == faultRate || kind == faultAuth || kind == faultDegraded || kind == faultWorkMode {
 			t.Status = StatusFailed
 			return t
 		}
@@ -540,11 +544,7 @@ func (e *Engine) submitOnce(t *Task, strat strategy.Strategy, sess *cdp.Session)
 	}
 	prep.mark("新对话")
 	// 清理上个任务残留
-	cleanComposer := strat.CleanComposer
-	if gemini, ok := strat.(*strategy.Gemini); ok && e.opts.Wash {
-		cleanComposer = gemini.CleanWashComposer
-	}
-	if err := cleanComposer(sess); err != nil {
+	if err := strat.CleanComposer(sess); err != nil {
 		return fmt.Errorf("清理输入区: %w", err)
 	}
 	prep.mark("清理输入区")
@@ -557,13 +557,18 @@ func (e *Engine) submitOnce(t *Task, strat strategy.Strategy, sess *cdp.Session)
 		defer cleanup()
 		files = prepared
 	} else if e.opts.Fission && len(files) > 0 {
-		prepared, cleanup, err := prepareFissionUploads(t)
+		uploads := e.fissionUploads
+		if uploads == nil {
+			// 独立提交没有批次负责清理，临时文件只活到本次提交结束。
+			uploads = &fissionUploadCache{}
+			defer uploads.clear()
+		}
+		prepared, err := uploads.prepare(t)
 		if err != nil {
 			return fmt.Errorf("准备裂变参考图: %w", err)
 		}
-		defer cleanup()
 		files = prepared
-		prep.mark("压缩母图")
+		prep.mark("准备母图")
 	}
 	upload := func() error {
 		e.setTaskPhase(t, PhaseUploading)
@@ -826,26 +831,33 @@ func adoptSentChat(t *Task, sess *cdp.Session) bool {
 	return true
 }
 
-const hardResultWait = 4 * time.Minute
+const (
+	defaultResultWait = 4 * time.Minute
+	// Gemini 生成复杂图片可能超过四分钟，允许用设置页的完整等待范围。
+	geminiMaxResultWait = 30 * time.Minute
+)
 
 // qianwenRetryWait 盖住千问实际出图的 40–90 秒。重试是回到原对话再读，不是再等一个更短的时限。
 const qianwenRetryWait = 90 * time.Second
 
-// resultWait 是这一单等图的上限。配置更长时收到 4 分钟，到点保存已有的图或明确失败。
-func (e *Engine) resultWait() time.Duration {
-	d := time.Duration(0)
-	if e != nil {
-		d = time.Duration(e.opts.WaitResultSeconds) * time.Second
+// resultWait 同时用于等图和外层任务预算，避免外层提前终止长任务。
+func (e *Engine) resultWait(platform string) time.Duration {
+	if e == nil || e.opts.WaitResultSeconds <= 0 {
+		return defaultResultWait
 	}
-	if d <= 0 || d > hardResultWait {
-		return hardResultWait
+	limit := defaultResultWait
+	if platform == "Gemini" {
+		limit = geminiMaxResultWait
 	}
-	return d
+	return time.Duration(min(e.opts.WaitResultSeconds, int(limit/time.Second))) * time.Second
 }
 
 func (e *Engine) resultWaitFor(t *Task) time.Duration {
-	d := e.resultWait()
-	if t != nil && (t.Platform == "千问" || t.Platform == "千问国际" || t.Platform == "Gemini" || t.Platform == "即梦") && t.Attempts > 1 && d < qianwenRetryWait {
+	if t == nil {
+		return e.resultWait("")
+	}
+	d := e.resultWait(t.Platform)
+	if (t.Platform == "千问" || t.Platform == "千问国际" || t.Platform == "Gemini" || t.Platform == "即梦") && t.Attempts > 1 && d < qianwenRetryWait {
 		return qianwenRetryWait
 	}
 	return d
@@ -855,6 +867,7 @@ func (e *Engine) waitAndSave(ctx context.Context, t *Task, strat strategy.Strate
 	budget := e.resultWaitFor(t)
 	var used, waited, savedFor time.Duration
 	var waitedN, savedN int
+	var sawCandidate bool
 	var waitErrSeen, saveErrSeen error
 	lastProgress := time.Now()
 	defer func() {
@@ -895,6 +908,15 @@ func (e *Engine) waitAndSave(ctx context.Context, t *Task, strat strategy.Strate
 		left := budget - used
 		start := time.Now()
 		results, waitErr := strat.WaitForResult(sess, left)
+		if t.Platform == "Gemini" && t.sentURL == "" {
+			// Gemini 可能在发送确认之后才分配 /app/<id>。
+			adoptSentChat(t, sess)
+		}
+		// 无法保存的候选会进入下一次等待，不能把后续的额度提示当作整轮从未出图。
+		sawCandidate = sawCandidate || len(results) > 0
+		if sawCandidate && waitErr == strategy.ErrDoubaoQuotaRejected {
+			waitErr = fmt.Errorf("%w，已检测到候选图片，请先核对原对话", strategy.ErrAccountQuota)
+		}
 		spent := time.Since(start)
 		used += spent
 		waited += spent

@@ -10,9 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/xxww0098/realbrowser/fingerprintkernel/engine"
-	"github.com/xxww0098/realbrowser/fingerprintkernel/profile"
-
+	"github.com/xxww0098/tulai/fingerprint/kernel"
 	"github.com/xxww0098/tulai/internal/browser"
 	"github.com/xxww0098/tulai/internal/cdp"
 	"github.com/xxww0098/tulai/internal/provider"
@@ -28,7 +26,7 @@ type BrowserService struct {
 
 type checkedRuntimeUpdate struct {
 	id      string
-	release *engine.ReleaseInfo
+	release *kernel.Release
 }
 
 // BrowserRuntimeUpdateDTO identifies the exact release offered for confirmation.
@@ -43,7 +41,6 @@ type BrowserRowDTO struct {
 	Platform           string `json:"platform"`
 	Name               string `json:"name"`
 	Email              string `json:"email"`
-	Engine             string `json:"engine"`
 	IsRunning          bool   `json:"isRunning"`
 	IsLoggedIn         bool   `json:"isLoggedIn"`
 	Active             bool   `json:"active"`
@@ -81,32 +78,27 @@ type BrowserRowDTO struct {
 
 // BrowserStateDTO represents the full account browser management page snapshot.
 type BrowserStateDTO struct {
-	Backend                string              `json:"backend"`
-	BackendLabel           string              `json:"backendLabel"`
-	Engines                []string            `json:"engines"`
-	Ready                  bool                `json:"ready"`
-	Busy                   bool                `json:"busy"`
-	BadgeLabel             string              `json:"badgeLabel"`
-	BadgeTone              string              `json:"badgeTone"`
-	Status                 string              `json:"status"`
-	Detail                 string              `json:"detail"`
-	Percent                float64             `json:"percent"`
-	Done                   int64               `json:"done"`
-	Total                  int64               `json:"total"`
-	Speed                  int64               `json:"speed"`
-	Supported              bool                `json:"supported"`
-	Running                bool                `json:"running"`
-	Rows                   []BrowserRowDTO     `json:"rows"`
-	SelectedID             int64               `json:"selectedId"`
-	CheckedCount           int                 `json:"checkedCount"`
-	BatchActive            bool                `json:"batchActive"`
-	BatchKind              string              `json:"batchKind"`
-	BatchText              string              `json:"batchText"`
-	MissingHint            string              `json:"missingHint"`
-	SharedExitHints        []SharedExitHintDTO `json:"sharedExitHints"`
-	DlBrowserBusy   bool                          `json:"dlBrowserBusy"`
-	DlBrowserOpen   bool                          `json:"dlBrowserOpen"`
-	DlBrowserURL    string                        `json:"dlBrowserUrl"`
+	KernelVersion   string                        `json:"kernelVersion"`
+	Ready           bool                          `json:"ready"`
+	Busy            bool                          `json:"busy"`
+	BadgeLabel      string                        `json:"badgeLabel"`
+	BadgeTone       string                        `json:"badgeTone"`
+	Status          string                        `json:"status"`
+	Detail          string                        `json:"detail"`
+	Percent         float64                       `json:"percent"`
+	Done            int64                         `json:"done"`
+	Total           int64                         `json:"total"`
+	Speed           int64                         `json:"speed"`
+	Supported       bool                          `json:"supported"`
+	Running         bool                          `json:"running"`
+	Rows            []BrowserRowDTO               `json:"rows"`
+	SelectedID      int64                         `json:"selectedId"`
+	CheckedCount    int                           `json:"checkedCount"`
+	BatchActive     bool                          `json:"batchActive"`
+	BatchKind       string                        `json:"batchKind"`
+	BatchText       string                        `json:"batchText"`
+	MissingHint     string                        `json:"missingHint"`
+	SharedExitHints []SharedExitHintDTO           `json:"sharedExitHints"`
 	Providers       map[string]ProviderSettingDTO `json:"providers"`
 }
 
@@ -143,13 +135,13 @@ type BrowserDrawerDTO struct {
 func (a *App) buildBrowserState() BrowserStateDTO {
 	if a == nil {
 		return BrowserStateDTO{
-			Engines:         []string{browser.KindFingerprint},
+			KernelVersion:   kernel.Version(),
 			Rows:            []BrowserRowDTO{},
 			SharedExitHints: []SharedExitHintDTO{},
 			Providers:       map[string]ProviderSettingDTO{},
 		}
 	}
-	if a.detectedNote == "" && !a.runtimeBusy {
+	if !a.runtimeChecked && !a.runtimeBusy {
 		a.refreshDetected()
 	}
 	badgeLabel, badgeTone := a.runtimeBadge()
@@ -196,7 +188,6 @@ func (a *App) buildBrowserState() BrowserStateDTO {
 			ID:                 b.ID,
 			Platform:           b.Platform,
 			Name:               b.Name,
-			Engine:             b.Engine,
 			IsRunning:          b.IsRunning,
 			IsLoggedIn:         b.IsLoggedIn,
 			Active:             active,
@@ -242,32 +233,27 @@ func (a *App) buildBrowserState() BrowserStateDTO {
 		missingHint = "以下勾选平台尚未添加账号：" + strings.Join(missing, "、")
 	}
 	return BrowserStateDTO{
-		Backend:                a.browserBackend,
-		BackendLabel:           browser.ChoiceLabel(a.browserBackend),
-		Engines:                []string{browser.KindFingerprint},
-		Ready:                  a.runtimeReady,
-		Busy:                   a.runtimeBusy,
-		BadgeLabel:             badgeLabel,
-		BadgeTone:              badgeTone,
-		Status:                 a.runtimeStatus,
-		Detail:                 a.detectedDetail,
-		Percent:                a.runtimePercent,
-		Done:                   a.runtimeDone,
-		Total:                  a.runtimeTotal,
-		Speed:                  a.runtimeSpeed,
-		Supported:              browser.RuntimeSupported(runtime.GOOS, runtime.GOARCH, a.browserBackend),
-		Running:                a.running,
-		Rows:                   rows,
-		SelectedID:             selectedID,
-		CheckedCount:           len(a.browserChecked),
-		BatchActive:            a.browserBatch != nil,
-		BatchKind:              a.browserBatch.opKind(),
-		BatchText:              batchText,
-		MissingHint:            missingHint,
-		SharedExitHints:        a.sharedExitHints(a.browserRows),
-		DlBrowserBusy:   a.dlBrowserBusy,
-		DlBrowserOpen:   a.dlBrowser != nil && a.dlBrowser.Alive(),
-		DlBrowserURL:    a.dlBrowserURL,
+		KernelVersion:   a.kernelVersion,
+		Ready:           a.runtimeReady,
+		Busy:            a.runtimeBusy,
+		BadgeLabel:      badgeLabel,
+		BadgeTone:       badgeTone,
+		Status:          a.runtimeStatus,
+		Detail:          a.detectedDetail,
+		Percent:         a.runtimePercent,
+		Done:            a.runtimeDone,
+		Total:           a.runtimeTotal,
+		Speed:           a.runtimeSpeed,
+		Supported:       kernel.Supported(runtime.GOOS, runtime.GOARCH),
+		Running:         a.running,
+		Rows:            rows,
+		SelectedID:      selectedID,
+		CheckedCount:    len(a.browserChecked),
+		BatchActive:     a.browserBatch != nil,
+		BatchKind:       a.browserBatch.opKind(),
+		BatchText:       batchText,
+		MissingHint:     missingHint,
+		SharedExitHints: a.sharedExitHints(a.browserRows),
 		Providers:       a.buildProviderSettingsDTO(),
 	}
 }
@@ -415,7 +401,7 @@ func (s *BrowserService) PreviewBrowserRuntimeUpdate(ctx context.Context) (Brows
 	}
 	selected := &checkedRuntimeUpdate{id: rand.Text(), release: rel}
 	s.checkedUpdate.Store(selected)
-	return BrowserRuntimeUpdateDTO{ID: selected.id, Version: rel.TagName}, nil
+	return BrowserRuntimeUpdateDTO{ID: selected.id, Version: rel.Version}, nil
 }
 
 // ApplyBrowserRuntimeUpdate installs the release from the matching preview.
@@ -436,7 +422,7 @@ func (s *BrowserService) UpdateBrowserRuntime(ctx context.Context) {
 	}
 }
 
-// InstallBrowserRuntime triggers installation of the project-managed Fingerprint browser runtime.
+// InstallBrowserRuntime triggers installation of the project-managed Chromium runtime.
 func (s *BrowserService) InstallBrowserRuntime(ctx context.Context) {
 	if s.app == nil {
 		return
@@ -809,54 +795,6 @@ func (s *BrowserService) CommitBrowserRename(ctx context.Context, id int64, newN
 		a.renameID = id
 		a.renameDraft = newName
 		a.commitRename()
-	})
-}
-
-// BrowserFingerprintDTO contains settings applied by the managed desktop driver.
-type BrowserFingerprintDTO struct {
-	Lang         string `json:"lang"`
-	Timezone     string `json:"timezone"`
-	WindowWidth  int    `json:"windowWidth"`
-	WindowHeight int    `json:"windowHeight"`
-	ColorScheme  string `json:"colorScheme"`
-}
-
-func (s *BrowserService) withAccountProfile(ctx context.Context, id int64, create bool, use func(string) error) error {
-	if s.app == nil {
-		return fmt.Errorf("应用尚未就绪")
-	}
-	var opErr error
-	err := s.app.call(ctx, func() {
-		row, ok := s.app.browserByID(id)
-		if !ok {
-			opErr = fmt.Errorf("找不到浏览器账号")
-			return
-		}
-		var dir string
-		dir, opErr = browser.AccountProfileDir(s.app.dataRoot, row, create)
-		if opErr == nil {
-			opErr = use(dir)
-		}
-	})
-	if err != nil {
-		return err
-	}
-	return opErr
-}
-
-func (s *BrowserService) GetAccountFingerprint(ctx context.Context, id int64) (BrowserFingerprintDTO, error) {
-	var prefs BrowserFingerprintDTO
-	err := s.withAccountProfile(ctx, id, false, func(dir string) error {
-		saved, err := profile.ReadDisplayPreferences(dir)
-		prefs = BrowserFingerprintDTO(saved)
-		return err
-	})
-	return prefs, err
-}
-
-func (s *BrowserService) SaveAccountFingerprint(ctx context.Context, id int64, prefs BrowserFingerprintDTO) error {
-	return s.withAccountProfile(ctx, id, true, func(dir string) error {
-		return profile.DisplayPreferences(prefs).Save(ctx, dir)
 	})
 }
 

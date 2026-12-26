@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-11-28
 - **Baseline:** `f001c4f` (`v0.1.44`)
-- **Scope:** All Go (`cmd/`, `internal/`), JS/Extension (`extension/`, `internal/fingerprint/driver/`), and Frontend (`frontend/src/`) code in `tulai`.
+- **Scope:** All Go (`cmd/`, `internal/`, `fingerprint/`), JS/Extension (`extension/`, `fingerprint/kernel/driver/`), and Frontend (`frontend/src/`) code in `tulai`.
 
 ## Context
 
@@ -51,12 +51,16 @@ This ADR establishes the non-negotiable architectural invariants for all refacto
   - Workspace switching requires persistence success; user stop cancels launch waits without corrupting active queues.
 
 ### 7. Managed Browser Sovereignty
-- All account automation, login takeover, CAPTCHA solving, and dynamic page downloads must run exclusively through tulai-managed `Fingerprint` (`fingerprint-chromium` via `fingerprintkernel` + private Node/Playwright CDP pipe + isolated-world `tulaiBridge`).
-- Never connect to, launch, or rely on system browsers, external debugging ports, or user-opened browser instances.
-- Never bundle `fingerprint-chromium` browser binaries into distributable installers (`scripts/collect-dist.sh` enforces this).
+- The repository owns the standalone `fingerprint` Go module. `fingerprint/kernel` manages Chromium, the embedded Node/Playwright driver and the private pipe. `fingerprint/profile` owns device resolution, validation, account settings and templates. `fingerprint/network` handles explicitly requested IP checks. These packages have no imports from desktop code.
+- Desktop code owns provider actions, account scheduling and proxy selection. `internal/fingerprint` maps local handles to active processes and adapts typed page actions. Login, verification and browser tasks all use the Chromium runtime under `runtime/chromium/`. Each account owns a separate profile. The task engine keys a session by platform and account ID.
+- Pin a platform-specific Moltskin Chromium 159 archive for first installation. Accept updates only from the designated kernel tag with a matching SHA-256. Use a local page and a temporary profile to verify the device and preferences before activation. Check the full browser version and initial page on each launch.
+- Resolve a version pin only from the verified history published in the current activation marker. Validate the selected kernel's capabilities and each target's Chromium version before saving and again at launch. Validate the account's base identity against the host platform and the effective device against the same catalog used by the editor. Keep `.tulai-host-display.json` and `.tulai-device-report.json` inside each account directory. Do not import earlier fingerprint formats or delete existing Chromium data. A profile that has been opened by a newer Chromium major version must wait for a suitable kernel.
+- Never launch or connect to a system browser, an external debugging port or a user-launched browser. Distribution packages may include the locked launcher dependencies but must exclude Chromium binaries.
+- Inspect only offline, disposable contexts. Use a temporary profile for closed accounts. Do not copy login state or query an exit for inspection. The optional network check uses the account's resolved proxy and does not retry over a direct connection. Templates and exports exclude identity, coordinates and authorization for network access.
+- Run both modules' tests explicitly. A root `go test ./...` skips nested modules.
 
 ### 8. SQLite & IPC DTO Compatibility
-- Refactors must preserve backward compatibility of SQLite schema and key names (`browsers`, `settings`, `prompts`, `sessions`, `session_tasks`, `session_sources`) in `internal/store`.
+- The browser schema is forward-only. New accounts use the managed Chromium runtime. SQLite has no engine selector and IPC exposes `kernelVersion`. Do not add fallbacks for older selectors. Keep unrelated settings and saved sessions intact.
 - All exported Go IPC service method signatures and JSON DTO field names (`camelCase`) must remain wire-compatible with `frontend/src/mygo.ts`, with slice fields initialized to non-`nil` empty slices (`[]T{}`).
 
 ---

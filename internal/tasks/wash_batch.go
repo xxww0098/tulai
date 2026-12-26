@@ -176,6 +176,18 @@ func (e *Engine) checkPositionalWashOrder(ctx context.Context, sess *cdp.Session
 	return nil
 }
 
+// prefetchWashOriginals 仅并行取已核对的豆包原图。缺少原图签名时仍由豆包策略
+// 挑选下载地址，避免把展示图当作原图。
+func prefetchWashOriginals(strat strategy.Strategy, sess *cdp.Session, results []strategy.Result) [][]byte {
+	raw := make([]strategy.Result, len(results))
+	for i, r := range results {
+		if r.RawURL != "" && r.Data == nil {
+			raw[i] = r
+		}
+	}
+	return prefetchResults(strat, sess, raw)
+}
+
 // saveVerifiedWashBatch 按已校验的源图关联逐张保存批量结果，允许少于发送张数但禁止无关联猜测。
 // 返回尚未落盘的结果切片，供上层仅在真正未匹配或保存失败时写入「待核对」。
 func (e *Engine) saveVerifiedWashBatch(ctx context.Context, sess *cdp.Session, t *Task, results []strategy.Result, indices []int) ([]strategy.Result, error) {
@@ -269,10 +281,20 @@ func (e *Engine) saveVerifiedWashBatch(ctx context.Context, sess *cdp.Session, t
 		}
 	} else {
 		var reviewErr error
+		strat := strategy.Factory(t.Platform)
+		var originals [][]byte
 		for i, index := range indices {
 			item := &t.batch[index-1]
 			item.BrowserID = t.BrowserID
-			saved, err := e.saveResults(ctx, item, strategy.Factory(t.Platform), sess, results[i:i+1])
+			// 限制单次页面桥传输和内存占用，下载并行，解码与落盘逐张进行。
+			if plat == "豆包" && sess != nil && len(originals) == 0 && len(results)-i > 1 && ctx.Err() == nil {
+				originals = prefetchWashOriginals(strat, sess, results[i:min(i+4, len(results))])
+			}
+			var slot [][]byte
+			if len(originals) > 0 {
+				slot, originals = originals[:1], originals[1:]
+			}
+			saved, err := e.savePrefetchedResults(ctx, item, strat, sess, results[i:i+1], slot)
 			item.Results = append(item.Results, saved...)
 			t.Results = append(t.Results, saved...)
 			if errors.Is(err, errWashFrame) {
@@ -330,6 +352,7 @@ func (e *Engine) saveWashResults(ctx context.Context, sess *cdp.Session, t *Task
 	want := max(1, len(t.batch))
 	unsaved := results
 	if resultErr == strategy.ErrWashNeedsReview && want > 1 && t.Platform == "豆包" {
+		t.washUnmapped = len(results) > 0 && !slices.ContainsFunc(results, func(r strategy.Result) bool { return r.SourceIndex != 0 })
 		unsaved, resultErr = e.saveReviewedWashBatch(ctx, sess, t, results, indices)
 	} else if resultErr == nil {
 		if want > 1 {

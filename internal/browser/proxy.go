@@ -33,7 +33,7 @@ func savedProxy() string {
 	return proxyCustom
 }
 
-// CurrentProxyServer 是这一次启动浏览器或安装 Fingerprint 时用的代理。
+// CurrentProxyServer 是这一次启动浏览器或安装 Chromium 时用的代理。
 func CurrentProxyServer() string {
 	return ProxyServer(savedProxy(), os.Getenv)
 }
@@ -53,6 +53,18 @@ func ResolveCurrentProxy() (string, error) {
 		}
 	}
 	return "", nil
+}
+
+// AccountProxy resolves a launch and an explicit network diagnostic through
+// the same route. A malformed account proxy never falls back to the global one.
+func AccountProxy(value string) (string, error) {
+	if value == "" {
+		return ResolveCurrentProxy()
+	}
+	if proxy, ok := NormalizeProxy(value); ok {
+		return proxy, nil
+	}
+	return "", errors.New("账号代理地址无效")
 }
 
 // ProxyServer 把自定义代理或环境变量规范为受管浏览器可用的代理地址。

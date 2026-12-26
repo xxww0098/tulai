@@ -43,6 +43,12 @@ Per explicit product/architecture direction (*forward-only consolidation without
 
 ---
 
+### Managed Chromium 159
+
+The standalone `fingerprint/kernel` package owns `Version`, `Supported`, `Installed` and `Ensure`. The desktop adapter `internal/fingerprint` owns `Endpoint`. The only activation tree is `runtime/chromium/`. The application leaves existing account directories in `BrowserData/Fingerprint/`.
+
+`Store.AddBrowser` validates the platform through `provider.ByName`. The account schema has no engine column, and there is no default browser selector. The task engine uses a single launcher and caches sessions by platform and account ID. `BrowserStateDTO.kernelVersion` reports the active release or the pinned first-install version. `BrowserFingerprintDTO.kernelVersion` identifies an optional installed release of the same managed browser. It lives in the account's preferences. A blank value follows the active release. Templates and the generated editor contract reuse `profile.Preferences` and exclude the persistent account identity. `TestManagedChromiumHasNoEngineSelector` covers the account, wizard and workbench contracts.
+
 ## Consequences
 
 - Adding a new provider no longer requires adding new struct fields across `provider.Spec`, `SettingsStateDTO`, `BrowserStateDTO`, `WorkbenchStateDTO`, `WorkbenchInput`, or frontend `ProviderMeta`.

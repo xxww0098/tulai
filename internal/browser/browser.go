@@ -1,4 +1,4 @@
-// Package browser manages the application's isolated Fingerprint browser accounts.
+// Package browser manages the application's isolated Chromium browser accounts.
 package browser
 
 import (
@@ -6,14 +6,15 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/xxww0098/realbrowser/fingerprintkernel/process"
-
+	"github.com/xxww0098/tulai/fingerprint/kernel"
 	"github.com/xxww0098/tulai/internal/fingerprint"
 	"github.com/xxww0098/tulai/internal/logging"
 	"github.com/xxww0098/tulai/internal/store"
@@ -21,13 +22,16 @@ import (
 
 var ErrDebugPort = errors.New("账号窗口尚未就绪")
 
-// ProfileDir gives each managed Fingerprint account its own directory.
-func ProfileDir(dataRoot, _, name string) string {
+// Profile storage is owned by the fingerprint module, independently of the Chromium version.
+const profileRoot = "Fingerprint"
+
+// ProfileDir gives each managed Chromium account its own directory.
+func ProfileDir(dataRoot, name string) string {
 	name = strings.NewReplacer("/", "_", "\\", "_", ":", "_").Replace(strings.TrimSpace(name))
 	if name == "" || name == "." || name == ".." {
 		name = "account"
 	}
-	return filepath.Join(dataRoot, "Fingerprint", name)
+	return filepath.Join(dataRoot, profileRoot, name)
 }
 
 func AccountEndpoint(b store.Browser) string {
@@ -35,7 +39,7 @@ func AccountEndpoint(b store.Browser) string {
 }
 
 type accountProcess struct {
-	*fingerprint.Process
+	*kernel.Process
 	headless bool
 }
 
@@ -43,7 +47,7 @@ type Manager struct {
 	lifecycle sync.RWMutex
 	mu        sync.Mutex
 	starts    sync.Map
-	instances process.Registry[int64, accountProcess]
+	instances map[int64]accountProcess
 	configDir string
 	store     *store.Store
 	headless  bool
@@ -59,15 +63,16 @@ func NewManagerWithConfig(configDir string) *Manager {
 	return &Manager{configDir: configDir}
 }
 
-func (m *Manager) runtimeConfigDir() string {
-	if m.configDir != "" {
+// RuntimeDir locates the same managed installation for launches and account tools.
+func (m *Manager) RuntimeDir() string {
+	if m != nil && m.configDir != "" {
 		return m.configDir
 	}
 	return ConfigDir()
 }
 
-func (m *Manager) CheckLauncher(ctx context.Context, _ string) error {
-	return fingerprint.CheckLauncher(ctx, m.runtimeConfigDir())
+func (m *Manager) CheckLauncher(ctx context.Context) error {
+	return kernel.CheckLauncher(ctx, m.RuntimeDir())
 }
 
 // SetTaskVisible 切换任务浏览器是否显示窗口；已开的浏览器形态不符时，下一次任务会重开。
@@ -100,7 +105,7 @@ func (m *Manager) SetStore(st *store.Store) {
 	m.mu.Unlock()
 }
 
-func (m *Manager) Start(b store.Browser, dataRoot, _, startURL string, background bool) (string, error) {
+func (m *Manager) Start(b store.Browser, dataRoot, startURL string, background bool) (string, error) {
 	return m.start(context.Background(), b, dataRoot, startURL, background, false)
 }
 
@@ -111,7 +116,7 @@ func (m *Manager) StartView(ctx context.Context, b store.Browser, dataRoot, star
 
 // StartTask uses a headless process unless task windows are enabled, even if the
 // account was left open for login.
-func (m *Manager) StartTask(ctx context.Context, b store.Browser, dataRoot, _, startURL string) (string, error) {
+func (m *Manager) StartTask(ctx context.Context, b store.Browser, dataRoot, startURL string) (string, error) {
 	return m.start(ctx, b, dataRoot, startURL, true, true)
 }
 
@@ -131,8 +136,8 @@ func (m *Manager) start(ctx context.Context, b store.Browser, dataRoot, startURL
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	running, _ := m.instances.Get(b.ID)
 	m.mu.Lock()
+	running := m.instances[b.ID]
 	st := m.store
 	headless := background || m.headless
 	if task {
@@ -149,42 +154,36 @@ func (m *Manager) start(ctx context.Context, b store.Browser, dataRoot, startURL
 		}
 		return AccountEndpoint(b), nil
 	}
-	dir := accountProfilePath(dataRoot, KindFingerprint, b)
+	dir := accountProfilePath(dataRoot, b)
 	if dir == "" {
 		return "", errors.New("缺少账号资料目录")
 	}
-	if err := checkManagedProfile(dataRoot, "Fingerprint", KindFingerprint, dir, true); err != nil {
+	if err := checkManagedProfile(dataRoot, dir, true); err != nil {
 		return "", err
 	}
-	configDir := m.runtimeConfigDir()
-	var proxy, globalProxy string
+	configDir := m.RuntimeDir()
+	proxy, err := AccountProxy(b.Proxy)
+	if err != nil {
+		return "", err
+	}
+	globalProxy := proxy
 	if b.Proxy != "" {
-		var ok bool
-		proxy, ok = NormalizeProxy(b.Proxy)
-		if !ok {
-			return "", errors.New("账号代理地址无效")
-		}
 		globalProxy = CurrentProxyServer()
-	} else {
-		var err error
-		proxy, err = ResolveCurrentProxy()
-		if err != nil {
-			return "", err
-		}
-		globalProxy = proxy
 	}
 	warnSharedExit(st, b, proxy, globalProxy)
 	if running.Alive() {
 		// 先摘掉记录再关进程：这是换形态重开，不是用户关窗口，不该通知界面。
-		m.instances.RemoveIf(b.ID, nil)
+		m.mu.Lock()
+		delete(m.instances, b.ID)
+		m.mu.Unlock()
 		running.Close()
 	}
-	roots := collisionRoots(dataRoot, dir, configDir, st)
+	roots := collisionRoots(dataRoot, dir)
 	if task && !headless {
 		// 显示窗口生图时，多个账号窗口一起弹出也不能抢走用户正在用的窗口。
 		defer holdForeground()()
 	}
-	proc, err := fingerprint.Start(ctx, configDir, fingerprint.Options{
+	proc, err := kernel.Start(ctx, configDir, kernel.Options{
 		Profile:        dir,
 		Proxy:          proxy,
 		Headless:       headless,
@@ -199,10 +198,15 @@ func (m *Manager) start(ctx context.Context, b store.Browser, dataRoot, startURL
 			return "", fmt.Errorf("打开账号页面: %w", err)
 		}
 	}
-	m.instances.Set(b.ID, accountProcess{Process: proc, headless: headless})
+	m.mu.Lock()
+	if m.instances == nil {
+		m.instances = make(map[int64]accountProcess)
+	}
+	m.instances[b.ID] = accountProcess{Process: proc, headless: headless}
+	m.mu.Unlock()
 	fingerprint.Register(b.Port, proc)
 	go m.watchExit(b.ID, b.Port, proc)
-	logging.Log.Info("账号[%s] 已使用 %s 打开", b.Name, KindFingerprint)
+	logging.Log.Info("账号[%s] 已使用 Chromium %s 打开", b.Name, proc.ChromiumVersion)
 	return AccountEndpoint(b), nil
 }
 
@@ -221,11 +225,14 @@ func (m *Manager) SetExitHandler(fn func(id int64)) {
 // watchExit forgets a browser as soon as it exits and reports the exit, so a
 // window the user closed stops showing as running. Stop and a replaced process
 // already dropped the record, so they stay quiet.
-func (m *Manager) watchExit(id int64, port int, proc *fingerprint.Process) {
+func (m *Manager) watchExit(id int64, port int, proc *kernel.Process) {
 	<-proc.Context().Done()
 	fingerprint.Unregister(port, proc)
-	_, owner := m.instances.RemoveIf(id, func(e accountProcess) bool { return e.Process == proc })
 	m.mu.Lock()
+	owner := m.instances[id].Process == proc
+	if owner {
+		delete(m.instances, id)
+	}
 	handler := m.onExit
 	m.mu.Unlock()
 	if owner && handler != nil {
@@ -247,10 +254,14 @@ func (m *Manager) stop(id int64, visibleOnly bool) bool {
 	gate := lock.(chan struct{})
 	gate <- struct{}{}
 	defer func() { <-gate }()
-	entry, removed := m.instances.RemoveIf(id, func(e accountProcess) bool { return !visibleOnly || !e.headless })
-	if !removed {
+	m.mu.Lock()
+	entry, ok := m.instances[id]
+	if !ok || visibleOnly && entry.headless {
+		m.mu.Unlock()
 		return !entry.headless
 	}
+	delete(m.instances, id)
+	m.mu.Unlock()
 	entry.Close()
 	return true
 }
@@ -259,7 +270,10 @@ func (m *Manager) StopAll() {
 	m.lifecycle.Lock()
 	defer m.lifecycle.Unlock()
 	var wg sync.WaitGroup
-	for id := range m.instances.Snapshot() {
+	m.mu.Lock()
+	ids := slices.Collect(maps.Keys(m.instances))
+	m.mu.Unlock()
+	for _, id := range ids {
 		wg.Go(func() {
 			m.Stop(id)
 		})
@@ -267,13 +281,19 @@ func (m *Manager) StopAll() {
 	wg.Wait()
 }
 
+func (m *Manager) instance(id int64) accountProcess {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.instances[id]
+}
+
 func (m *Manager) IsRunning(id int64) bool {
-	entry, _ := m.instances.Get(id)
+	entry := m.instance(id)
 	return entry.Alive()
 }
 
 func (m *Manager) IsHeadless(id int64) bool {
-	entry, _ := m.instances.Get(id)
+	entry := m.instance(id)
 	return entry.Alive() && entry.headless
 }
 
@@ -283,7 +303,9 @@ func (m *Manager) RunningVisibleIDs() []int64 {
 		return nil
 	}
 	var ids []int64
-	for id, proc := range m.instances.Snapshot() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for id, proc := range m.instances {
 		if proc.Alive() && !proc.headless {
 			ids = append(ids, id)
 		}
@@ -297,7 +319,7 @@ func (m *Manager) ProbeVisible(ctx context.Context, id int64) bool {
 	if m == nil {
 		return false
 	}
-	proc, _ := m.instances.Get(id)
+	proc := m.instance(id)
 	if !proc.Alive() {
 		return false
 	}
@@ -316,14 +338,14 @@ func (m *Manager) ProbeVisible(ctx context.Context, id int64) bool {
 	return proc.Alive()
 }
 
-func (m *Manager) pid(id int64) int { entry, _ := m.instances.Get(id); return entry.PID() }
+func (m *Manager) pid(id int64) int { entry := m.instance(id); return entry.PID() }
 
 // RemoveProfile only deletes the current account directory inside dataRoot.
-func RemoveProfile(dataRoot, _ string, b store.Browser) error {
+func RemoveProfile(dataRoot string, b store.Browser) error {
 	if _, err := fingerprint.Find(AccountEndpoint(b)); err == nil {
 		return errors.New("请先关闭该账号窗口")
 	}
-	dir := accountProfilePath(dataRoot, KindFingerprint, b)
+	dir := accountProfilePath(dataRoot, b)
 	root := filepath.Clean(strings.TrimSpace(dataRoot))
 	if dir == "" || root == "" || root == "." {
 		return nil
@@ -333,21 +355,21 @@ func RemoveProfile(dataRoot, _ string, b store.Browser) error {
 	if err != nil || rel == "" || rel == "." || strings.HasPrefix(rel, "..") {
 		return nil
 	}
-	if st, err := os.Lstat(clean); err == nil && st.Mode()&os.ModeSymlink != 0 {
-		return errors.New(KindFingerprint + " 资料路径必须是独立目录")
+	// Apply precisely the same one-account boundary as launch and preference
+	// editing. A malformed row must never delete the root or another subtree.
+	if err := checkManagedProfile(root, clean, false); err != nil {
+		return err
 	}
-	resolvedRoot, rootErr := filepath.EvalSymlinks(root)
-	resolvedParent, parentErr := filepath.EvalSymlinks(filepath.Dir(clean))
-	if os.IsNotExist(parentErr) {
+	if _, err := os.Lstat(clean); errors.Is(err, os.ErrNotExist) {
 		return nil
+	} else if err != nil {
+		return err
 	}
-	if rootErr != nil || parentErr != nil {
-		return errors.Join(rootErr, parentErr)
+	release, err := kernel.ReserveProfile(clean)
+	if err != nil {
+		return err
 	}
-	parentRel, err := filepath.Rel(resolvedRoot, resolvedParent)
-	if err != nil || parentRel == ".." || strings.HasPrefix(parentRel, ".."+string(filepath.Separator)) {
-		return errors.New("账号目录不能通过符号链接指向数据目录之外")
-	}
+	defer release()
 
 	var last error
 	for i := 0; i < 8; i++ {
@@ -368,30 +390,30 @@ func RemoveProfile(dataRoot, _ string, b store.Browser) error {
 
 // AccountProfileDir resolves one application's managed account for preference I/O.
 func AccountProfileDir(dataRoot string, b store.Browser, create bool) (string, error) {
-	dir := accountProfilePath(dataRoot, KindFingerprint, b)
-	return dir, checkManagedProfile(dataRoot, "Fingerprint", KindFingerprint, dir, create)
+	dir := accountProfilePath(dataRoot, b)
+	return dir, checkManagedProfile(dataRoot, dir, create)
 }
 
-func accountProfilePath(dataRoot, backend string, b store.Browser) string {
+func accountProfilePath(dataRoot string, b store.Browser) string {
 	if dir := strings.TrimSpace(b.UserDataDir); dir != "" {
 		return dir
 	}
 	if strings.TrimSpace(b.Name) == "" {
 		return ""
 	}
-	return ProfileDir(dataRoot, backend, fmt.Sprintf("account-%d", b.ID))
+	return ProfileDir(dataRoot, fmt.Sprintf("account-%d", b.ID))
 }
 
-// A managed Fingerprint account always owns one immediate child of its dedicated
+// A managed Chromium account always owns one immediate child of its dedicated
 // directory. Reject paths redirected to existing personal profiles.
-func checkManagedProfile(dataRoot, subdir, label, dir string, create bool) error {
+func checkManagedProfile(dataRoot, dir string, create bool) error {
 	if strings.TrimSpace(dataRoot) == "" {
-		return errors.New("缺少 " + label + " 资料根目录")
+		return errors.New("缺少 Chromium 资料根目录")
 	}
-	base := filepath.Join(dataRoot, subdir)
+	base := filepath.Join(dataRoot, profileRoot)
 	rel, err := filepath.Rel(base, dir)
 	if err != nil || !filepath.IsLocal(rel) || rel == "." || filepath.Base(rel) != rel {
-		return errors.New(label + " 账号资料必须位于专用目录")
+		return errors.New("Chromium 账号资料必须位于专用目录")
 	}
 	for _, path := range []string{base, dir} {
 		st, err := os.Lstat(path)
@@ -407,7 +429,7 @@ func checkManagedProfile(dataRoot, subdir, label, dir string, create bool) error
 			return err
 		}
 		if !st.IsDir() || st.Mode()&os.ModeSymlink != 0 {
-			return errors.New(label + " 资料路径必须是独立目录")
+			return errors.New("Chromium 资料路径必须是独立目录")
 		}
 	}
 	return nil
@@ -429,25 +451,13 @@ func warnSharedExit(st *store.Store, target store.Browser, effectiveProxy, globa
 	log.Printf("warning: account %q shares exit (%s) with same-platform accounts: %s", target.Name, exitLabel, strings.Join(shared, ", "))
 }
 
-func collisionRoots(dataRoot, profileDir, configDir string, st *store.Store) []string {
+func collisionRoots(dataRoot, profileDir string) []string {
 	var candidates []string
 	if profileDir = strings.TrimSpace(profileDir); profileDir != "" {
 		candidates = append(candidates, filepath.Dir(profileDir))
 	}
 	if dataRoot = strings.TrimSpace(dataRoot); dataRoot != "" {
-		candidates = append(candidates, filepath.Join(dataRoot, "Fingerprint"))
-		cleanData := filepath.Clean(dataRoot)
-		if filepath.Base(cleanData) == "BrowserData" {
-			candidates = append(candidates, filepath.Join(filepath.Dir(cleanData), "DownloadBrowser"))
-		}
-	}
-	if configDir = strings.TrimSpace(configDir); configDir != "" {
-		candidates = append(candidates, filepath.Join(configDir, "DownloadBrowser"))
-	}
-	if st != nil {
-		if dbFile := strings.TrimSpace(st.File()); dbFile != "" && filepath.Base(filepath.Dir(dbFile)) == "database" {
-			candidates = append(candidates, filepath.Join(filepath.Dir(filepath.Dir(dbFile)), "DownloadBrowser"))
-		}
+		candidates = append(candidates, filepath.Join(dataRoot, profileRoot))
 	}
 	seen := make(map[string]struct{}, len(candidates))
 	out := make([]string, 0, len(candidates))

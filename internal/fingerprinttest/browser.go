@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/xxww0098/tulai/fingerprint/kernel"
 	"github.com/xxww0098/tulai/internal/appdata"
 	"github.com/xxww0098/tulai/internal/fingerprint"
 )
@@ -29,7 +30,7 @@ func ConfigDir(t testing.TB) string {
 		t.Skip("短测不启动 Fingerprint")
 	}
 	if dir := os.Getenv("TULAI_FINGERPRINT_TEST_DATA"); dir != "" {
-		if _, ok := fingerprint.Installed(dir); !ok {
+		if _, ok := kernel.Installed(dir); !ok {
 			t.Fatal("TULAI_FINGERPRINT_TEST_DATA 指向的 Fingerprint 运行环境不完整")
 		}
 		return dir
@@ -38,18 +39,18 @@ func ConfigDir(t testing.TB) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := fingerprint.Installed(dir); !ok {
+	if _, ok := kernel.Installed(dir); !ok {
 		t.Skip("请先安装 Fingerprint 浏览器运行环境")
 	}
 	return dir
 }
 
-func Start(t testing.TB, rawURL string) (*fingerprint.Process, string) {
+func Start(t testing.TB, rawURL string) (*kernel.Process, string) {
 	t.Helper()
 	dir := ConfigDir(t)
 	ctx, cancel := context.WithTimeout(t.Context(), StartTimeout)
 	defer cancel()
-	p, err := fingerprint.Start(ctx, dir, fingerprint.Options{Profile: t.TempDir(), Headless: true, DirectNetwork: true}, os.Stderr)
+	p, err := kernel.Start(ctx, dir, kernel.Options{Profile: t.TempDir(), Headless: true, DirectNetwork: true}, os.Stderr)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +71,7 @@ func StartWithProxy(t testing.TB, proxy string) (context.Context, context.Cancel
 	dir := ConfigDir(t)
 	ctx, cancel := context.WithTimeout(t.Context(), StartTimeout)
 	defer cancel()
-	p, err := fingerprint.Start(ctx, dir, fingerprint.Options{Profile: t.TempDir(), Headless: true, Proxy: proxy, IgnoreHTTPSErrors: true}, os.Stderr)
+	p, err := kernel.Start(ctx, dir, kernel.Options{Profile: t.TempDir(), Headless: true, Proxy: proxy, IgnoreHTTPSErrors: true}, os.Stderr)
 	if err != nil {
 		t.Fatal(err)
 	}

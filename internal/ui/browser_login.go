@@ -303,7 +303,7 @@ func (a *App) abandonUnlogged(b store.Browser) {
 		a.manager.Stop(b.ID)
 	}
 	a.store.DeleteBrowser(b.ID)
-	_ = browser.RemoveProfile(a.dataRoot, a.browserBackend, b)
+	_ = browser.RemoveProfile(a.dataRoot, b)
 	a.refreshBrowsers()
 }
 

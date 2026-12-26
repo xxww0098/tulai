@@ -24,11 +24,11 @@ func TestQwenIntlLoginWindowClosesAfterOAuthReturn(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	row, err := st.AddManagedBrowser("千问国际", "千问国际1", browser.ProfileDir(root, browser.KindFingerprint, "fixture"), browser.KindFingerprint)
+	row, err := st.AddBrowser("千问国际", "千问国际1", browser.ProfileDir(root, "fixture"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	endpoint, err := manager.Start(row, root, browser.KindFingerprint, "about:blank", false)
+	endpoint, err := manager.Start(row, root, "about:blank", false)
 	if err != nil {
 		t.Fatal(err)
 	}

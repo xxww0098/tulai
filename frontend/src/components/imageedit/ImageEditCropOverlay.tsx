@@ -507,7 +507,7 @@ export function ImageEditCropOverlay({
           top: `${Math.max(10, cropScreenRect.y > 36 ? cropScreenRect.y - 30 : cropScreenRect.y + 8)}px`,
         }}
         onPointerDown={(e) => e.stopPropagation()}
-        className="tnum absolute z-30 flex items-center gap-1.5 rounded-full border border-white/15 bg-darkroom-bg/88 px-2.5 py-0.5 text-[11px] font-medium text-slate-100 shadow-md backdrop-blur-[2px]"
+        className="tnum absolute z-30 flex items-center gap-1.5 rounded-full border border-white/15 bg-darkroom-bg/88 px-2.5 py-0.5 text-[11px] font-medium text-slate-100 shadow-md"
       >
         <span>
           {`${Math.round(activeCropBox.w)} × ${Math.round(activeCropBox.h)} px`}

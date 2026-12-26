@@ -14,60 +14,61 @@ Codebase footprint after Wave 6 (`10ce5cf`, tracked `.go`, `.ts`, `.tsx`, `.js`,
 |---|---:|---:|---|
 | `cmd/tulai` | 4 / 485 | 6 / 1,342 | Desktop entrypoint (`main.go` with `MYGO_GENERATE` fast-path), `ProductVersion` (`version.go`), embedded `Icon.png` (`ui_embed.go`), CLI `version`/`update` & Windows uninstall registry repair (`update.go`), `ui_test.go`, `arch_contract_test.go` (371 LOC) |
 | `cmd/tulai-fingerprint-bundle` | 1 / 30 | 0 / 0 | Windows x64 Node/Playwright runtime bundle builder (`PrepareWindowsRuntimeBundle`) |
-| `cmd/tulai-fingerprint-smoke` | 1 / 78 | 0 / 0 | Managed Fingerprint install & smoke runner |
+| `cmd/tulai-fingerprint-smoke` | 1 / 78 | 0 / 0 | Managed Chromium install and smoke runner |
 
 ### 1.2 Backend Packages (`internal/` — 319 non-test files / 118,793 LOC, 311 test files / 86,292 LOC)
 
 | Package | Non-test (Files / LOC) | Test (Files / LOC) | Largest Non-test Files (LOC) | Responsibility |
 |---|---:|---:|---|---|
 | `internal/provider` | 1 / 222 | 1 / 143 | `provider.go` (222) | Zero-internal-dep canonical SSOT for the 5 AI providers (`doubao`, `qianwen`, `qwen_intl`, `gemini`, `jimeng`), method-derived SQLite/session keys, `ParseSettingKind`, and default limits |
-| `internal/netproxy` | 1 / 52 | 1 / 52 | `proxy.go` (52) | Zero-internal-dep shared proxy env lookup (`EnvKeys`) & proxy URL parsing used by `browser`, `download`, `update` |
+| `internal/netproxy` | 1 / 52 | 1 / 52 | `proxy.go` (52) | Zero-internal-dep shared proxy env lookup (`EnvKeys`) & proxy URL parsing used by `browser`, `tasks`, `update` |
 | `internal/appdata` | 1 / 16 | 0 / 0 | `appdata.go` (16) | OS-specific app data root resolution |
 | `internal/logging` | 5 / 1,009 | 5 / 446 | `logging.go` | Ring-buffer structured logger, redaction, file sink |
 | `internal/prompts` | 2 / 454 | 1 / 182 | `prompts.go` | User prompt templates & structured prompt parsing |
-| `internal/imageedit` | 6 / 1,214 | 3 / 478 | `processor.go` | Pure Go image crop, resize, rotate, color/blur adjustments, AVIF/WebP/PNG/JPEG encode |
+| `internal/imageedit` | — | — | `processor.go`, `tools.go`, `vision_darwin.go` | Local batch rendering, native Vision on macOS, geometry, layers, color, retouching, size budgets and image/document encoding |
 | `internal/images` | 2 / 757 | 2 / 404 | `watermark.go` (660) | Output validation, safe non-overwriting saves, watermark detection/removal |
 | `internal/dedup` | 3 | 1 | `dedup.go`, `visual.go`, `scene.go` | Perceptual-hash (pHash), multi-scale OKLab/structure visual matcher, Harris+BRIEF+RANSAC same-scene matcher, medoid clustering & highest-res export |
 | `internal/mcpserver` | 5 / 1049 | 1 / 381 | `jobs.go` (415), `tools.go` (227) | Loopback-only MCP Streamable HTTP service (`modelcontextprotocol/go-sdk`) with Bearer token auth, reference image staging (paths or base64, ≤6 × 20 MiB) and a FIFO job queue; execution goes through the `Runner` interface implemented by `internal/ui/mcp_ops.go`, so it imports only `images` and `logging` (leaf rule in `TestPackageDependencyBoundaries`) |
 | `internal/rename` | 10 / 861 | 4 / 551 | — | 5-mode batch file renaming (find/replace, insert, sequence, line-edit, AI naming) + conflict check + undo |
 | `internal/store` | 4 / 1,680 | 11 / 1,553 | `store.go` (1,026), `session.go` (315), `output_caps.go` (318) | Forward-only SQLite config & session persistence (`modernc.org/sqlite`, `sync.Mutex`), canonical `<key>_<id>` settings, `SessionPageKey`, account quota/health/output-caps |
-| `internal/fingerprint` | 12 / 3,377 | 9 / 2,615 | `install.go` (674), `process.go` (394), `driver/bridge.mjs` (1,629) | Managed `fingerprint-chromium` install, Node/Playwright private-pipe driver (`bridge.mjs`), canonical `Version`/`Endpoint`/`Supported`/`Installed`/`Ensure` API (all 5 legacy `Fingerprint*` aliases and `browser-path` fallback deleted) |
-| `internal/fingerprinttest` | 1 / 80 | 0 / 0 | `browser.go` (80) | Isolated Fingerprint test fixture helper (`t.TempDir` / `TULAI_FINGERPRINT_TEST_DATA`) |
+| `fingerprint/kernel` | 19 / 3,821 | 10 / 2,435 | `install.go`, `catalog.go`, `process.go`, `inspection.go` | Verified Chromium installations, account pins, managed processes, offline reports and embedded Playwright driver |
+| `fingerprint/profile` | 8 / 1,151 | 2 / 546 | `profile.go`, `device.go`, `graphics.go`, `templates.go` | Stable account identity, compatibility matrix, privacy settings, batch edits and portable templates |
+| `fingerprint/network` | 1 / 131 | 1 / 98 | `exit.go` | Opt-in exit diagnostics and regional defaults for language and time zone |
+| `fingerprint/internal/state` | 3 / 163 | 1 / 117 | `files.go`, `lock_windows.go` | Bounded reads, atomic file replacement and process locks |
+| `internal/fingerprint` | 2 / 219 | 1 / 103 | `page.go`, `registry.go` | Desktop page adapter and local endpoint registry |
+| `internal/fingerprinttest` | 1 / 80 | 0 / 0 | `browser.go` (80) | Isolated Chromium test fixture helper (`t.TempDir` / `TULAI_FINGERPRINT_TEST_DATA`) |
 | `internal/browser` | 6 / 929 | 9 / 971 | — | `browser.Manager` account process lifecycle, serialized launch, proxy env via `netproxy`, exit observation |
 | `internal/cdp` | 18 / 6,932 | 20 / 4,663 | `output_caps.go` (924), `jimeng_status.go` (858), `gemini_status.go` (713), `loginprobe.go` (693), `open.go` (690) | High-level CDP session (`tulaiBridge`), login/quota/output-caps probes, mouse/upload/pageview, Baxia handling |
 | `internal/captcha` | 11 / 2,205 | 6 / 644 | — | CAPTCHA solvers (`free`, `custom` VLM, `ikunocr`) & Baxia slider automation |
 | `internal/strategy` | 15 / 9,632 | 22 / 7,178 | `history.go` (1,162), `strategy.go` (1,140), `jimeng.go` (700), `gemini.go` (678), `qianwen.go` (539), `qwen_intl.go` (523), `doubao.go` (185), `js/hook.js` (1,771) | Provider page automation split per provider (with `platforms.go` deleted), shared base helpers, history cleanup, JS hook/composer |
-| `internal/download` | 151 / 50,109 | 148 / 43,452 | `qzone.go` (1,341), `rendered_capture.go` (855), `twitter.go` (841), `downloader.go` (744), `tiktok.go` (737), `rendered_session.go` (567), `rendered_transport.go` (264), `site_routes.go` (194), `rendered_assistant.go` (187) | Direct/crawled/browser-captured downloading across 130+ extractors routed via `siteRoutes` (`site_routes.go`) and cohesive rendered seams (`rendered_*.go`; `rendered.go` deleted) |
-| `internal/tasks` | 23 / 8,589 | 36 / 10,599 | `platform_run.go` (1,043), `execute.go` (932), `engine.go` (893), `result_store.go` (827), `selfheal.go` (655), `scheduler.go` (381) | Batch queue execution engine split along cohesive seams (`engine`, `execute`, `result_store`, `scheduler`, `platform_run`), account rotation, wash, fission, recovery |
+| `internal/tasks` | 23 / 8,589 | 36 / 10,599 | `platform_run.go` (1,043), `execute.go` (932), `engine.go` (893), `result_store.go` (827), `selfheal.go` (655), `scheduler.go` (381), `result_fetch.go` | Batch queue execution engine split along cohesive seams (`engine`, `execute`, `result_store`, `result_fetch`, `scheduler`, `platform_run`), account rotation, wash, fission, recovery |
 | `internal/update` | 11 / 5,035 | 6 / 3,028 | `race.go` (1,328), `install.go` (1,247), `fetch.go` (835) | GitHub Releases updater, mirror racing, SHA-256 verification, OS-specific install/rollback |
-| `internal/ui` | 38 / 24,453 | 26 / 8,683 | `controller.go` (1,844), `workbench_ops.go` (1,589), `imageedit_state.go` (1,435), `browser_ops.go` (1,370), `bridge_workbench.go` (1,235), `download_tasks.go` (1,185), `download_ops.go` (1,044), `account_status_sync.go` (820), `browser_drawer.go` (540), `workbench_view.go` (502), `workbench_output.go` (495), `account_quota_view.go` (471), `browser_login.go` (459), `workbench_session.go` (446), `prompt_parts.go` (164) | Controller Actor (`App` with 6 embedded domain sub-state structs + provider map), `DesktopHost`, 9 MyGo IPC services (`bridge_*.go`), `tulaimedia` HTTP protocol handler, `arch_contract_test.go` (73) |
+| `internal/ui` | — | — | `controller.go`, `workbench_ops.go`, `imageedit_state.go`, `browser_ops.go`, `bridge_workbench.go`, `account_status_sync.go`, `browser_drawer.go`, `workbench_view.go`, `workbench_output.go`, `account_quota_view.go`, `browser_login.go`, `workbench_session.go`, `prompt_parts.go` | Controller Actor (`App` with 5 embedded domain sub-state structs + provider map), `DesktopHost`, 8 MyGo IPC services (`bridge_*.go`), `tulaimedia` HTTP protocol handler, `arch_contract_test.go` (73) |
 
 ### 1.3 Embedded Page Extensions (`extension/` — 7 non-test files / 3,891 LOC, 5 test files / 2,342 LOC)
 
 - `extension/bundle.go` (182 LOC): Embeds JS assets into the Go binary for isolated-world CDP injection.
 - `extension/doubao/`: `page.js` (2,456 LOC), `source_map.js` (511 LOC), `raw.js` (128 LOC) + tests (`page_test.js`, `source_map_test.js`).
-- `extension/download/`: `content.js` (365 LOC), `temu.js` (228 LOC) + `download_test.js` (430 LOC).
 - `extension/refuse.js` (21 LOC) + `refuse_test.js` (34 LOC).
 - Qwen Studio wash uses the official image editor to upload before switching to Create Image. It binds the generated preview to the submitted user message while the provisional response ID changes. [Qwen Studio wash strategy](../../internal/strategy/qwen_intl.go)
 
-### 1.4 Frontend Application (`frontend/src/` — 97 non-test files / 37,504 LOC, 9 test files / 8,876 LOC)
+### 1.4 Frontend Application (`frontend/src/`)
 
-- **Shell & Store**: `App.tsx` (187 LOC — down from 906), `main.tsx` (13 LOC), `mygo.ts` (1,395 LOC, **generated**), `store/index.ts` (726 LOC), `store/types.ts` (201 LOC).
-- **Pages (`pages/` — 9 files / 5,399 LOC)**: `WorkbenchPage.tsx` (1,291), `ImageEditPage.tsx` (1,038), `DownloadPage.tsx` (989), `DedupPage.tsx` (544), `BrowserPage.tsx` (528 — down from 2,419), `PromptsPage.tsx` (400 — down from 1,360), `SettingsPage.tsx` (281 — down from 1,499), `WizardView.tsx` (232), `RenamePage.tsx` (96).
-- **Domain Components (`components/` — 22,728 LOC across 62 files)**:
-  - Root Shell & Overlays (8 files / 3,168 LOC): `HoverPreview.tsx` (786), `SidebarRail.tsx` (571), `primitives.tsx` (477), `LogDrawer.tsx` (406), `BrowserStage.tsx` (358), `BrowserDrawer.tsx` (357), `UpdateNoticeBanner.tsx` (169), `ShellActions.tsx` (44).
-  - `workbench/` (8 files / 3,490 LOC): `ResultGrid.tsx` (723), `WorkbenchDialogs.tsx` (681), `AccountLaneRow.tsx` (647), `ResultTileCard.tsx` (503), `AccountPoolHeader.tsx` (464), `AccountLanes.tsx` (254), `LinePromptEditor.tsx` (146), `GenerationStageCard.tsx` (72).
-  - `imageedit/` (6 files / 4,304 LOC): `ImageEditBatchQueue.tsx` (1,271), `ImageEditStage.tsx` (1,007), `ImageEditInspector.tsx` (921), `ImageEditCropOverlay.tsx` (539), `ImageEditCanvasToolbar.tsx` (306), `ImageEditDialogs.tsx` (260).
-  - `rename/` (5 files / 1,980 LOC): `RenameRulePanels.tsx` (1,249), `RenamePreviewTable.tsx` (245), `RenameFooterBar.tsx` (194), `renameHelpers.ts` (161), `RenameModeTabs.tsx` (131).
-  - `download/` (5 files / 2,174 LOC): `DownloadDialogs.tsx` (1,021), `DownloadTaskRow.tsx` (443), `downloadFormat.ts` (380), `DownloadInspector.tsx` (301), `siteIcons.ts` (29).
-  - `browser/` (7 files / 3,079 LOC): `BrowserAccountTable.tsx` (956), `BrowserAccountDialogs.tsx` (663), `AccountColumnHeader.tsx` (601), `BrowserToolbar.tsx` (348), `accountTableFilterSort.ts` (301), `BrowserRuntimeCard.tsx` (112), `FingerprintDialog.tsx` (98).
-  - `prompts/` (4 files / 1,247 LOC): `PromptEditorPane.tsx` (517), `PromptCreateDialog.tsx` (335), `PromptDirectoryPane.tsx` (258), `promptBlocks.ts` (137).
-  - `settings/` (5 files / 1,280 LOC): `GeneralOutputTab.tsx` (344), `AboutUpdateTab.tsx` (326), `NetworkAdvancedTab.tsx` (321), `AccountsTasksTab.tsx` (175), `SyncedSettingInput.tsx` (114).
-  - `dotmatrix/` (2 files / 634 LOC): `DotMatrixImageBox.tsx` (520), `StatusSheenLine.tsx` (114).
-  - `ui/` (17 files / 2,597 LOC): Radix + Tailwind primitives (`Tooltip.tsx` 811, `Menu.tsx` 237, `Icon.tsx` 208, `Tabs.tsx` 164, `Button.tsx` 147, `Toaster.tsx` 138, `Dialog.tsx` 122, `Input.tsx` 115, `Select.tsx` 113, `Badge.tsx` 89, `VirtualList.tsx` 86, `Progress.tsx` 85, `Checkbox.tsx` 68, `Switch.tsx` 67, `Slider.tsx` 62, `index.ts` 49, `DropZoneOverlay.tsx` 36).
-- **Libraries (`lib/` — 14 files / 4,805 LOC)**: `accountQuota.ts` (793 — replaces deleted `qwenStatus.ts`), `hoverIntent.ts` (277), `ipc.ts` (274 — canonical IPC + `getRuntimePlatform()`), `updateProgress.ts` (199), `providers.ts` (184 — 5-provider SSOT), `useSyncedDraft.ts` (177), `shortcuts.ts` (147), `assets.ts` (133), `browserRuntime.ts` (61), `cn.ts` (6), plus `dotmatrix/` (`engine.ts` 1,223, `shaders.ts` 839, `config.ts` 362, `imageLoader.ts` 130).
-- **Styles (`styles/` — 2 files / 825 LOC)**: `global.css` (555), `tokens.css` (270).
-- **Architecture & Unit Tests (`__tests__/` — 9 files / 8,876 LOC)**: adds `lib-arch.test.tsx` (220) and `architecture.test.ts` (133).
+- **Shell & Store** — `App.tsx` exposes the runtime platform to the layout and to portals. `mainWindowOptions` in `internal/ui/controller.go` chooses the native Windows caption or the inset macOS title bar. `store/index.ts` and `store/types.ts` own page state and consume the generated `mygo.ts` bindings.
+- **Pages (`pages/` — 8 files)**: `WorkbenchPage.tsx`, `ImageEditPage.tsx`, `DedupPage.tsx`, `BrowserPage.tsx`, `PromptsPage.tsx`, `SettingsPage.tsx`, `WizardView.tsx`, `RenamePage.tsx`.
+- **Domain components** (`components/`)
+  - The shell shares `PageToolbar` and layout primitives from `primitives.tsx`. `SidebarRail` provides navigation, updates and the log shortcut. `BrowserDrawer`, `LogDrawer` and `HoverPreview` share the available viewport with the native window controls.
+  - `workbench/` manages account lanes, selected source previews, the result queue, gallery and lightbox.
+  - `imageedit/` owns the full-window batch workspace. `BatchHeader` and `ImageEditInspector` coordinate the tool panels. `ImageEditStage`, `BatchArtwork` and `ImageEditCropOverlay` map pointer input to image coordinates. `ImageEditBatchQueue` manages the filmstrip and grid. `BatchCommerce` handles opt-in provider generation.
+  - `rename/` groups mode tabs, rule editors, preview and confirmation actions for batch renaming.
+  - `browser/` owns the account table, filters, toolbar and dialogs. The table and workbench lanes share `components/AccountUsage.tsx`, `browser/DeleteAccountDialog.tsx` and the platform operations in `lib/accountSync.ts`. `lib/accountQuota.ts` supplies the quota model for both views.
+  - `prompts/` contains the directory, editor and reader, template creation and structured prompt parsing.
+  - `settings/` owns general output, accounts and tasks, networking, local MCP service and updates.
+  - `dotmatrix/DotMatrixImageBox.tsx` renders image loading and progress through `lib/dotmatrix/`.
+  - `ui/` contains shared Radix and Tailwind controls. `Tabs.tsx` handles keyboard navigation for segmented and pill variants.
+- **Libraries** (`lib/`) include `ipc.ts` for host access, `providers.ts` for the provider catalog, `useSyncedDraft.ts` for IME-safe drafts, `shortcuts.ts` for global keyboard and overlay priority, `assets.ts` for media URLs and `viewOptions.ts` for allowlisted display choices in the URL fragment.
+- **Styles** (`styles/`) share theme tokens in `tokens.css`, viewport insets and typography in `global.css`, and batch layout rules in `batch.css`.
+- **Tests** (`__tests__/`) cover the shell, domain pages, virtualized lists, input handling and architectural boundaries.
 
 ---
 
@@ -86,17 +87,23 @@ flowchart TD
     cmd_tulai --> appdata["internal/appdata"]
     cmd_tulai --> logging["internal/logging"]
 
-    cmd_bundle["cmd/tulai-fingerprint-bundle"] --> fingerprint["internal/fingerprint"]
+    cmd_bundle["cmd/tulai-fingerprint-bundle"] --> fp_kernel["fingerprint/kernel"]
     cmd_smoke["cmd/tulai-fingerprint-smoke"] --> browser
     cmd_smoke --> cdp["internal/cdp"]
-    cmd_smoke --> fingerprint
+    cmd_smoke --> fingerprint["internal/fingerprint"]
+    cmd_smoke --> fp_kernel
 
     ui --> browser
     ui --> captcha["internal/captcha"]
     ui --> cdp
     ui --> dedup["internal/dedup"]
-    ui --> download["internal/download"]
     ui --> fingerprint
+    ui --> fp_kernel
+    ui --> fp_profile["fingerprint/profile"]
+    fingerprint --> fp_kernel
+    fp_kernel --> fp_profile
+    fp_kernel --> fp_state["fingerprint/internal/state"]
+    fp_profile --> fp_state
     ui --> imageedit["internal/imageedit"]
     ui --> images["internal/images"]
     ui --> logging
@@ -113,9 +120,9 @@ flowchart TD
     tasks --> captcha
     tasks --> cdp
     tasks --> dedup
-    tasks --> download
     tasks --> images
     tasks --> logging
+    tasks --> netproxy["internal/netproxy"]
     tasks --> prompts
     tasks --> provider
     tasks --> store
@@ -131,13 +138,9 @@ flowchart TD
     strategy --> logging
     strategy --> provider
 
-    download --> browser
-    download --> fingerprint
-    download --> netproxy["internal/netproxy"]
-    download --> extension
-
     browser --> appdata
     browser --> fingerprint
+    browser --> fp_kernel
     browser --> logging
     browser --> netproxy
     browser --> provider
@@ -150,6 +153,7 @@ flowchart TD
 
     cdp --> extension
     cdp --> fingerprint
+    cdp --> fp_kernel
     cdp --> logging
     cdp --> provider
     cdp --> store
@@ -159,9 +163,10 @@ flowchart TD
 
     fptest["internal/fingerprinttest"] --> appdata
     fptest --> fingerprint
+    fptest --> fp_kernel
 ```
 
-Leaf packages with **zero internal tulai imports** include `internal/provider`, `internal/netproxy`, `internal/appdata`, `internal/fingerprint`, `internal/imageedit`, `internal/images`, `internal/logging`, `internal/prompts`, `internal/rename`, and `extension`.
+Leaf packages with **zero internal tulai imports** include `internal/provider`, `internal/netproxy`, `internal/appdata`, `fingerprint/internal/state`, `internal/imageedit`, `internal/images`, `internal/logging`, `internal/prompts`, `internal/rename`, and `extension`.
 
 ---
 
@@ -170,10 +175,10 @@ Leaf packages with **zero internal tulai imports** include `internal/provider`, 
 | Layer | Owner | Backing Store / Mechanism | Owned State |
 |---|---|---|---|
 | **Persistent Config & Sessions** | `internal/store.Store` | SQLite (`database/config.db`, `modernc.org/sqlite`, `sync.Mutex`) | 6 tables: `browsers` (accounts, profile dirs, proxy, health, cooldown, daily counts, quota/credits snapshot), `settings` (key/value prefs, defaults in `store.go`), `prompts` (templates), `sessions` (gen/wash/fission active session pointers & params), `session_tasks` (per-task prompt, source, account, status, commit boundary, outputs), `session_sources` (source files & wash status) |
-| **Application Controller** | `internal/ui.App` | Single-goroutine actor (`StartActor` / `call` / `callValue` in `actor.go`) + `mu sync.Mutex` | **127 struct fields** (down from 336): 9 IPC service delegates, `DesktopHost`, `MediaHandler` buffers (`mediaMu`), coalesced topic watchers (`watchersMu`), per-provider config map keyed by `provider.ID`, and 6 embedded domain sub-state structs (`runtimeState`, `downloadState`, `promptState`, `browserMgrState`, `updateState`, `wizardState`) |
-| **Batch Execution Runtime** | `internal/tasks.Engine` | `mu sync.Mutex`, `liveMu sync.Mutex`, `fissionMu sync.Mutex`, `sync.Map` | Active queue (`QueueView`), active CDP sessions (`backend:platform:browserID`), `washChats`, `pendingDeleteChats`, `runBrowsers`, `unavailableEngines`, lazy `srcHashCache`/`srcSigs`, `liveConcurrency`, `slotSched` & lane clocks, `jimengLiveCost` |
-| **Browser Process Pool** | `internal/browser.Manager` | Managed `fingerprint.Process` handles | Live `fingerprint-chromium` processes, `BrowserData/Fingerprint/` & `BrowserData/DownloadBrowser/` profiles, serialized launches, process exit callbacks |
-| **Frontend View Store** | `frontend/src/store/index.ts` | Zustand `useAppStore` + topic invalidation (`tulai:topics`) | Slices: `shell`, `workbench`, `promptParts`, `browser`, `prompts`, `dedup`, `download`, `rename`, `imageEdit`, `settings`, `browserDrawer`, `logs`, `wizard`, `loadingPages`, `lastWorkbenchTab`, `accountListLeft`, `dismissedSharedExitHints`; guarded by monotonic sequence numbers to prevent stale out-of-order IPC overwrites |
+| **Application Controller** | `internal/ui.App` | Single-goroutine actor (`StartActor` / `call` / `callValue` in `actor.go`) + `mu sync.Mutex` | 8 IPC service delegates, `DesktopHost`, `MediaHandler` buffers (`mediaMu`), coalesced topic watchers (`watchersMu`), per-provider config map keyed by `provider.ID`, and 5 embedded domain sub-state structs (`runtimeState`, `promptState`, `browserMgrState`, `updateState`, `wizardState`) |
+| **Batch Execution Runtime** | `internal/tasks.Engine` | `mu sync.Mutex`, `liveMu sync.Mutex`, `fissionMu sync.Mutex`, `sync.Map` | Active queue (`QueueView`), active CDP sessions keyed by `(platform, browserID)`, `washChats`, `pendingDeleteChats`, `runBrowsers`, lazy `srcHashCache`/`srcSigs`, `liveConcurrency`, `slotSched` & lane clocks, `jimengLiveCost` |
+| **Browser Process Pool** | `internal/browser.Manager` | Managed `kernel.Process` handles | Live managed Chromium processes from `runtime/chromium/`, `BrowserData/Fingerprint/` profiles, serialized launches and process exit callbacks |
+| **Frontend View Store** | `frontend/src/store/index.ts` | Zustand `useAppStore` + topic invalidation (`tulai:topics`) | Slices: `shell`, `workbench`, `promptParts`, `browser`, `prompts`, `dedup`, `rename`, `imageEdit`, `settings`, `browserDrawer`, `logs`, `wizard`, `loadingPages`, `lastWorkbenchTab`, `accountListLeft`, `dismissedSharedExitHints`; guarded by monotonic sequence numbers to prevent stale out-of-order IPC overwrites |
 | **Draft & Input Buffers** | `frontend/src/lib/useSyncedDraft.ts` | Component-local draft refs + IME `compositionstart/end` | Uncommitted CJK IME / debounced text edits before flushing to Go IPC |
 
 ---
@@ -199,10 +204,10 @@ Leaf packages with **zero internal tulai imports** include `internal/provider`, 
 |---|---|---|
 | Desktop WebView Shell | Go `1.27.4` (`CGO_ENABLED=0`) + `github.com/egoist/mygo v0.10.0` | `cmd/tulai/main.go`, `mygo.json`, `internal/ui/host.go` |
 | Bindings Generation | `MYGO_GENERATE` fast-path (`RegisterBindingsOnly`) -> `frontend/src/mygo.ts` | `cmd/tulai/main.go`, `internal/ui/host.go` |
-| Concurrency & IPC | Single-goroutine Controller Actor (`StartActor`/`call`) + 9 `mygo.BindAs` services + coalesced `tulai:topics` + `tulai:file-drop` | `internal/ui/actor.go`, `internal/ui/bridge_*.go`, `frontend/src/lib/ipc.ts` |
+| Concurrency & IPC | Single-goroutine Controller Actor (`StartActor`/`call`) + 8 `mygo.BindAs` services + coalesced `tulai:topics` + `tulai:file-drop` | `internal/ui/actor.go`, `internal/ui/bridge_*.go`, `frontend/src/lib/ipc.ts` |
 | Provider & Proxy SSOT | Pure-stdlib `internal/provider` <-> `frontend/src/lib/providers.ts`; shared proxy parser `internal/netproxy` | `internal/provider/provider.go`, `frontend/src/lib/providers.ts`, `internal/netproxy/proxy.go` |
 | Local Media Delivery | `tulaimedia` custom protocol (`http://tulaimedia.localhost` on Windows, `tulaimedia://localhost` on macOS/Linux), opaque tokens, 64 MiB LRU thumb cache | `internal/ui/media_handler.go`, `frontend/src/lib/assets.ts` |
-| Managed Browser | `fingerprintkernel` + `fingerprint-chromium` + Node/Playwright `bridge.mjs` over private stdin/stdout JSON pipe + isolated-world `tulaiBridge` | `internal/fingerprint/`, `internal/cdp/client.go`, `internal/browser/` |
+| Managed Browser | Chromium 159 managed by the standalone fingerprint module with a private Node/Playwright pipe and isolated page bridge | `fingerprint/`, `internal/fingerprint/`, `internal/cdp/client.go`, `internal/browser/` |
 | Persistence | Pure Go SQLite (`modernc.org/sqlite`) | `internal/store/store.go` |
 | Frontend State & UI | React 19 + Vite 6 (Rolldown) + Tailwind CSS v4 + Zustand 5 + Radix UI + `@tanstack/react-virtual` | `frontend/src/store/index.ts`, `frontend/src/components/ui/`, `frontend/src/styles/tokens.css` |
 | CJK IME & Shortcuts | `useSyncedDraft` composition-safe debounced draft sync; prioritized `Esc` stack (`50..10`) | `frontend/src/lib/useSyncedDraft.ts`, `frontend/src/lib/shortcuts.ts` |
@@ -210,6 +215,12 @@ Leaf packages with **zero internal tulai imports** include `internal/provider`, 
 | Enforceable Architecture Guards | Go AST boundaries/SSOT/hygiene contract tests & Vitest static architecture guards | `cmd/tulai/arch_contract_test.go`, `internal/ui/arch_contract_test.go`, `frontend/src/__tests__/architecture.test.ts` |
 
 ---
+
+### Batch processing (`ImageEdit`)
+
+- `internal/ui` owns the image list, picks, active crop, undo/redo, recipes, save settings and generation records. The actor captures immutable parameters for background work. Native save and overwrite dialogs run outside the actor. Approval is checked again against the selection and parameters.
+- The `internal/imageedit` leaf package shares processing between preview and export. Previews discard superseded work. Export workers share a pixel budget and preserve the original sequence on retry. Local media routes serve `/edit/orig`, `/edit/preview`, `/edit/filters` and embedded `/edit/backdrop` assets.
+- `lib/batchImport.ts` loads the PDF renderer on demand. The import service validates pasted images and rasterized pages before writing to `BatchImports`. Local rendering never submits a generation request. Explicit provider generation goes through the existing UI runner and task engine, stopping on uncertain submission.
 
 ## 6. Non-Test `os.Getenv` Registry (AST-Allowlisted)
 
@@ -227,9 +238,9 @@ All **24** non-test `os.Getenv` call sites across `cmd/` and `internal/` (explic
 | `TULAI_BAXIA_SOLVE` | `internal/captcha/baxia.go:37` | Disable Baxia auto-solve when `"0"` |
 | `TULAI_BAXIA_X11` | `internal/captcha/baxia_x11.go:110` | Disable Baxia X11 helper when `"0"` |
 | `TULAI_FINGERPRINT_ACCOUNT` | `internal/captcha/baxia.go:230` | Account profile override in Baxia helper |
-| `TULAI_FINGERPRINT_MIRROR` | `internal/fingerprint/fingerprint.go:71` | Override Fingerprint download mirrors (`off`/`none` or CSV) |
-| `TULAI_FINGERPRINT_ARCHIVE` | `internal/fingerprint/fingerprint.go:143` | Use local Fingerprint archive instead of network download |
-| `TULAI_FINGERPRINT_TEST_DATA` | `internal/fingerprinttest/browser.go:31` | Shared test-fixture data root (test-support package, non-`_test.go`) |
+| `TULAI_FINGERPRINT_MIRROR` | `fingerprint/kernel/runtime.go` | Override Chromium download mirrors (`off`/`none` or CSV) |
+| `TULAI_FINGERPRINT_ARCHIVE` | `fingerprint/kernel/runtime.go` | Use the pinned local Chromium archive instead of downloading the browser |
+| `TULAI_FINGERPRINT_TEST_DATA` | `internal/fingerprinttest/browser.go`, `cmd/tulai-fingerprint-smoke/main.go` | Isolated cache for smoke installs and real-browser fixtures |
 | `SystemRoot` / `WINDIR` | `internal/update/detach_windows.go:44,46` | Locate Windows `cmd.exe` / system directory for detached update |
 | `XDG_DATA_HOME` | `internal/update/install.go:593` | Linux XDG desktop/icon install path |
 | `APPIMAGE` | `internal/update/rollback.go:21,88` | Linux AppImage self-path detection for rollback |
@@ -267,5 +278,25 @@ On the macOS build of `e975aa7`, `go list ./...` reported 24 packages and 64 dir
 | Error handling and retry | `tasks.Task` owns failure classification and group eligibility. The Workbench service binds each UI retry or result-inspection action to the displayed records. | A late click expires after the workspace, records or run change. Interrupted submissions and unmatched wash outputs require individual review. [Core flow](../CORE_FLOW.md) |
 | Settings and environment | The Go provider registry and scheduler own the generated client catalog. React owns branding, SQLite owns saved settings and `netproxy` owns proxy configuration. | Fresh and partial browser, settings and workbench snapshots use the same default values. [ADR-0006](ADR-0006-provider-catalog.md) |
 | Local access and caches | `DesktopHost` owns native dialogs and file-opening operations. `MediaHandler` maps opaque tokens to local media and owns the thumbnail cache. | Result inspection opens the recorded directory after leaving the actor. Media URLs and small list thumbnails use the existing platform-specific protocol. |
-| Logs and account identity | `logging` owns redaction and sinks. The browser manager owns account profile lifetimes. The controller exposes a page-level recovery message and logs the SQLite diagnostic. | Database recovery tests use temporary stores. Managed account and download profiles have separate owners and paths. |
+| Logs and account identity | `logging` owns redaction and sinks. The browser manager owns account profile lifetimes. The controller exposes a page-level recovery message and logs the SQLite diagnostic. | Database recovery tests use temporary stores. Each account owns its device configuration and display record under `BrowserData/Fingerprint/`. IPC exposes the device preset and editable preferences. Browser selection is absent from account, wizard and session state. |
 | Build and test | CI runs package boundaries, race tests, binding generation, frontend tests/build, driver, extension and release-script suites. | Build-time runtime-import checks must see actual resolved modules, including aliases and barrels. |
+
+## 9. Managed browser ownership
+
+[The fingerprint module](../../fingerprint/README.md) has its own `go.mod` and test suite. The desktop module resolves it through a local `replace`. The package boundary test scans both modules and prevents imports from the browser module into desktop packages.
+
+| Owner | Responsibility |
+|---|---|
+| `fingerprint/kernel/release.go` | Pin a Moltskin Chromium archive per platform. Select the newest matching asset with a SHA-256 digest, ordering browser versions before build revisions. |
+| `fingerprint/kernel/kernel.go` and `archive.go` | Verify and extract into fresh directories. Check the actual browser version, desktop settings and Canvas with an isolated profile before publishing the activation marker. |
+| `fingerprint/kernel/catalog.go` | Resolve an account pin from the activation history, read native capabilities and validate requested policies and Chromium profile versions. |
+| `fingerprint/profile` | Keep one stable account identity and editable preferences in `.tulai-profile.json`. Use one catalog for the editor, imports and launches. Apply batch changes under ordered locks and keep templates separate from identity. |
+| `fingerprint/network` | Send one bounded HTTPS exit query on explicit request or per-account opt-in. Use the supplied proxy without direct fallback and return a language and timezone suggestion. |
+| `fingerprint/kernel/inspection.go` and `driver/observation.mjs` | Measure an offline context of the active process or a temporary replay. Retain only a local report and flag stale results. |
+| `internal/ui/bridge_browser_fingerprint.go` | Resolve the selected accounts and expose settings, report, network and template operations over the existing Browser service. Run file dialogs and long operations outside the actor. |
+| `fingerprint/internal/state` | Bound metadata reads, replace files atomically and lock across processes. |
+| `fingerprint/kernel/process.go` and `driver/` | Check the Chromium profile version, hold the account lease until exit, and send the validated launch snapshot to the embedded private driver. |
+| `internal/fingerprint` | Connect process-local endpoint handles and typed page actions to managed processes. |
+| `internal/browser` | Own the account-to-process map, serialize account launches, supply the application's proxy policy and suppress stale exit notifications. |
+
+Only the current activation format is accepted. Failed installations preserve the last verified runtime and existing processes. Chromium binaries are downloaded separately. See the [runtime guide](../FINGERPRINT.md) for platform support and integration tests.

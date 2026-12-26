@@ -1,15 +1,12 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { BrowserAccountDialogs } from "@/components/browser/BrowserAccountDialogs";
 import { BrowserAccountTable } from "@/components/browser/BrowserAccountTable";
 import {
   BrowserRuntimeCard,
   BrowserSharedExitHintBar,
 } from "@/components/browser/BrowserRuntimeCard";
-import {
-  BrowserToolbar,
-  PLATFORM_SYNC_SPECS,
-  type PlatformSyncKind,
-} from "@/components/browser/BrowserToolbar";
+import { BrowserPlatformFilter, BrowserToolbar } from "@/components/browser/BrowserToolbar";
+import { PLATFORM_SYNC_SPECS, type PlatformSyncKind } from "@/lib/accountSync";
 import {
   DEFAULT_ACCOUNT_FILTERS,
   DEFAULT_ACCOUNT_SORT,
@@ -22,11 +19,12 @@ import {
   type AccountSortState,
   type SortDirection,
 } from "@/components/browser/accountTableFilterSort";
-import { AccountListFrame, FlushPane, PaneHeader } from "@/components/primitives";
+import { AccountListFrame, FlushPane, PageToolbar } from "@/components/primitives";
 import { isDoubaoAccount } from "@/lib/accountQuota";
 import { DEFAULT_BROWSER_STATE } from "@/lib/browserRuntime";
 import { Browser, formatCallError, invokeIpc } from "@/lib/ipc";
-import { PROVIDER_OPTIONS } from "@/lib/providers";
+import { PROVIDER_NAMES, PROVIDER_OPTIONS } from "@/lib/providers";
+import { readViewOption, writeViewOption } from "@/lib/viewOptions";
 import { useEscapeHandler } from "@/lib/shortcuts";
 import {
   TAB_SETTINGS,
@@ -57,7 +55,10 @@ export function BrowserPage() {
   const [clearSubmitting, setClearSubmitting] = useState(false);
   const [probeImageTargets, setProbeImageTargets] = useState<BrowserRowDTO[] | null>(null);
   const [probeImageSubmitting, setProbeImageSubmitting] = useState(false);
-  const [filters, setFilters] = useState<AccountFiltersState>(DEFAULT_ACCOUNT_FILTERS);
+  const [filters, setFilters] = useState<AccountFiltersState>(() => {
+    const platform = readViewOption("provider", PROVIDER_NAMES);
+    return platform ? { ...DEFAULT_ACCOUNT_FILTERS, platforms: [platform] } : DEFAULT_ACCOUNT_FILTERS;
+  });
   const [sortState, setSortState] = useState<AccountSortState>(DEFAULT_ACCOUNT_SORT);
   const [openFilterCol, setOpenFilterCol] = useState<AccountColumnKey | null>(null);
 
@@ -67,6 +68,10 @@ export function BrowserPage() {
       ? filters.platforms[0]
       : "全部";
 
+  useEffect(() => {
+    writeViewOption("provider", filterPlat === "全部" ? undefined : filterPlat);
+  }, [filterPlat]);
+
   const setFilterPlat = useCallback((nextPlat: string) => {
     setFilters((prev) => ({
       ...prev,
@@ -74,7 +79,7 @@ export function BrowserPage() {
     }));
   }, []);
 
-  const [fingerprintTarget, setFingerprintTarget] = useState<BrowserRowDTO | null>(null);
+  const [fingerprintTargets, setFingerprintTargets] = useState<BrowserRowDTO[]>([]);
   const [proxyTarget, setProxyTarget] = useState<BrowserRowDTO | null>(null);
   const [proxyOpenSeq, setProxyOpenSeq] = useState(0);
   const [proxyError, setProxyError] = useState("");
@@ -97,7 +102,6 @@ export function BrowserPage() {
   useEscapeHandler("browser-new-dialog", newOpen, closeNewDialog, 40);
   useEscapeHandler("browser-rename-dialog", Boolean(renameTarget), closeRenameDialog, 40);
   useEscapeHandler("browser-proxy-dialog", Boolean(proxyTarget), closeProxyDialog, 40);
-  useEscapeHandler("browser-delete-dialog", Boolean(deleteTarget), closeDeleteDialog, 40);
   useEscapeHandler("browser-clear-history-dialog", Boolean(clearHistoryTargets), closeClearHistoryDialog, 40);
   useEscapeHandler("browser-probe-image-dialog", Boolean(probeImageTargets), closeProbeImageDialog, 40);
 
@@ -240,26 +244,12 @@ export function BrowserPage() {
     void invokeIpc(() => Browser.browserRowAction(id, "delete"), { after: refreshBrowser });
   }, [deleteTarget]);
 
-  const checkedDoubaoRows = useMemo(
-    () => allRows.filter((r) => Boolean(r.checked) && isDoubaoAccount(r)),
-    [allRows],
-  );
-  const visibleDoubaoRows = useMemo(() => rows.filter(isDoubaoAccount), [rows]);
-
-  const openClearHistoryDialog = useCallback(
-    (selection: BrowserRowDTO | BrowserRowDTO[] | null) => {
-      const targets = Array.isArray(selection)
-        ? selection
-        : selection
-          ? [selection]
-          : allRows.filter((r) => Boolean(r.checked));
-      if (targets.length === 0) return;
-      setClearKeepRecent("0");
-      setClearFastMode(true);
-      setClearHistoryTargets(targets);
-    },
-    [allRows],
-  );
+  const openClearHistoryDialog = useCallback((targets: BrowserRowDTO[]) => {
+    if (!targets.length) return;
+    setClearKeepRecent("0");
+    setClearFastMode(true);
+    setClearHistoryTargets(targets);
+  }, []);
 
   const handleConfirmClearHistory = useCallback(async () => {
     if (!clearHistoryTargets || clearHistoryTargets.length === 0) return;
@@ -350,19 +340,10 @@ export function BrowserPage() {
     void invokeIpc(PLATFORM_SYNC_SPECS[kind].stop, { after: refreshBrowser });
   }, []);
 
-  const openProbeImageDialog = useCallback(
-    (selection: BrowserRowDTO | BrowserRowDTO[] | null) => {
-      const rawTargets = Array.isArray(selection)
-        ? selection
-        : selection
-          ? [selection]
-          : allRows.filter((r) => Boolean(r.checked));
-      const doubaoTargets = rawTargets.filter(isDoubaoAccount);
-      if (doubaoTargets.length === 0) return;
-      setProbeImageTargets(doubaoTargets);
-    },
-    [allRows],
-  );
+  const openProbeImageDialog = useCallback((targets: BrowserRowDTO[]) => {
+    const doubaoTargets = targets.filter(isDoubaoAccount);
+    if (doubaoTargets.length) setProbeImageTargets(doubaoTargets);
+  }, []);
 
   const handleConfirmProbeImage = useCallback(async () => {
     if (!probeImageTargets || probeImageTargets.length === 0) return;
@@ -389,57 +370,58 @@ export function BrowserPage() {
     void invokeIpc(() => Browser.stopProbeDoubaoImageCapability(), { after: refreshBrowser });
   }, []);
 
-  const showTopNotice = !st.ready || Boolean(st.missingHint);
+  const initialLoad = loading && !browserSlice;
+  const showTopNotice = !initialLoad && (!st.ready || Boolean(st.missingHint));
 
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-paper">
-      <BrowserRuntimeCard
-        ready={Boolean(st.ready)}
-        busy={Boolean(st.busy)}
-        missingHint={st.missingHint}
-        onOpenBrowserSettings={handleOpenBrowserSettings}
+      <PageToolbar
+        left={
+          <>
+            <h1 className="whitespace-nowrap text-[14px] font-semibold">账号池</h1>
+            {!initialLoad && (allRows.length > 0 || st.batchActive) && (
+              <BrowserPlatformFilter filterPlat={filterPlat} onFilterPlatChange={setFilterPlat} />
+            )}
+          </>
+        }
+        right={!initialLoad && (
+          <BrowserToolbar
+            st={st}
+            checkedVisibleCount={checkedVisibleCount}
+            rows={rows}
+            allRows={allRows}
+            onStopClearHistory={handleStopClearHistory}
+            onStopSyncUsernames={handleStopSyncUsernames}
+            onStopSyncStatus={handleStopSyncStatus}
+            onStopProbeImage={handleStopProbeImage}
+            onSyncUsernames={(targets) => void handleSyncUsernames(targets)}
+            onOpenProbeImageDialog={openProbeImageDialog}
+            onOpenClearHistoryDialog={openClearHistoryDialog}
+            onOpenFingerprints={setFingerprintTargets}
+            onOpenNewDialog={openNewDialog}
+          />
+        )}
+        bottom={showTopNotice && (
+          <BrowserRuntimeCard
+            ready={Boolean(st.ready)}
+            busy={Boolean(st.busy)}
+            missingHint={st.missingHint}
+            onOpenBrowserSettings={handleOpenBrowserSettings}
+          />
+        )}
       />
-
-      {loading && !browserSlice ? (
+      {initialLoad ? (
         <div className="flex min-h-0 flex-1 flex-col px-3 pb-3">
-          {!showTopNotice ? <div className="app-drag-region h-2.5 shrink-0" /> : null}
-          <div className="min-h-0 flex-1 animate-pulse rounded-[16px] border border-hairline bg-card" />
+          <div className="min-h-0 flex-1 rounded-[16px] border border-hairline bg-card" />
         </div>
       ) : (
         <div className="flex min-h-0 flex-1 flex-col px-3 pb-3">
-          {!showTopNotice ? <div className="app-drag-region h-2.5 shrink-0" /> : null}
           <FlushPane className="min-h-0 flex-1">
-            <PaneHeader
-              dragRegion={!showTopNotice}
-              icon="users"
-              title="账号池"
-              subtitle={
-                st.batchActive
-                  ? st.batchText
-                  : "点击名称可重命名 · 点击代理可独立配置 · 眼睛图标查看实时画面"
-              }
-              right={
-                <BrowserToolbar
-                  st={st}
-                  filterPlat={filterPlat}
-                  onFilterPlatChange={setFilterPlat}
-                  checkedVisibleCount={checkedVisibleCount}
-                  rows={rows}
-                  allRows={allRows}
-                  checkedDoubaoRows={checkedDoubaoRows}
-                  visibleDoubaoRows={visibleDoubaoRows}
-                  onStopClearHistory={handleStopClearHistory}
-                  onStopSyncUsernames={handleStopSyncUsernames}
-                  onStopSyncStatus={handleStopSyncStatus}
-                  onStopProbeImage={handleStopProbeImage}
-                  onSyncUsernames={(targets) => void handleSyncUsernames(targets)}
-                  onOpenProbeImageDialog={openProbeImageDialog}
-                  onOpenClearHistoryDialog={openClearHistoryDialog}
-                  onOpenNewDialog={openNewDialog}
-                />
-              }
-            />
-
+            {st.batchActive && st.batchText && (
+              <div role="status" className="tnum shrink-0 bg-accent-soft px-3.5 py-1.5 text-xs text-accent">
+                {st.batchText}
+              </div>
+            )}
             <AccountListFrame className="flex min-h-0 flex-1 flex-col overflow-hidden">
               <BrowserAccountTable
                 st={st}
@@ -461,12 +443,12 @@ export function BrowserPage() {
                 onOpenNewDialog={openNewDialog}
                 onRequestRename={openRenameDialog}
                 onRequestProxy={openProxyDialog}
-                onRequestFingerprint={setFingerprintTarget}
+                onRequestFingerprint={(row) => setFingerprintTargets([row])}
                 onToggleCheck={handleToggleCheck}
                 onRowAction={handleRowAction}
                 onSyncStatusRow={handleSyncStatusRow}
-                onProbeDoubaoRow={openProbeImageDialog}
-                onRequestClearHistory={openClearHistoryDialog}
+                onProbeDoubaoRow={(row) => openProbeImageDialog([row])}
+                onRequestClearHistory={(row) => openClearHistoryDialog([row])}
                 onRequestDelete={setDeleteTarget}
               />
 
@@ -499,8 +481,8 @@ export function BrowserPage() {
           closeRenameDialog();
           void handleSyncUsernames([row]);
         }}
-        fingerprintTarget={fingerprintTarget}
-        onCloseFingerprint={() => setFingerprintTarget(null)}
+        fingerprintTargets={fingerprintTargets}
+        onCloseFingerprint={() => setFingerprintTargets([])}
         proxyTarget={proxyTarget}
         proxyOpenSeq={proxyOpenSeq}
         proxyError={proxyError}

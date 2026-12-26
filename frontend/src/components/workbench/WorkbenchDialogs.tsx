@@ -60,7 +60,7 @@ function PromptPartRow({
       />
       <Input
         value={draft.value}
-        placeholder={`填写${item.name || ""}描述...`}
+        placeholder={`填写${item.name || ""}描述`}
         onChange={(e) => draft.onChange(e.target.value)}
         onCompositionStart={draft.onCompositionStart}
         onCompositionEnd={(e) => draft.onCompositionEnd(e.currentTarget.value)}
@@ -410,7 +410,7 @@ export function WorkbenchDialogs({ wb: propWb }: { wb?: WorkbenchStateDTO } = {}
                       {item.name || item.path}
                     </span>
                     <span className="select-text truncate text-[11px] text-muted">
-                      {item.washing ? "洗图中..." : item.washed ? "已洗图" : item.path}
+                      {item.washing ? "洗图中…" : item.washed ? "已洗图" : item.path}
                     </span>
                   </div>
                   <div className="flex shrink-0 items-center gap-2">
@@ -572,19 +572,19 @@ export function WorkbenchDialogs({ wb: propWb }: { wb?: WorkbenchStateDTO } = {}
                   className="tnum pointer-events-none absolute top-3 left-3 rounded-full bg-slate-900/75 px-2.5 py-0.5 text-[11px] font-medium text-white"
                 >
                   {currentSourceDims
-                    ? `原图 · ${currentSourceDims.w}×${currentSourceDims.h}`
+                    ? `原图 ${currentSourceDims.w}×${currentSourceDims.h}`
                     : "原图"}
                 </span>
                 <span
                   data-testid="lightbox-compare-output-tag"
                   className="tnum pointer-events-none absolute top-3 right-3 rounded-full bg-emerald-700/85 px-2.5 py-0.5 text-[11px] font-medium text-white"
                 >
-                  {currentDims ? `成图 · ${currentDims.w}×${currentDims.h}` : "成图"}
+                  {currentDims ? `成图 ${currentDims.w}×${currentDims.h}` : "成图"}
                 </span>
                 {/* Vertical split curtain + grab handle */}
                 <div
                   style={{ left: `${splitPct}%` }}
-                  className="pointer-events-none absolute top-0 bottom-0 w-[2px] -translate-x-1/2 bg-accent shadow-[0_0_8px_rgba(37,99,235,0.45)]"
+                  className="pointer-events-none absolute top-0 bottom-0 w-[2px] -translate-x-1/2 bg-accent"
                 >
                   <div className="absolute top-1/2 left-1/2 flex size-7 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-white/80 bg-accent text-on-accent shadow-md">
                     <Icon name="flip-horizontal" size={14} />
@@ -662,7 +662,7 @@ export function WorkbenchDialogs({ wb: propWb }: { wb?: WorkbenchStateDTO } = {}
                   currentTile.elapsed,
                 ]
                   .filter(Boolean)
-                  .join(" · ")}
+                  .join("  ")}
               </span>
             ) : null}
             {currentTile?.qualityNote ? (

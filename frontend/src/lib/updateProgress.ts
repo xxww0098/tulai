@@ -26,7 +26,6 @@ export interface UpdateProgressView {
   source: string;
   stalled: boolean;
   cancellable: boolean;
-  shimmerActive: boolean;
   tone: ProgressTone;
 }
 
@@ -175,8 +174,6 @@ export function describeUpdateProgress(upd: UpdateStateDTO): UpdateProgressView 
     phase === "probing" ||
     phase === "downloading" ||
     phase === "deferred";
-  const shimmerActive =
-    phase === "downloading" && !indeterminate && !stalled && fraction > 0 && fraction < 1;
 
   return {
     active,
@@ -193,7 +190,6 @@ export function describeUpdateProgress(upd: UpdateStateDTO): UpdateProgressView 
     source: upd.source || "",
     stalled,
     cancellable,
-    shimmerActive,
     tone,
   };
 }

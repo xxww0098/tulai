@@ -354,7 +354,7 @@ func openRotateStore(t *testing.T) *store.Store {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	st.Set("browser_backend", "Chrome")
+
 	return st
 }
 
@@ -389,7 +389,7 @@ func TestFailureRotationWaitsForBusyTargetAccount(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			st := openRotateStore(t)
 			if tc.wash {
-				st.Set("browser_backend", store.EngineFingerprint)
+
 			}
 			first := addNamed(t, st, "豆包", "豆包1")
 			second := addNamed(t, st, "豆包", "豆包2")

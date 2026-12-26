@@ -257,17 +257,74 @@ function makeEnv(initialHref) {
 }
 
 async function run() {
+  // 点击前工具条会展开，宽高比控件晚于“图片”工具出现并再次挤动发送按钮。
+  for (const changeDraft of [false, true]) {
+    const { ctx, body, doc, clicked } = makeEnv('https://gemini.google.com/app')
+    const area = body.appendChild(el('input-area-v2'))
+    const editor = area.appendChild(el('div', { text: '茶壶', attrs: { contenteditable: 'true' } }))
+    ctx.__tulaiComposer = editor
+    ctx.tulaiReadComposer = node => node.innerText
+    let ticks = 0
+    let clickedAt = 0
+    const send = area.appendChild(el('button', {
+      attrs: { 'aria-label': '发送' },
+      onClick() {
+        clickedAt = ticks
+        body.appendChild(el('user-query', { text: editor.innerText }))
+      },
+    }))
+    send.getBoundingClientRect = () => ({ width: 36, height: 36, top: ticks < 2 ? 671 : ticks < 9 ? 825 : 777, left: 1271 })
+    doc.elementFromPoint = () => send
+    ctx.Date = { now: () => ticks * 30 }
+    ctx.setTimeout = resolve => {
+      if (++ticks === 9) {
+        area.appendChild(el('button', { attrs: { 'aria-label': '宽高比' } }))
+        if (changeDraft) editor.innerText = '已变化'
+      }
+      resolve()
+    }
+    const result = JSON.parse(await ctx.tulaiSendPrompt())
+    if (changeDraft) {
+      assert.strictEqual(result.attempted, false)
+      assert.strictEqual(clicked.length, 0)
+    } else {
+      assert.strictEqual(result.sent, true)
+      assert.ok(clickedAt >= 14, '发送按钮最后一次移动后至少稳定 150ms 才能点击')
+      assert.strictEqual(clicked.length, 1)
+      assert.strictEqual(ctx.__tulaiLiveImages().geminiQuery, false, '新对话还没有地址')
+      ctx.location.href += '/delayed-id'
+      const response = body.appendChild(el('model-response'))
+      const footer = response.appendChild(el('message-actions', { attrs: { 'aria-hidden': 'true' } }))
+      assert.strictEqual(ctx.__tulaiLiveImages().geminiQuery, true, '消息先出现，地址随后才分配')
+      assert.strictEqual(ctx.__tulaiLiveImages().geminiRecheck, false, '隐藏操作栏不能证明已经生成结束')
+      footer.setAttribute('aria-hidden', 'false')
+      assert.strictEqual(ctx.__tulaiLiveImages().geminiRecheck, true)
+      const spinner = response.appendChild(el('mat-progress-spinner'))
+      assert.strictEqual(ctx.__tulaiLiveImages().geminiRecheck, false, '仍在生成时禁止重读')
+      response.removeChild(spinner)
+      const reply = response.appendChild(el('p', { text: '这里是文字回复' }))
+      assert.strictEqual(ctx.__tulaiLiveImages().geminiRecheck, false)
+      response.removeChild(reply)
+      body.querySelector('user-query').innerText = '其他对话的用户消息'
+      assert.strictEqual(ctx.__tulaiLiveImages().geminiRecheck, false, '不能重读其他消息')
+      body.querySelector('user-query').innerText = '茶壶'
+      ctx.__tulaiMarkTask()
+      assert.strictEqual(ctx.__tulaiLiveImages().geminiQuery, false, '下一单不能继承上条消息')
+    }
+  }
   {
     const { ctx, body } = makeEnv('https://gemini.google.com/app')
     body.appendChild(el('button', { text: '登录' }))
     body.appendChild(el('a', { text: '重试', attrs: { 'data-test-id': 'sidenav-error-action-link' } }))
-    assert.strictEqual(ctx.tulaiGeminiWashNeedsLogin(), false)
+    assert.strictEqual(ctx.tulaiGeminiNeedsLogin(), false)
     const bar = el('top-bar-actions')
     body.appendChild(bar)
     bar.appendChild(el('button', { text: '登录', hidden: true }))
-    assert.strictEqual(ctx.tulaiGeminiWashNeedsLogin(), false)
+    assert.strictEqual(ctx.tulaiGeminiNeedsLogin(), false)
     bar.appendChild(el('button', { text: '登录' }))
-    assert.strictEqual(ctx.tulaiGeminiWashNeedsLogin(), true)
+    assert.strictEqual(ctx.tulaiGeminiNeedsLogin(), true)
+    body.appendChild(el('a', { attrs: { 'gem-open-account-menu': '' } }))
+    assert.strictEqual(ctx.tulaiGeminiNeedsLogin(), false)
   }
   // 1) hook.js: 会话 ID、.ql-clipboard 排除、零态风格模板画廊排除、生成中与完成后采集、断页检测
   {
@@ -371,8 +428,62 @@ async function run() {
     assert.strictEqual(genImg.loading, 'eager')
     assert.deepStrictEqual(Array.from(shot.images, (i) => i.url), ['blob:https://gemini.google.com/15d3fa16-f1e0-4109-870a-799f5ee05837'])
 
+    const hiddenSpinner = resp.appendChild(el('div', { attrs: { role: 'progressbar' }, hidden: true }))
+    const hiddenStop = inputArea.appendChild(el('button', { className: 'send-button stop', attrs: { 'aria-hidden': 'true' } }))
+    assert.strictEqual(ctx.__tulaiLiveImages().done, true, '隐藏的停止按钮和进度条不应拖到超时')
+    resp.removeChild(hiddenSpinner)
+    inputArea.removeChild(hiddenStop)
+
+    // 先出现操作栏，再挂载图卡，最后才给 img 赋地址、解码。占位尺寸不算成图。
+    const late = genBox.appendChild(el('single-image'))
+    // Gemini 实页在 img 解码前给外层 generated-image 预留尺寸，内层 inline 仍为 0×0。
+    late.clientWidth = late.clientHeight = 0
+    let scrolls = 0
+    genBox.scrollIntoView = () => { scrolls++ }
+    shot = ctx.__tulaiLiveImages()
+    assert.strictEqual(shot.done, false)
+    assert.strictEqual(shot.pending, true)
+    assert.strictEqual(scrolls, 1)
+    const lateImg = late.appendChild(el('img', {
+      loading: 'lazy', naturalWidth: 0, naturalHeight: 0, complete: false,
+      attrs: { width: '1024', height: '1024' },
+    }))
+    shot = ctx.__tulaiLiveImages()
+    assert.strictEqual(shot.pending, true)
+    assert.strictEqual(lateImg.loading, 'eager')
+    lateImg.src = 'blob:https://gemini.google.com/late'
+    shot = ctx.__tulaiLiveImages()
+    assert.strictEqual(shot.done, false)
+    assert.strictEqual(shot.images.length, 1)
+    lateImg.complete = true
+    lateImg.naturalWidth = lateImg.naturalHeight = 1024
+    shot = ctx.__tulaiLiveImages()
+    assert.strictEqual(shot.done, true)
+    assert.strictEqual(shot.images.length, 2)
+    genBox.removeChild(late)
+    const stale = genBox.appendChild(el('single-image', { attrs: { 'aria-hidden': 'true' } }))
+    stale.appendChild(el('img', { attrs: { loading: 'eager' }, complete: false }))
+    assert.strictEqual(ctx.__tulaiLiveImages().done, true, '隐藏的旧占位图不阻塞当前结果')
+    genBox.removeChild(stale)
+    const direct = resp.appendChild(el('div', { className: 'generated-images-container' }))
+    assert.strictEqual(ctx.__tulaiLiveImages().pending, true)
+    direct.appendChild(el('img', { src: 'blob:https://gemini.google.com/direct' }))
+    assert.strictEqual(ctx.__tulaiLiveImages().done, true)
+    assert.strictEqual(ctx.__tulaiLiveImages().images.length, 2)
+    const next = direct.appendChild(el('img', { src: 'blob:https://gemini.google.com/next', complete: false }))
+    assert.strictEqual(ctx.__tulaiLiveImages().pending, true, '共用外框的第二张图仍在解码')
+    next.complete = true
+    assert.strictEqual(ctx.__tulaiLiveImages().images.length, 3)
+    assert.strictEqual(ctx.__tulaiLiveImages().done, true)
+    resp.removeChild(direct)
+
     // 只回了文字：回复带操作栏但没有图，应报 no-new-image 并附回复开头，供 Go 端提前结束等待
     resp.removeChild(genBox)
+    actions.appendChild(el('button', { text: '复制' }))
+    const toolbar = resp.appendChild(el('message-content'))
+    toolbar.appendChild(el('button', { text: '下载完整尺寸图片' }))
+    assert.strictEqual(ctx.__tulaiLiveImages().fault, '', '操作按钮不算文字回复')
+    resp.removeChild(toolbar)
     const textP = el('p', { text: '我可以帮你描述这幅橘猫在花丛中睡觉的画面，但这次没有生成图片。' })
     resp.appendChild(textP)
     shot = ctx.__tulaiLiveImages()
@@ -604,6 +715,34 @@ async function run() {
       const started = Date.now()
       await assert.rejects(() => env5.ctx.tulaiOpenUpload(), /没有找到「上传文件」/)
       assert.ok(Date.now() - started < 8000, '找不到上传项时应尽快失败')
+    }
+
+    // 命中菜单但没有真正打开选择器，不得让驱动一直等到超时。
+    {
+      const env = makeEnv('https://gemini.google.com/app')
+      let ms = 0
+      env.ctx.Date = { now: () => ms }
+      env.ctx.setTimeout = (resolve, delay) => { ms += delay; resolve() }
+      const area = env.body.appendChild(el('input-area-v2'))
+      area.appendChild(el('rich-textarea')).appendChild(el('div', { className: 'ql-editor', attrs: { contenteditable: 'true' } }))
+      const wrap = area.appendChild(el('simplified-input-menu'))
+      const times = []
+      wrap.appendChild(el('button', {
+        attrs: { 'aria-haspopup': 'menu', 'aria-label': '上传和工具' },
+        onClick() {
+          const overlay = env.body.appendChild(el('div', { className: 'cdk-overlay-container' }))
+          const panel = overlay.appendChild(el('gem-menu', { attrs: { role: 'menu' }, width: 240, height: 220 }))
+          const item = panel.appendChild(el('gem-menu-item', {
+            attrs: { role: 'menuitem', 'aria-label': '上传文件' }, text: '上传文件',
+            onClick() { times.push(ms) },
+          }))
+          const at = ms
+          item.getBoundingClientRect = () => ({ width: 224, height: 39, left: 0, top: ms - at < 80 ? 509 : 425 })
+        },
+      }))
+      await assert.rejects(() => env.ctx.tulaiOpenUpload(), /未打开文件选择器/)
+      assert.strictEqual(times.length, 1)
+      assert.ok(ms - times[0] >= 1800 && ms < 5000)
     }
 
     // 额度 / 限流 / 审核识别

@@ -1,34 +1,35 @@
 import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type MouseEvent as ReactMouseEvent,
-} from "react";
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Filter,
+  FolderPlus,
+  Images,
+  LayoutGrid,
+  Plus,
+  X,
+} from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { HoverPreviewTarget, clearHoverPreview } from "@/components/HoverPreview";
-import { EmptyNotice, StatusBadge } from "@/components/primitives";
-import {
-  Badge,
-  Button,
-  Icon,
-  IconButton,
-  Input,
-  Tooltip,
-  TooltipGroup,
-} from "@/components/ui";
+import { EmptyNotice } from "@/components/primitives";
+import { Button, Icon, IconButton, Input, Tooltip, TooltipGroup } from "@/components/ui";
 import { toThumbUrl } from "@/lib/assets";
 import { cn } from "@/lib/cn";
 import type { EditFileDTO } from "@/store";
 
 export type BatchEditFile = EditFileDTO & { hasCustomCrop?: boolean };
 
-export type BatchQueueFilter = "all" | "picked" | "failed" | "ok" | "customCrop";
+export const BATCH_QUEUE_FILTERS = ["all", "picked", "failed", "ok", "customCrop"] as const;
+export type BatchQueueFilter = (typeof BATCH_QUEUE_FILTERS)[number];
 
 export type BatchPickStatus = "pending" | "ok" | "failed" | "customCrop";
 
 export interface ImageEditFilmstripProps {
+  onPickFiles: () => void;
+  onPickFolder: () => void;
+  onClearFiles: () => void;
+  onAddFromSources: () => void;
   compact: boolean;
   onToggleCompact: () => void;
   viewMode: "darkroom" | "grid";
@@ -186,9 +187,7 @@ function useQueueFilters(
       { key: "ok", label: "已导出", count: counts.ok },
       { key: "customCrop", label: "独立裁剪", count: counts.customCrop },
     ];
-    return items.filter(
-      (item) => item.key === "all" || item.count > 0 || statusFilter === item.key,
-    );
+    return items.filter((item) => item.key === "all" || item.count > 0 || statusFilter === item.key);
   }, [counts, statusFilter]);
 
   return {
@@ -237,51 +236,22 @@ function FilterPillButton({
       aria-pressed={active}
       onClick={onClick}
       className={cn(
-        "tnum inline-flex h-5 cursor-pointer items-center gap-1 rounded-full border px-1.5 text-[10.5px] font-medium transition-colors select-none",
+        "tnum inline-flex h-6 cursor-pointer items-center gap-1 rounded-[7px] border px-2 text-xs font-medium transition-colors select-none",
         active
           ? danger
             ? "border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] text-status-danger"
             : "border-accent-border bg-accent-soft text-accent"
-          : "border-transparent bg-sunken text-muted hover:bg-sunken-hover hover:text-ink",
+          : "border-transparent text-muted hover:bg-sunken hover:text-ink",
       )}
     >
       <span>{label}</span>
-      <span className="opacity-80">{count}</span>
+      <span>{count}</span>
     </button>
   );
 }
 
-function BatchActionChip({
-  label,
-  disabled = false,
-  danger = false,
-  onClick,
-}: {
-  label: string;
-  disabled?: boolean;
-  danger?: boolean;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      disabled={disabled}
-      onClick={onClick}
-      className={cn(
-        "inline-flex h-5 cursor-pointer items-center rounded-[6px] border px-1.5 text-[10.5px] font-medium transition-colors select-none",
-        "disabled:pointer-events-none disabled:opacity-45",
-        danger
-          ? "border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] text-status-danger hover:opacity-90"
-          : "border-hairline bg-card text-muted hover:border-strong hover:bg-sunken hover:text-ink",
-      )}
-    >
-      {label}
-    </button>
-  );
-}
-
-const CAROUSEL_CARD_W = 120;
-const CAROUSEL_CARD_GAP = 8;
+const CAROUSEL_CARD_W = 60;
+const CAROUSEL_CARD_GAP = 10;
 
 /**
  * Collapsible horizontal virtualized bottom carousel (`data-testid="edit-files"`)
@@ -289,6 +259,10 @@ const CAROUSEL_CARD_GAP = 8;
  * and grid view switcher.
  */
 export function ImageEditFilmstrip({
+  onPickFiles,
+  onPickFolder,
+  onClearFiles,
+  onAddFromSources,
   compact,
   onToggleCompact,
   viewMode,
@@ -346,8 +320,7 @@ export function ImageEditFilmstrip({
     count: filteredFiles.length,
     getScrollElement: () => scrollRef.current,
     estimateSize: () => CAROUSEL_CARD_W,
-    getItemKey: (index) =>
-      filteredFiles[index]?.path || String(filteredFiles[index]?.index ?? index),
+    getItemKey: (index) => filteredFiles[index]?.path || String(filteredFiles[index]?.index ?? index),
     overscan: 6,
     gap: CAROUSEL_CARD_GAP,
     initialRect: { width: 720, height: 100 },
@@ -433,347 +406,278 @@ export function ImageEditFilmstrip({
 
   const nextViewMode = viewMode === "grid" ? "darkroom" : "grid";
 
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const visibleFilters = filtersOpen || hasActiveFilter;
   return (
     <aside
       data-testid="edit-files"
-      className={cn(
-        "bento-shadow flex w-full shrink-0 flex-col overflow-hidden rounded-[16px] border border-hairline bg-card",
-        className,
-      )}
+      data-selecting={visibleFilters || pickedCount > 0}
+      className={cn("batch-film", className)}
     >
-      {/* Header & Filter Strip */}
-      <div
-        className={cn(
-          "flex shrink-0 flex-wrap items-center justify-between gap-2 px-3 py-2",
-          !compact && "border-b border-divider",
-        )}
-      >
-        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
-          <span className="tnum shrink-0 text-xs font-semibold text-ink">
-            {`图片 (${files.length})`}
-          </span>
-
-          {!compact && files.length > 0 ? (
-            <>
-              <Input
-                size="small"
-                leftIcon="search"
-                aria-label="筛选文件名"
-                placeholder="筛选文件名..."
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                wrapperClassName="w-[144px] shrink-0"
-                rightSlot={
-                  query ? (
-                    <button
-                      type="button"
-                      aria-label="清空筛选关键词"
-                      onClick={() => setQuery("")}
-                      className="flex size-4 cursor-pointer items-center justify-center rounded text-subtle hover:bg-sunken hover:text-ink"
-                    >
-                      <Icon name="x" size={11} />
-                    </button>
-                  ) : undefined
-                }
-              />
-
-              {filterPills.length > 1 ? (
-                <div className="flex flex-wrap items-center gap-1">
-                  {filterPills.map((pill) => (
-                    <FilterPillButton
-                      key={pill.key}
-                      label={pill.label}
-                      count={pill.count}
-                      active={statusFilter === pill.key}
-                      danger={pill.key === "failed"}
-                      onClick={() => setStatusFilter(pill.key)}
-                    />
-                  ))}
-                </div>
-              ) : null}
-            </>
-          ) : null}
-        </div>
-
-        <div className="flex shrink-0 flex-wrap items-center gap-1">
-          {!compact && files.length > 0 ? (
-            <>
-              <BatchActionChip label="全选" onClick={onSelectAllPicks} />
-              <BatchActionChip label="反选" onClick={onInvertPicks} />
-              {counts.failed > 0 ? (
-                <BatchActionChip
-                  label="选中失败"
-                  onClick={() => onPickByStatus("failed")}
-                />
-              ) : null}
-              {counts.picked > 0 ? (
-                <BatchActionChip label="清空选区" onClick={onClearPicks} />
-              ) : null}
-              {counts.picked > 0 && !running ? (
-                <BatchActionChip
-                  label="移除已选"
-                  danger
-                  onClick={onRemovePicked}
-                />
-              ) : null}
-            </>
-          ) : null}
-
-          <TooltipGroup className="flex items-center gap-1">
-            <Tooltip content={viewMode === "grid" ? "返回精修画布" : "网格批览"} side="top">
-              <IconButton
-                data-testid="edit-view-mode-toggle"
-                icon="layout-grid"
-                size={22}
-                variant={viewMode === "grid" ? "primary" : "ghost"}
-                aria-label="批览"
-                onClick={() => onViewModeChange(nextViewMode)}
-              />
-            </Tooltip>
-            <Tooltip content={compact ? "展开胶片列表" : "折叠胶片列表"} side="top">
-              <IconButton
-                icon={
-                  <Icon
-                    name="chevron-down"
-                    size={13}
-                    className={cn(
-                      "transition-transform duration-180 ease-[cubic-bezier(0.16,1,0.3,1)]",
-                      compact && "rotate-180",
-                    )}
-                  />
-                }
-                size={22}
-                variant="ghost"
-                aria-label={compact ? "展开胶片列表" : "折叠胶片列表"}
-                onClick={onToggleCompact}
-              />
-            </Tooltip>
-          </TooltipGroup>
-        </div>
-      </div>
-
-      {/* Horizontal Carousel Body */}
-      {!compact ? (
-        files.length === 0 ? (
-          <div className="flex items-center justify-center gap-2.5 px-3 py-3.5 text-center">
-            <div className="flex size-8 items-center justify-center rounded-[10px] border border-hairline bg-sunken text-subtle">
-              <Icon name="image" size={16} />
-            </div>
-            <div className="text-left">
-              <div className="text-xs font-medium text-muted">暂无图片</div>
-              <div className="text-[11px] text-subtle">点击上方「添加图片」或直接拖入文件</div>
-            </div>
+      <div className="batch-film-head">
+        <div className="batch-import">
+          <button onClick={onPickFiles} disabled={running}>
+            <Images size={14} />
+            打开图片
+          </button>
+          <i />
+          <button onClick={onPickFolder} disabled={running}>
+            <FolderPlus size={15} />
+            打开文件夹
+          </button>
+          <div className="batch-film-options">
+            <button
+              className="batch-icon"
+              data-testid="edit-mode-grid"
+              aria-label={viewMode === "grid" ? "返回画布" : "网格批览"}
+              aria-pressed={viewMode === "grid"}
+              title={viewMode === "grid" ? "返回画布 (G)" : "网格批览 (G)"}
+              disabled={!files.length}
+              onClick={() => onViewModeChange(nextViewMode)}
+            >
+              <LayoutGrid />
+            </button>
+            <button
+              className="batch-icon"
+              aria-label="筛选与多选"
+              title="筛选与多选"
+              aria-expanded={visibleFilters}
+              aria-pressed={visibleFilters}
+              onClick={() => {
+                if (visibleFilters) clearFilters();
+                setFiltersOpen(!visibleFilters);
+              }}
+            >
+              <Filter />
+            </button>
+            <button
+              className="batch-icon"
+              aria-label="从工作台导入"
+              title="从工作台导入"
+              onClick={onAddFromSources}
+              disabled={running}
+            >
+              <Plus />
+            </button>
+            <button
+              className="batch-icon"
+              aria-label={compact ? "展开胶片列表" : "折叠胶片列表"}
+              title={compact ? "展开胶片列表" : "折叠胶片列表"}
+              onClick={onToggleCompact}
+            >
+              <ChevronDown className={compact ? "rotate-180" : ""} />
+            </button>
           </div>
-        ) : filteredFiles.length === 0 && hasActiveFilter ? (
-          <div className="flex h-[104px] items-center justify-center gap-2.5 px-3">
-            <Icon name="search" size={15} className="text-subtle" />
-            <span className="text-xs font-medium text-muted">无匹配图片</span>
-            <span className="text-[11px] text-subtle">调整关键词或状态筛选</span>
+        </div>
+        <div className="batch-film-hint tnum">
+          {pickedCount > 0 ? (
+            <button className="batch-link flex items-center gap-2" onClick={onClearPicks}>
+              <span className="text-muted">仅导出已选 {pickedCount} 张</span>
+              <span>取消选择</span>
+            </button>
+          ) : (
+            <>
+              {viewMode !== "grid" && curVisualIdx >= 0 && (
+                <span className="truncate" title={filteredFiles[curVisualIdx].name}>
+                  {filteredFiles[curVisualIdx].name}
+                </span>
+              )}
+              {viewMode !== "grid" && <span>共 {files.length} 张</span>}
+            </>
+          )}
+        </div>
+        <button className="batch-film-clear shrink-0" disabled={running} onClick={onClearFiles}>
+          清空列表
+        </button>
+      </div>
+      {visibleFilters && (
+        <div className="batch-filter-bar flex flex-wrap items-center gap-1">
+          <Input
+            size="small"
+            leftIcon="search"
+            aria-label="筛选文件名"
+            placeholder="筛选文件名"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            wrapperClassName="w-[144px] shrink-0"
+            rightSlot={
+              query ? (
+                <button
+                  type="button"
+                  aria-label="清空筛选关键词"
+                  onClick={() => setQuery("")}
+                  className="flex size-4 cursor-pointer items-center justify-center rounded text-subtle hover:bg-sunken hover:text-ink"
+                >
+                  <Icon name="x" size={11} />
+                </button>
+              ) : undefined
+            }
+          />
+
+          {filterPills.length > 1 ? (
+            <div className="flex flex-wrap items-center gap-1">
+              {filterPills.map((pill) => (
+                <FilterPillButton
+                  key={pill.key}
+                  label={pill.label}
+                  count={pill.count}
+                  active={statusFilter === pill.key}
+                  danger={pill.key === "failed"}
+                  onClick={() => setStatusFilter(pill.key)}
+                />
+              ))}
+            </div>
+          ) : null}
+          <Button size="xs" variant="ghost" text="全选" onClick={onSelectAllPicks} />
+          <Button size="xs" variant="ghost" text="反选" onClick={onInvertPicks} />
+          {counts.failed > 0 ? (
+            <Button size="xs" variant="ghost" text="选中失败" onClick={() => onPickByStatus("failed")} />
+          ) : null}
+          {counts.picked > 0 ? (
+            <Button size="xs" variant="ghost" text="清空选区" onClick={onClearPicks} />
+          ) : null}
+          {counts.picked > 0 && !running ? (
             <Button
               size="xs"
-              variant="outline"
-              text="清空筛选"
-              onClick={clearFilters}
+              variant="ghost"
+              text="移除已选"
+              className="text-status-danger hover:text-status-danger"
+              onClick={onRemovePicked}
             />
-          </div>
-        ) : (
-          <div className="flex h-[108px] items-center gap-1.5 px-2 py-2">
-            <Tooltip content="向左轮播" side="top">
-              <IconButton
-                data-testid="edit-carousel-prev"
-                icon="chevron-left"
-                size={24}
-                variant="outline"
-                disabled={prevDisabled}
-                aria-label="向左轮播"
-                onClick={() => handleCarouselStep(-1)}
-                className="h-[74px] w-7 shrink-0 rounded-[10px]"
-              />
-            </Tooltip>
-
-            <div
-              ref={scrollRef}
-              data-testid="edit-filmstrip-list"
-              onScroll={() => {
-                clearHoverPreview();
+          ) : null}
+        </div>
+      )}
+      {!compact && (
+        <div className="batch-film-body">
+          <button
+            className="batch-page-step"
+            aria-label="向左轮播"
+            data-testid="edit-carousel-prev"
+            disabled={prevDisabled}
+            onClick={() => handleCarouselStep(-1)}
+          >
+            <ChevronLeft size={19} />
+          </button>
+          <div
+            ref={scrollRef}
+            data-testid="edit-filmstrip-list"
+            className="batch-film-scroll"
+            onScroll={() => {
+              clearHoverPreview();
+              updateScrollButtons();
+            }}
+            onWheel={(e) => {
+              const el = e.currentTarget;
+              if (el.scrollWidth > el.clientWidth + 2 && Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+                el.scrollLeft += e.deltaY;
                 updateScrollButtons();
-              }}
-              onWheel={(e) => {
-                const el = scrollRef.current;
-                if (!el || el.scrollWidth <= el.clientWidth + 2) return;
-                if (Math.abs(e.deltaY) > Math.abs(e.deltaX) && e.deltaY !== 0) {
-                  el.scrollLeft += e.deltaY;
-                  updateScrollButtons();
-                }
-              }}
-              className="h-full min-w-0 flex-1 overflow-x-auto overflow-y-hidden"
-            >
-              <div
-                className="relative h-full"
-                style={{ width: `${colVirtualizer.getTotalSize()}px` }}
-              >
-                {colVirtualizer.getVirtualItems().map((vCol) => {
-                  const file = filteredFiles[vCol.index];
+              }
+            }}
+          >
+            {!filteredFiles.length ? (
+              <div className="batch-row h-full justify-center">
+                没有符合筛选条件的图片
+                <button className="batch-link" onClick={clearFilters}>
+                  清空筛选
+                </button>
+              </div>
+            ) : (
+              <div className="relative h-full" style={{ width: colVirtualizer.getTotalSize() }}>
+                {colVirtualizer.getVirtualItems().map((column) => {
+                  const file = filteredFiles[column.index];
                   if (!file) return null;
                   const active = file.index === selectedIndex;
-                  const statusMeta = fileStatusMeta(file.status);
-                  const thumbSrc = toThumbUrl(file.fileUrl, 180);
-
+                  const status = fileStatusMeta(file.status);
                   return (
                     <div
-                      key={vCol.key}
-                      data-index={vCol.index}
-                      style={{
-                        position: "absolute",
-                        top: 0,
-                        bottom: 0,
-                        left: 0,
-                        width: `${CAROUSEL_CARD_W}px`,
-                        transform: `translateX(${vCol.start}px)`,
-                      }}
+                      key={column.key}
+                      data-index={column.index}
+                      className="absolute top-0 left-0 h-full"
+                      style={{ width: CAROUSEL_CARD_W, transform: "translateX(" + column.start + "px)" }}
                     >
                       <HoverPreviewTarget
-                        previewKey={`edit-file-${file.index}-${file.path}`}
+                        previewKey={"edit-file-" + file.path}
                         src={file.fileUrl}
                         title={file.name}
-                        subtitle={
-                          file.err ||
-                          (file.output ? `已输出至 ${file.output}` : undefined)
-                        }
-                        badge={statusMeta?.label}
-                        badgeVariant={
-                          statusMeta?.tone === "ok"
-                            ? "success"
-                            : statusMeta?.tone === "failed"
-                              ? "danger"
-                              : "neutral"
-                        }
+                        subtitle={file.err || file.output || undefined}
+                        badge={status?.label}
                         className="h-full w-full"
                       >
                         <div
                           role="button"
                           tabIndex={0}
-                          data-testid={`edit-file-item-${file.index}`}
-                          aria-selected={active}
-                          onClick={(e) =>
-                            handleFileClick(e, file.index, onSelectIndex, onTogglePick)
-                          }
+                          className="batch-thumb bg-checkerboard"
+                          data-testid={"edit-file-item-" + file.index}
+                          aria-label={file.name}
+                          aria-current={active ? "true" : undefined}
+                          data-picked={file.picked}
                           onKeyDown={(e) => {
-                            if (e.key === "Enter" || e.key === " ") {
+                            if (
+                              !e.nativeEvent.isComposing &&
+                              e.target === e.currentTarget &&
+                              (e.key === "Enter" || e.key === " ")
+                            ) {
                               e.preventDefault();
                               onSelectIndex(file.index);
                             }
                           }}
-                          className={cn(
-                            "group relative flex h-full w-full cursor-pointer flex-col overflow-hidden rounded-[11px] border p-1 transition-colors duration-150 select-none",
-                            active
-                              ? "border-accent bg-accent-soft ring-1 ring-accent/25"
-                              : file.picked
-                                ? "border-accent-border bg-accent-soft/45 hover:bg-accent-soft/70"
-                                : "border-hairline/70 bg-sunken hover:border-strong hover:bg-sunken-hover",
-                          )}
+                          onClick={(e) => handleFileClick(e, file.index, onSelectIndex, onTogglePick)}
                         >
-                          {/* Thumbnail */}
-                          <div className="bg-checkerboard relative min-h-0 w-full flex-1 overflow-hidden rounded-[7px] ring-1 ring-black/5 dark:ring-white/10">
-                            {thumbSrc ? (
-                              <img
-                                src={thumbSrc}
-                                alt={file.name}
-                                loading="lazy"
-                                decoding="async"
-                                className="h-full w-full object-cover transition-transform duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-[1.03]"
-                              />
-                            ) : null}
-
-                            <button
-                              type="button"
-                              aria-label={file.picked ? "取消多选" : "多选此图"}
-                              aria-pressed={Boolean(file.picked)}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                clearHoverPreview();
-                                onTogglePick(file.index, e.shiftKey, true);
-                              }}
-                              className={cn(
-                                "absolute top-1 left-1 flex size-4 cursor-pointer items-center justify-center rounded-[5px] border shadow-xs transition-colors",
-                                file.picked
-                                  ? "border-accent bg-accent text-on-accent"
-                                  : "border-strong/80 bg-card/85 text-transparent hover:border-accent",
-                              )}
-                            >
-                              <Icon name="check" size={10} strokeWidth={2.6} />
-                            </button>
-
-                            <Tooltip content="移除" side="top">
-                              <IconButton
-                                icon="x"
-                                variant="ghost"
-                                size={18}
-                                disabled={running}
-                                aria-label="移除"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  clearHoverPreview();
-                                  onRemoveIndex(file.index);
-                                }}
-                                className="absolute top-1 right-1 bg-card/80 opacity-75 shadow-xs hover:bg-card hover:opacity-100"
-                              />
-                            </Tooltip>
-
-                            {statusMeta || file.hasCustomCrop ? (
-                              <div
-                                className="pointer-events-none absolute right-1 bottom-1 left-1 flex flex-wrap items-center gap-1"
-                              >
-                                {statusMeta ? (
-                                  <StatusBadge
-                                    text={statusMeta.label}
-                                    tone={statusMeta.tone}
-                                    className="px-1 py-0 text-[9.5px] shadow-xs"
-                                  />
-                                ) : null}
-                                {file.hasCustomCrop ? (
-                                  <Badge
-                                    text="独立"
-                                    variant="accent"
-                                    className="px-1 py-0 text-[9.5px] shadow-xs"
-                                  />
-                                ) : null}
-                              </div>
-                            ) : null}
-                          </div>
-
-                          {/* Compact Index & Name Footer */}
-                          <div className="mt-1 flex shrink-0 items-center gap-1 px-0.5">
-                            <span className="tnum shrink-0 text-[10px] font-medium text-subtle">
-                              {`#${file.index + 1}`}
+                          <img
+                            alt={file.name}
+                            draggable={false}
+                            src={toThumbUrl(file.fileUrl, 150)}
+                            className="h-full w-full object-cover"
+                          />
+                          <button
+                            className="batch-pick"
+                            aria-label={file.picked ? "取消多选" : "多选此图"}
+                            aria-pressed={!!file.picked}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              clearHoverPreview();
+                              onTogglePick(file.index, e.shiftKey, true);
+                            }}
+                          >
+                            {file.picked && <Icon name="check" size={12} />}
+                          </button>
+                          <button
+                            className="batch-remove"
+                            aria-label="移除"
+                            disabled={running}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              clearHoverPreview();
+                              onRemoveIndex(file.index);
+                            }}
+                          >
+                            <X size={12} />
+                          </button>
+                          {file.hasCustomCrop && <span className="batch-file-tag">独立</span>}
+                          {status && (
+                            <span className={"batch-status " + status.tone} title={file.err || status.label}>
+                              {status.label}
                             </span>
-                            <span className="min-w-0 flex-1 truncate text-[10.5px] font-medium text-ink">
-                              {file.name}
-                            </span>
-                          </div>
+                          )}
                         </div>
                       </HoverPreviewTarget>
                     </div>
                   );
                 })}
               </div>
-            </div>
-
-            <Tooltip content="向右轮播" side="top">
-              <IconButton
-                data-testid="edit-carousel-next"
-                icon="chevron-right"
-                size={24}
-                variant="outline"
-                disabled={nextDisabled}
-                aria-label="向右轮播"
-                onClick={() => handleCarouselStep(1)}
-                className="h-[74px] w-7 shrink-0 rounded-[10px]"
-              />
-            </Tooltip>
+            )}
           </div>
-        )
-      ) : null}
+          <button
+            className="batch-page-step"
+            aria-label="向右轮播"
+            data-testid="edit-carousel-next"
+            disabled={nextDisabled}
+            onClick={() => handleCarouselStep(1)}
+          >
+            <ChevronRight size={19} />
+          </button>
+        </div>
+      )}
     </aside>
   );
 }
@@ -857,10 +761,7 @@ export function ImageEditBatchGrid({
   }, []);
 
   const innerWidth = Math.max(240, gridWidth - GRID_HORIZONTAL_PAD);
-  const cols = Math.max(
-    2,
-    Math.min(6, Math.floor((innerWidth + GRID_GAP) / (GRID_MIN_CARD_W + GRID_GAP))),
-  );
+  const cols = Math.max(2, Math.min(6, Math.floor((innerWidth + GRID_GAP) / (GRID_MIN_CARD_W + GRID_GAP))));
   const cardWidth = Math.max(120, (innerWidth - GRID_GAP * (cols - 1)) / cols);
   const previewHeight = Math.round(cardWidth * 0.78);
   const rowHeight = previewHeight + GRID_CARD_FOOTER_H;
@@ -890,29 +791,16 @@ export function ImageEditBatchGrid({
       {/* Top Bar */}
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-divider bg-card-header px-3.5 py-2.5">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <Icon name="layout-grid" size={14} className="text-accent" />
           <span className="text-[13px] font-semibold text-ink">网格批览</span>
           <span className="tnum text-xs text-muted">
-            {hasActiveFilter
-              ? `显示 ${filteredFiles.length} / ${files.length} 张`
-              : `共 ${files.length} 张`}
+            {hasActiveFilter ? `显示 ${filteredFiles.length} / ${files.length} 张` : `共 ${files.length} 张`}
           </span>
-          {counts.picked > 0 ? (
-            <Badge text={`已选 ${counts.picked}`} variant="accent" />
-          ) : null}
-          {counts.customCrop > 0 ? (
-            <Badge text={`独立裁剪 ${counts.customCrop}`} variant="neutral" />
-          ) : null}
-          {counts.failed > 0 ? (
-            <Badge text={`失败 ${counts.failed}`} variant="danger" />
-          ) : null}
         </div>
 
         <Button
-          text="返回精修画布"
+          text="返回画布"
           size="small"
           variant="outline"
-          icon="sliders-horizontal"
           onClick={() => {
             clearHoverPreview();
             onExitGrid();
@@ -928,7 +816,7 @@ export function ImageEditBatchGrid({
               size="small"
               leftIcon="search"
               aria-label="批览筛选文件名"
-              placeholder="筛选文件名..."
+              placeholder="筛选文件名"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               wrapperClassName="w-[180px] shrink-0"
@@ -961,25 +849,10 @@ export function ImageEditBatchGrid({
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
-            <Button
-              text="全选"
-              size="xs"
-              variant="outline"
-              onClick={onSelectAllPicks}
-            />
-            <Button
-              text="反选"
-              size="xs"
-              variant="outline"
-              onClick={onInvertPicks}
-            />
+            <Button text="全选" size="xs" variant="outline" onClick={onSelectAllPicks} />
+            <Button text="反选" size="xs" variant="outline" onClick={onInvertPicks} />
             {counts.failed > 0 ? (
-              <Button
-                text="选中失败"
-                size="xs"
-                variant="outline"
-                onClick={() => onPickByStatus("failed")}
-              />
+              <Button text="选中失败" size="xs" variant="outline" onClick={() => onPickByStatus("failed")} />
             ) : null}
             {counts.customCrop > 0 ? (
               <Button
@@ -990,12 +863,7 @@ export function ImageEditBatchGrid({
               />
             ) : null}
             {counts.picked > 0 ? (
-              <Button
-                text="清空选区"
-                size="xs"
-                variant="ghost"
-                onClick={onClearPicks}
-              />
+              <Button text="清空选区" size="xs" variant="ghost" onClick={onClearPicks} />
             ) : null}
             {counts.picked > 0 ? (
               <Button
@@ -1014,18 +882,11 @@ export function ImageEditBatchGrid({
       {files.length === 0 ? (
         <div className="flex min-h-0 flex-1 items-center justify-center p-6">
           <EmptyNotice
-            icon="images"
-            title="暂无待编辑图片"
-            subtitle="点击上方「添加图片」「添加目录」或直接拖入图片与文件夹（单次最多 5000 张）"
+            title="暂无待处理图片"
+            subtitle="拖入图片或文件夹，每次最多导入 5000 张"
             action={
               onPickFiles ? (
-                <Button
-                  size="small"
-                  variant="primary"
-                  icon="plus"
-                  text="选择图片"
-                  onClick={onPickFiles}
-                />
+                <Button size="small" variant="primary" icon="plus" text="选择图片" onClick={onPickFiles} />
               ) : undefined
             }
           />
@@ -1033,17 +894,9 @@ export function ImageEditBatchGrid({
       ) : filteredFiles.length === 0 ? (
         <div className="flex min-h-0 flex-1 items-center justify-center p-6">
           <EmptyNotice
-            icon="search"
             title="没有符合筛选条件的图片"
             subtitle="请调整文件名关键词或切换状态筛选"
-            action={
-              <Button
-                size="small"
-                variant="outline"
-                text="清空筛选"
-                onClick={clearFilters}
-              />
-            }
+            action={<Button size="small" variant="outline" text="清空筛选" onClick={clearFilters} />}
           />
         </div>
       ) : (
@@ -1052,10 +905,7 @@ export function ImageEditBatchGrid({
           data-testid="edit-batch-grid-scroll"
           className="scroll-gutter min-h-0 flex-1 overflow-y-auto p-3"
         >
-          <div
-            className="relative w-full"
-            style={{ height: `${rowVirtualizer.getTotalSize()}px` }}
-          >
+          <div className="relative w-full" style={{ height: `${rowVirtualizer.getTotalSize()}px` }}>
             {rowVirtualizer.getVirtualItems().map((vRow) => {
               const startIdx = vRow.index * cols;
               const rowFiles = filteredFiles.slice(startIdx, startIdx + cols);
@@ -1087,10 +937,7 @@ export function ImageEditBatchGrid({
                         previewKey={`edit-grid-${file.index}-${file.path}`}
                         src={file.fileUrl}
                         title={file.name}
-                        subtitle={
-                          file.err ||
-                          (file.output ? `已输出至 ${file.output}` : undefined)
-                        }
+                        subtitle={file.err || (file.output ? `已输出至 ${file.output}` : undefined)}
                         badge={statusMeta?.label}
                         badgeVariant={
                           statusMeta?.tone === "ok"
@@ -1105,21 +952,15 @@ export function ImageEditBatchGrid({
                           role="button"
                           tabIndex={0}
                           data-testid={`edit-grid-item-${file.index}`}
-                          aria-selected={active}
-                          onClick={(e) =>
-                            handleFileClick(
-                              e,
-                              file.index,
-                              onSelectIndex,
-                              onTogglePick,
-                            )
-                          }
+                          aria-current={active ? "true" : undefined}
+                          onClick={(e) => handleFileClick(e, file.index, onSelectIndex, onTogglePick)}
                           onDoubleClick={(e) => {
                             e.stopPropagation();
                             clearHoverPreview();
                             onInspectFile(file.index);
                           }}
                           onKeyDown={(e) => {
+                            if (e.target !== e.currentTarget || e.nativeEvent.isComposing) return;
                             if (e.key === "Enter") {
                               e.preventDefault();
                               clearHoverPreview();
@@ -1147,7 +988,7 @@ export function ImageEditBatchGrid({
                                 loading="lazy"
                                 decoding="async"
                                 draggable={false}
-                                className="absolute inset-0 h-full w-full object-contain p-1 transition-transform duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-[1.03] select-none"
+                                className="absolute inset-0 h-full w-full object-contain p-1 select-none"
                               />
                             ) : null}
 
@@ -1171,78 +1012,50 @@ export function ImageEditBatchGrid({
                               <Icon name="check" size={12} strokeWidth={2.6} />
                             </button>
 
-                            {/* Top-right Status & Custom Crop Badges */}
-                            {statusMeta || file.hasCustomCrop ? (
-                              <div className="pointer-events-none absolute top-1.5 right-1.5 z-10 flex items-center gap-1">
-                                {file.hasCustomCrop ? (
-                                  <span className="inline-flex rounded-full bg-card/95 shadow-xs backdrop-blur-[2px]">
-                                    <Badge
-                                      text="独立"
-                                      variant="accent"
-                                      className="px-1.5 py-0 text-[10px]"
-                                    />
-                                  </span>
-                                ) : null}
-                                {statusMeta ? (
-                                  <span className="inline-flex rounded-full bg-card/95 shadow-xs backdrop-blur-[2px]">
-                                    <StatusBadge
-                                      text={statusMeta.label}
-                                      tone={statusMeta.tone}
-                                      className="px-1.5 py-0 text-[10px]"
-                                    />
-                                  </span>
-                                ) : null}
-                              </div>
-                            ) : null}
+                            {file.hasCustomCrop && (
+                              <span className="absolute right-1.5 top-1.5 rounded-md bg-card px-1.5 py-0.5 text-[11px] text-ink">
+                                独立裁剪
+                              </span>
+                            )}
                           </div>
 
                           {/* Card Footer */}
                           <div className="flex h-[54px] shrink-0 flex-col justify-center gap-1 border-t border-divider bg-card px-2 py-1.5">
                             <div className="flex min-w-0 items-center gap-1">
-                              <span className="tnum shrink-0 text-[10.5px] font-medium text-subtle">
-                                {`#${file.index + 1}`}
-                              </span>
-                              <span className="min-w-0 flex-1 truncate text-[11px] font-medium text-ink">
+                              <span className="tnum shrink-0 text-xs text-subtle">{file.index + 1}</span>
+                              <span className="min-w-0 flex-1 truncate text-xs font-medium text-ink">
                                 {file.name}
                               </span>
                             </div>
-
                             <div className="flex items-center justify-between gap-1">
                               <span
                                 className={cn(
-                                  "min-w-0 flex-1 truncate text-[10px]",
-                                  file.err
+                                  "min-w-0 flex-1 truncate text-[11px]",
+                                  file.err || statusMeta?.tone === "failed"
                                     ? "text-status-danger"
-                                    : active
-                                      ? "font-medium text-accent"
-                                      : "text-subtle",
+                                    : statusMeta?.tone === "ok"
+                                      ? "text-status-ok"
+                                      : "text-muted",
                                 )}
+                                title={file.err || undefined}
                               >
-                                {file.err
-                                  ? file.err
-                                  : active
-                                    ? "当前精修"
-                                    : "双击精修"}
+                                {file.err || statusMeta?.label}
                               </span>
-
-                              <TooltipGroup className="touch-visible flex shrink-0 items-center gap-1 opacity-85 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
-                                <Tooltip content="进入精修画布" side="top">
-                                  <button
-                                    type="button"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      clearHoverPreview();
-                                      onInspectFile(file.index);
-                                    }}
-                                    className="cursor-pointer rounded-[6px] border border-hairline bg-sunken px-1.5 py-0.5 text-[10.5px] font-medium text-ink transition-colors hover:border-accent hover:bg-accent-soft hover:text-accent"
-                                  >
-                                    精修
-                                  </button>
-                                </Tooltip>
+                              <TooltipGroup className="flex shrink-0 items-center gap-1">
+                                <Button
+                                  size="xs"
+                                  variant="ghost"
+                                  text="精修"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    clearHoverPreview();
+                                    onInspectFile(file.index);
+                                  }}
+                                />
                                 <Tooltip content="移除" side="top">
                                   <IconButton
                                     icon="x"
-                                    size={18}
+                                    size={24}
                                     variant="ghost"
                                     disabled={running}
                                     aria-label="移除"

@@ -15,6 +15,16 @@ import (
 	"github.com/xxww0098/tulai/internal/tasks"
 )
 
+type recordingOpenHost struct {
+	stubDesktopHost
+	opened []string
+}
+
+func (h *recordingOpenHost) OpenPath(path string) error {
+	h.opened = append(h.opened, path)
+	return nil
+}
+
 func recoveryEngineWithPreviousResult(t *testing.T, st *store.Store) *tasks.Engine {
 	t.Helper()
 	row, err := st.AddBrowser("豆包", "fixture", "")
@@ -212,7 +222,7 @@ func TestReviewAndRetryActionsPreserveOtherRecords(t *testing.T) {
 	}
 	defer st.Close()
 	a := &App{store: st, engine: tasks.NewEngine(st, nil, nil, ""), outputPath: dir}
-	host := &recordingDownloadHost{}
+	host := &recordingOpenHost{}
 	a.BindHost(host)
 	service := &WorkbenchService{app: a}
 	original := []tasks.Task{
@@ -387,7 +397,7 @@ func TestResultActionUsesDisplayedWorkspaceAndRecords(t *testing.T) {
 	}
 	defer st.Close()
 	a := &App{tab: pageWash, statePage: pageWash, store: st, outputPath: dir, engine: tasks.NewEngine(st, nil, nil, "")}
-	host := &recordingDownloadHost{}
+	host := &recordingOpenHost{}
 	a.BindHost(host)
 	ctx := context.Background()
 	wb := &WorkbenchService{app: a}

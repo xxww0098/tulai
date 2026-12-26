@@ -12,12 +12,13 @@ import (
 	"github.com/chromedp/cdproto/fetch"
 	"github.com/chromedp/cdproto/network"
 	"github.com/chromedp/cdproto/runtime"
+	"github.com/xxww0098/tulai/fingerprint/kernel"
 )
 
 // Page implements tulai's existing typed command vocabulary over the launcher
 // pipe. The cdproto types are data contracts, not a connection to Chromium.
 type Page struct {
-	Process *Process
+	Process *kernel.Process
 	ID      string
 }
 
@@ -27,7 +28,7 @@ func (p Page) Execute(ctx context.Context, method string, params, result any) er
 
 type pageKey struct{}
 
-func PageContext(ctx context.Context, p *Process, id string) context.Context {
+func PageContext(ctx context.Context, p *kernel.Process, id string) context.Context {
 	page := Page{Process: p, ID: id}
 	return context.WithValue(cdp.WithExecutor(ctx, page), pageKey{}, page)
 }
@@ -160,7 +161,7 @@ func ListenTarget(ctx context.Context, callback func(any)) {
 	if !ok {
 		return
 	}
-	unsubscribe := page.Process.Subscribe(func(event Event) {
+	unsubscribe := page.Process.Subscribe(func(event kernel.Event) {
 		if event.Target != page.ID || ctx.Err() != nil {
 			return
 		}

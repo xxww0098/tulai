@@ -1,12 +1,14 @@
-// fingerprint-smoke installs the managed Fingerprint runtime and verifies its private page bridge.
+// fingerprint-smoke installs the managed Chromium runtime and verifies its private page bridge.
 package main
 
 import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"time"
 
+	"github.com/xxww0098/tulai/fingerprint/kernel"
 	"github.com/xxww0098/tulai/internal/browser"
 	"github.com/xxww0098/tulai/internal/cdp"
 	"github.com/xxww0098/tulai/internal/fingerprint"
@@ -22,8 +24,12 @@ func main() {
 func run() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Minute)
 	defer cancel()
+	dataDir := os.Getenv("TULAI_FINGERPRINT_TEST_DATA")
+	if dataDir == "" {
+		dataDir = browser.ConfigDir()
+	}
 	lastNote := ""
-	if _, err := browser.EnsureRuntime(ctx, browser.ConfigDir(), browser.KindFingerprint, func(p fingerprint.Progress) {
+	if _, err := browser.EnsureRuntime(ctx, dataDir, func(p kernel.Progress) {
 		if p.Text != "" && p.Text != lastNote {
 			lastNote = p.Text
 			fmt.Println(p.Text)
@@ -36,7 +42,7 @@ func run() error {
 		return err
 	}
 	defer os.RemoveAll(dir)
-	proc, err := fingerprint.Start(ctx, browser.ConfigDir(), fingerprint.Options{Profile: dir, Headless: true}, os.Stderr)
+	proc, err := kernel.Start(ctx, dataDir, kernel.Options{Profile: filepath.Join(dir, "profile"), Headless: true, DirectNetwork: true}, os.Stderr)
 	if err != nil {
 		return err
 	}
@@ -73,6 +79,6 @@ func run() error {
 	if got, err := session.Evaluate(`document.querySelector('#text').value`); err != nil || got != `"hello\nFingerprint"` {
 		return fmt.Errorf("可信输入: %s %v", got, err)
 	}
-	fmt.Println("Fingerprint 冒烟通过：页面求值、页面桥、截图、可信输入")
+	fmt.Printf("Chromium %s 通过受管浏览器冒烟测试（页面求值、页面桥、截图、可信输入）\n", proc.ChromiumVersion)
 	return nil
 }

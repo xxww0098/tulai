@@ -245,6 +245,19 @@ func TestFissionSkipImagesLifecyclePersistenceAndMotherImport(t *testing.T) {
 	if !a.skipImages || a.prompts != "" {
 		t.Fatalf("skipImages=true should clear DefaultFissionPrompt: skip=%v prompts=%q", a.skipImages, a.prompts)
 	}
+	setWorkbenchFieldBridge("skipImages", "false")
+	setWorkbenchFieldBridge("prompts", prompts.PreviousFissionPrompt)
+	setWorkbenchFieldBridge("skipImages", "true")
+	if a.prompts != "" || len(a.taskPromptList()) != 0 {
+		t.Fatal("旧版母图默认词不能作为纯文字裂变主题")
+	}
+	setWorkbenchFieldBridge("skipImages", "false")
+	edited := prompts.PreviousFissionPrompt + " 画一只橘猫。"
+	setWorkbenchFieldBridge("prompts", edited)
+	setWorkbenchFieldBridge("skipImages", "true")
+	if a.prompts != edited {
+		t.Fatal("切换纯文字裂变不能覆盖用户改写的提示词")
+	}
 	setWorkbenchFieldBridge("prompts", "宇航员橘猫")
 	a.saveSettings()
 
@@ -514,30 +527,33 @@ func TestPromptTemplatesInjectAndIsolateAcrossAllThreeWorkbenchModes(t *testing.
 		t.Fatalf("expected built-in 洗图 matched first in wash mode: %+v", wbWash.PromptTemplates[0])
 	}
 	svc.ApplyWorkbenchPrompt(ctx, "洗图")
-	if got := svc.GetWorkbenchState(ctx); got.Prompts != prompts.DoubaoWashPrompt || got.PromptChoice != "洗图" {
-		t.Fatalf("failed to inject built-in 洗图 in wash mode: choice=%q", got.PromptChoice)
+	if got := svc.GetWorkbenchState(ctx); got.Prompts != prompts.DoubaoWashPrompt || got.PromptChoice != "洗图" || got.PromptIsDefault {
+		t.Fatalf("failed to inject built-in 洗图 in wash mode: choice=%q default=%v", got.PromptChoice, got.PromptIsDefault)
 	}
 	// Editing text clears wash template choice badge, and resetWashPrompt restores Qianwen default
 	svc.SetWorkbenchField(ctx, "prompts", "自定义改写洗图词")
-	if got := svc.GetWorkbenchState(ctx); got.PromptChoice != choosePromptLabel {
-		t.Fatalf("expected edited wash prompt to clear active template label, got %q", got.PromptChoice)
+	if got := svc.GetWorkbenchState(ctx); got.PromptChoice != choosePromptLabel || got.PromptIsDefault {
+		t.Fatalf("expected edited wash prompt to clear active template label, got choice=%q default=%v", got.PromptChoice, got.PromptIsDefault)
 	}
 	svc.ApplyWorkbenchPrompt(ctx, "电商去背景")
 	svc.SetWorkbenchField(ctx, "resetWashPrompt", "")
-	if got := svc.GetWorkbenchState(ctx); got.Prompts != DefaultWashPrompt || got.PromptChoice != choosePromptLabel {
-		t.Fatalf("resetWashPrompt did not restore Qianwen default & clear choice: choice=%q prompts=%q", got.PromptChoice, got.Prompts)
+	if got := svc.GetWorkbenchState(ctx); got.Prompts != DefaultWashPrompt || got.PromptChoice != choosePromptLabel || !got.PromptIsDefault {
+		t.Fatalf("resetWashPrompt did not restore Qianwen default & clear choice: choice=%q default=%v prompts=%q", got.PromptChoice, got.PromptIsDefault, got.Prompts)
 	}
 	// Selecting 选择提示词 in wash mode also restores defaultWashPrompt
 	svc.ApplyWorkbenchPrompt(ctx, "通用极简")
 	svc.ApplyWorkbenchPrompt(ctx, choosePromptLabel)
-	if got := svc.GetWorkbenchState(ctx); got.Prompts != DefaultWashPrompt || got.PromptChoice != choosePromptLabel {
-		t.Fatalf("choosing reset in wash mode failed: choice=%q", got.PromptChoice)
+	if got := svc.GetWorkbenchState(ctx); got.Prompts != DefaultWashPrompt || got.PromptChoice != choosePromptLabel || !got.PromptIsDefault {
+		t.Fatalf("choosing reset in wash mode failed: choice=%q default=%v prompts=%q", got.PromptChoice, got.PromptIsDefault, got.Prompts)
 	}
 
 	// 2) Free mode: excludes built-in 豆包洗图, preserves freeform text across template selection & reset
 	svc.SetWorkbenchField(ctx, "mode", "free")
 	svc.SetWorkbenchField(ctx, "prompts", "自由词第一行")
 	wbFree := svc.GetWorkbenchState(ctx)
+	if wbFree.PromptIsDefault {
+		t.Fatalf("free mode should never mark promptIsDefault=true")
+	}
 	for _, item := range wbFree.PromptTemplates {
 		if item.ID == prompts.IDDoubaoWash {
 			t.Fatalf("built-in wash template should not appear in free mode: %+v", item)
@@ -554,25 +570,25 @@ func TestPromptTemplatesInjectAndIsolateAcrossAllThreeWorkbenchModes(t *testing.
 	// 3) Fission mode: independent choice, injects template & respects skipImages on reset
 	svc.SetWorkbenchField(ctx, "mode", "fission")
 	wbFis := svc.GetWorkbenchState(ctx)
-	if wbFis.PromptChoice != choosePromptLabel {
-		t.Fatalf("fission mode should not inherit free mode choice, got %q", wbFis.PromptChoice)
+	if wbFis.PromptChoice != choosePromptLabel || !wbFis.PromptIsDefault {
+		t.Fatalf("fission mode should start with default prompt: choice=%q default=%v", wbFis.PromptChoice, wbFis.PromptIsDefault)
 	}
 	svc.ApplyWorkbenchPrompt(ctx, "多角度主图")
-	if got := svc.GetWorkbenchState(ctx); got.PromptChoice != "多角度主图" || got.Prompts != "保留包装瓶型，多角度重绘" {
-		t.Fatalf("fission mode template injection failed: choice=%q prompts=%q", got.PromptChoice, got.Prompts)
+	if got := svc.GetWorkbenchState(ctx); got.PromptChoice != "多角度主图" || got.Prompts != "保留包装瓶型，多角度重绘" || got.PromptIsDefault {
+		t.Fatalf("fission mode template injection failed: choice=%q default=%v prompts=%q", got.PromptChoice, got.PromptIsDefault, got.Prompts)
 	}
 	svc.ApplyWorkbenchPrompt(ctx, choosePromptLabel)
-	if got := svc.GetWorkbenchState(ctx); got.PromptChoice != choosePromptLabel || got.Prompts != DefaultFissionPrompt {
-		t.Fatalf("fission reset with !skipImages should restore DefaultFissionPrompt: choice=%q prompts=%q", got.PromptChoice, got.Prompts)
+	if got := svc.GetWorkbenchState(ctx); got.PromptChoice != choosePromptLabel || got.Prompts != DefaultFissionPrompt || !got.PromptIsDefault {
+		t.Fatalf("fission reset with !skipImages should restore DefaultFissionPrompt: choice=%q default=%v prompts=%q", got.PromptChoice, got.PromptIsDefault, got.Prompts)
 	}
 	svc.SetWorkbenchField(ctx, "skipImages", "true")
 	svc.ApplyWorkbenchPrompt(ctx, "通用极简")
-	if got := svc.GetWorkbenchState(ctx); got.PromptChoice != "通用极简" || got.Prompts != "极简杂志质感" {
-		t.Fatalf("text-only fission template injection failed: choice=%q prompts=%q", got.PromptChoice, got.Prompts)
+	if got := svc.GetWorkbenchState(ctx); got.PromptChoice != "通用极简" || got.Prompts != "极简杂志质感" || got.PromptIsDefault {
+		t.Fatalf("text-only fission template injection failed: choice=%q default=%v prompts=%q", got.PromptChoice, got.PromptIsDefault, got.Prompts)
 	}
 	svc.ApplyWorkbenchPrompt(ctx, choosePromptLabel)
-	if got := svc.GetWorkbenchState(ctx); got.PromptChoice != choosePromptLabel || got.Prompts != "" {
-		t.Fatalf("text-only fission reset must clear prompt instead of restoring mother-image default: choice=%q prompts=%q", got.PromptChoice, got.Prompts)
+	if got := svc.GetWorkbenchState(ctx); got.PromptChoice != choosePromptLabel || got.Prompts != "" || got.PromptIsDefault {
+		t.Fatalf("text-only fission reset must clear prompt instead of restoring mother-image default: choice=%q default=%v prompts=%q", got.PromptChoice, got.PromptIsDefault, got.Prompts)
 	}
 
 	// Free mode choice stays intact and survives restart as human-readable label (not raw user ID)

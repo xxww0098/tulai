@@ -1,6 +1,7 @@
 package strategy
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -248,6 +249,98 @@ func TestDoubaoFixturesDetectGeneratedImages(t *testing.T) {
 			t.Fatal("发送后没有出现用户气泡")
 		}
 	})
+}
+
+func TestDoubaoFreshChatThenHomeImageMode(t *testing.T) {
+	sess := newWashSessionFixture(t)
+	if err := PrepareDoubaoTurns(sess); err != nil {
+		t.Fatal(err)
+	}
+	// 侧栏外层只有标识，事件在内部按钮。导航先清空旧回复，再异步挂载快捷卡片。
+	if !sess.EvaluateBool(`(() => {
+		document.body.innerHTML = '<div data-testid="create_conversation_button">' +
+			'<div role="button" id="fresh">新对话<br>⇧ ⌘ K</div></div>' +
+			'<div data-testid="receive_message">上一轮</div><textarea></textarea>';
+		document.getElementById('fresh').onclick = () => {
+			history.replaceState(null, '', '/chat/');
+			document.body.innerHTML = '<div data-testid="flow_chat_guidance_page">' +
+				'<div><div><div><div><div><div data-testid="chat_input"><textarea></textarea>' +
+				'</div></div></div></div></div></div></div>';
+			const home = document.body.firstElementChild;
+			setTimeout(() => {
+				home.insertAdjacentHTML('beforeend', '<div data-testid="work-home-scene-suggestions">' +
+					'<button>视频生成</button><button id="picture">图片生成</button></div>');
+				document.getElementById('picture').onclick = () => {
+					document.body.dataset.clicks = String(Number(document.body.dataset.clicks || 0) + 1);
+					setTimeout(() => document.querySelector('[data-testid="chat_input"]').insertAdjacentHTML(
+						'beforeend', '<div data-testid="skill_input_exit_button" data-value="3">图片生成</div>'), 40);
+				};
+			}, 250);
+		};
+		return true;
+	})()`) {
+		t.Fatal("创建历史对话失败")
+	}
+	if err := FreshChat(sess); err != nil {
+		t.Fatal(err)
+	}
+	if !sess.EvaluateBool(`location.pathname === '/chat/' && !document.querySelector('[data-testid="receive_message"]') && !!document.querySelector('[data-testid="flow_chat_guidance_page"]')`) {
+		t.Fatal("新对话没有在当前标签内就绪")
+	}
+	for range 2 {
+		if err := ensureDoubaoImageModeWithTimeout(sess, 3000); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !sess.EvaluateBool(`document.body.dataset.clicks === '1' && window.__tulaiWashPage.imageModeActive(document)`) {
+		t.Fatal("未确认新输入区的图片生成技能或重复点击了入口")
+	}
+}
+
+func TestDoubaoSendWaitsForComposerReflow(t *testing.T) {
+	sess := newWashSessionFixture(t)
+	sess.EnsureBase()
+	// 多行文字输入后，按钮先亮起，约 100ms 后编辑器才展开。旧节点也可能被换掉。
+	for _, replace := range []bool{false, true} {
+		expr := `(async (replace) => {
+			history.replaceState({}, '', '/chat/');
+			document.body.innerHTML = '<div data-testid="chat_input">' +
+				'<div id="editor" contenteditable="true"><p>冬日山谷</p><p>方向一</p></div>' +
+				'<button data-testid="chat_input_send_button" style="position:absolute;left:40px;top:100px">发送</button></div>';
+			window.__tulaiComposer = document.getElementById('editor');
+			const initial = document.querySelector('button');
+			const seen = [];
+			setTimeout(() => {
+				const button = replace ? initial.cloneNode(true) : initial;
+				if (replace) initial.replaceWith(button);
+				button.style.top = '255px';
+			}, 100);
+			window.tulaiClick = async button => {
+				seen.push([button.isConnected, button.offsetTop]);
+				history.pushState({}, '', '/chat/123');
+				return true;
+			};
+			const result = JSON.parse(await window.tulaiSendPrompt());
+			return {sent:result.sent,seen};
+		})(` + fmt.Sprint(replace) + `)`
+		out, err := sess.EvaluateAsync(expr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out != `{"sent":true,"seen":[[true,255]]}` {
+			t.Fatalf("replace=%v: 应在排版稳定后只点击一次当前按钮，实际 %s", replace, out)
+		}
+	}
+	out, err := sess.EvaluateAsync(`(async () => {
+		let clicks = 0;
+		window.tulaiClick = async () => { clicks++; history.pushState({}, '', '/chat/456'); };
+		setTimeout(() => { window.__tulaiComposer.innerText = '用户另写的主题'; }, 50);
+		const result = JSON.parse(await window.tulaiSendPrompt());
+		return {attempted:result.attempted,clicks};
+	})()`)
+	if err != nil || out != `{"attempted":false,"clicks":0}` {
+		t.Fatalf("等待期间草稿改变应立即停止，实际 %s, %v", out, err)
+	}
 }
 
 func TestDoubaoSetOutputRatioPopoverFixture(t *testing.T) {

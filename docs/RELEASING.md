@@ -1,6 +1,10 @@
-# 发布 tulai 0.2.6
+# 发布 tulai 0.2.7
 
-当前桌面端版本是 **0.2.6**，标签 **`v0.2.6`**。受管浏览器页面脚本与下载助手已随桌面端内置嵌入，不再单独发布外部浏览器扩展。
+当前桌面端版本是 **0.2.7**，标签 **`v0.2.7`**。受管浏览器页面脚本已随桌面端内置嵌入，不再单独发布外部浏览器扩展。
+
+## 0.2.7
+
+受管浏览器换成 Chromium 159，升级后需在向导或「设置 → 浏览器与网络」重新下载，账号新增「指纹设置」、离线实测与批量配置。「图片编辑」重做为「批处理」，支持图层、人像美容、PDF 导入、文档导出、配方和「电商改图」。「下载」页已移除，页面快捷键顺延。豆包在额度用尽或「豆包工作」缺少生图入口时会改派账号，洗图无法关联时改为逐张发送，并核对原生比例。另适配 Gemini 与即梦的网页变化，Windows 改用系统标题栏。完整说明见 [CHANGELOG.md](../CHANGELOG.md)。
 
 ## 0.2.6
 
@@ -244,15 +248,15 @@ Windows 更新改为先写临时副本再替换，替换失败会重试并保留
 
 | 东西 | 当前版本 | 写在哪 | 作用 |
 |---|---|---|---|
-| 桌面端 | `0.2.6` | 根目录 `mygo.json` 的 `version` 和 `cmd/tulai/version.go` 的 `ProductVersion` | 安装包文件名、系统版本信息和应用内版本。`TestProductVersionMatchesConfig` 检查两处版本是否一致。 |
-| Go 模块 | `v0.2.6` | git 标签，模块路径为 `github.com/xxww0098/tulai` | 推送标签后，该标签即为模块版本。 |
+| 桌面端 | `0.2.7` | 根目录 `mygo.json` 的 `version` 和 `cmd/tulai/version.go` 的 `ProductVersion` | 安装包文件名、系统版本信息和应用内版本。`TestProductVersionMatchesConfig` 检查两处版本是否一致。 |
+| Go 模块 | `v0.2.7` | git 标签，模块路径为 `github.com/xxww0098/tulai` | 推送标签后，该标签即为模块版本。 |
 
 ## 流水线
 
 `.github/workflows/ci.yml`：
 
-- 指纹核心模块 `github.com/xxww0098/realbrowser/fingerprintkernel` 通过标准 Go Modules（`go.mod` / `go.sum`）与 `actions/setup-go` 直接拉取和缓存，不再单独检出 `realbrowser` 仓库、使用 `go work` 或配置额外令牌/变量；升级指纹核心版本时在本地运行 `go get github.com/xxww0098/realbrowser/fingerprintkernel` 并提交 `go.mod` / `go.sum`。内核单测在 RealBrowser 运行，图来 CI 验证项目集成与打包。
-- pull request 和 `main`：在 Linux 运行 `go test ./... -short -race -timeout 20m`、`go vet ./...`、`go build ./cmd/...`，校验 `go tool mygo generate` 无绑定漂移（`git diff --exit-code frontend/src/mygo.ts`）以及 `bun run --cwd frontend typecheck` / `bun run --cwd frontend test` / `bun run --cwd frontend build`，运行指纹策略测试（`node --test internal/fingerprint/driver/*.test.mjs`）、内置脚本测试与发布脚本测试（`bash scripts/check-release-ci.test.sh` 等）；在 Windows 原生测试浏览器、运行环境、下载与更新器；另跑 Fingerprint 集成测试，并打出 Windows 安装包。浏览器基础测试与策略测试分开并行；`main` 测试 Windows 浏览器，pull request 额外测试 macOS Apple Silicon。产物在 Actions 的 artifacts 里保留 14 天。
+- 指纹模块和私有驱动随仓库构建。根模块的 `./...` 不包含独立子模块，需另跑 `go -C fingerprint vet ./...` 和 `go -C fingerprint test -short -race ./...`。升级首次安装的浏览器版本时，同步更新 `fingerprint/kernel/release.go` 中各平台的归档文件名与 SHA-256。CI 用 `TULAI_FINGERPRINT_TEST_DATA` 隔离并缓存运行环境，冒烟和集成测试共用该目录。Windows x64 的运行环境包仅含 Node、Playwright 与所需的启动文件。
+- pull request 和 `main`：在 Linux 运行 `go test ./... -short -race -timeout 20m`、`go vet ./...`、`go build ./cmd/...`，校验 `go tool mygo generate` 无绑定漂移（`git diff --exit-code frontend/src/mygo.ts`）以及 `bun run --cwd frontend typecheck` / `bun run --cwd frontend test` / `bun run --cwd frontend build`，运行指纹策略测试（`node --test fingerprint/kernel/driver/*.test.mjs`）、内置脚本测试与发布脚本测试（`bash scripts/check-release-ci.test.sh` 等）；在 Windows 原生测试浏览器、运行环境、下载与更新器；另跑 Fingerprint 集成测试，并打出 Windows 安装包。浏览器基础测试与策略测试分开并行；`main` 测试 Windows 浏览器，pull request 额外测试 macOS Apple Silicon。产物在 Actions 的 artifacts 里保留 14 天。
 - 标签 `v*` 经由 `scripts/check-release-ci.sh` 校验：必须匹配 `mygo.json` 的版本，且标签指向的提交必须有通过的 `main` CI。标签流水线重新打包并上传 Windows 安装器、便携版和 `SHA256SUMS`。
 
 Windows 安装器在 Ubuntu 上用 NSIS 交叉制作，同时提供 amd64 和 arm64。构建前会通过 Bun 编译 `frontend/`（React 19 + Vite 6 + Tailwind CSS v4 + TypeScript 5）并以 `-overlay` 嵌入二进制，构建使用 `CGO_ENABLED=0 GOFLAGS="-tags=tulai_fingerprint_bundle" go tool mygo build -platform windows/amd64,windows/arm64`，随后由 `scripts/collect-dist.sh windows` 将 `build/windows-<arch>/tulai-setup-<ver>-<arch>.exe` 与 `tulai.exe` 收集为发布附件。本地 Windows x64 构建可运行 `build-windows.cmd`；macOS 和 Linux 用户可自行运行 `./build.sh` 构建源码或使用历史发布包。
@@ -278,8 +282,8 @@ git push origin vX.Y.Z
 
 | 系统 | 文件 | 怎么用 |
 |---|---|---|
-| Windows 安装器 | `tulai.Setup.0.2.6.amd64.exe`、`tulai.Setup.0.2.6.arm64.exe` | 选择与系统架构相符的文件，安装到当前用户目录。 |
-| Windows 便携版 | `tulai-0.2.6-windows-amd64.exe`、`tulai-0.2.6-windows-arm64.exe` | 选择与系统架构相符的文件，直接运行。 |
+| Windows 安装器 | `tulai.Setup.0.2.7.amd64.exe`、`tulai.Setup.0.2.7.arm64.exe` | 选择与系统架构相符的文件，安装到当前用户目录。 |
+| Windows 便携版 | `tulai-0.2.7-windows-amd64.exe`、`tulai-0.2.7-windows-arm64.exe` | 选择与系统架构相符的文件，直接运行。 |
 
 `SHA256SUMS` 覆盖上表所有附件，格式是 `sha256sum` 的两空格文本行，Windows 安装器使用上传前带空格的原名。Actions artifact 另有 `SHA256SUMS.txt`。
 

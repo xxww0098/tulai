@@ -36,7 +36,7 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
   const hasChrome = Boolean(leftIcon || rightSlot || masked);
 
   const inputClasses = cn(
-    "w-full min-w-0 bg-field text-ink placeholder:text-subtle",
+    "tnum w-full min-w-0 bg-field text-ink placeholder:text-subtle",
     "border border-strong rounded-[10px] transition-[border-color,box-shadow,background-color] duration-150",
     "hover:border-[var(--text-subtle)] focus:border-accent focus:outline-none focus:ring-2 focus:ring-[var(--focus-ring)]",
     "disabled:cursor-not-allowed disabled:opacity-50",
@@ -75,7 +75,6 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
       {masked ? (
         <button
           type="button"
-          tabIndex={-1}
           disabled={disabled}
           aria-label={revealed ? "隐藏内容" : "显示内容"}
           onClick={() => setRevealed((v) => !v)}

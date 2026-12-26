@@ -45,7 +45,7 @@ export function ImageEditRecipeDialog({
       onOpenChange={(next) => {
         if (!next) onClose();
       }}
-      title="保存与套用精修配方"
+      title="存为配方"
       width={500}
     >
       <div className="flex w-full min-w-0 flex-col gap-3">
@@ -53,7 +53,7 @@ export function ImageEditRecipeDialog({
           <Input
             size="small"
             aria-label="新配方名称"
-            placeholder="输入新配方名称..."
+            placeholder="输入新配方名称"
             value={recipeName}
             onChange={(e) => setRecipeName(e.target.value)}
             onKeyDown={(e) => {
@@ -70,27 +70,19 @@ export function ImageEditRecipeDialog({
           />
         </div>
 
-        {recipeErr ? (
-          <div className="text-xs text-status-danger">{recipeErr}</div>
-        ) : null}
+        {recipeErr ? <div className="text-xs text-status-danger">{recipeErr}</div> : null}
 
         {recipes.length === 0 ? (
           <EmptyNotice
-            icon="save"
-            title="暂无精修配方"
+            title="暂无配方"
             subtitle="配置好裁剪、调色或格式参数后，输入名称即可保存为可复用配方"
             className="py-5"
           />
         ) : (
           <div className="flex max-h-[280px] flex-col gap-1.5 overflow-y-auto pr-0.5">
             {recipes.map((recipe) => (
-              <InsetPillRow
-                key={recipe.index}
-                className="flex-row items-center justify-between gap-2 py-2"
-              >
-                <span className="min-w-0 flex-1 truncate text-xs font-medium text-ink">
-                  {recipe.name}
-                </span>
+              <InsetPillRow key={recipe.index} className="flex-row items-center justify-between gap-2 py-2">
+                <span className="min-w-0 flex-1 truncate text-xs font-medium text-ink">{recipe.name}</span>
                 <div className="flex shrink-0 items-center gap-1">
                   <Button
                     text="套用"
@@ -120,6 +112,7 @@ export interface ImageEditResultDialogProps {
   failCount: number;
   outDir?: string;
   failedFiles: EditFileDTO[];
+  remaining?: number;
   running?: boolean;
   onClose: () => void;
   onRetryFailed: () => void;
@@ -131,6 +124,7 @@ export function ImageEditResultDialog({
   open,
   okCount,
   failCount,
+  remaining = 0,
   outDir,
   failedFiles,
   running = false,
@@ -148,18 +142,19 @@ export function ImageEditResultDialog({
       onOpenChange={(next) => {
         if (!next) onClose();
       }}
-      title="批量导出完成"
-      description={`成功 ${okCount} 张 · 失败 ${failCount} 张`}
+      title={remaining > 0 ? "批处理已停止" : "批处理结果"}
+      description={
+        <span className="tnum flex flex-wrap gap-x-3">
+          <span>成功 {okCount} 张</span>
+          {failCount > 0 && <span className="text-status-danger">失败 {failCount} 张</span>}
+          {remaining > 0 && <span>未处理 {remaining} 张</span>}
+        </span>
+      }
       width={500}
       footer={
         <>
           {failCount > 0 && onPickFailed ? (
-            <Button
-              text="选中失败图片"
-              size="small"
-              variant="outline"
-              onClick={onPickFailed}
-            />
+            <Button text="选中失败图片" size="small" variant="outline" onClick={onPickFailed} />
           ) : null}
           {failCount > 0 ? (
             <Button
@@ -170,18 +165,8 @@ export function ImageEditResultDialog({
               onClick={onRetryFailed}
             />
           ) : null}
-          <Button
-            text="打开输出目录"
-            size="small"
-            variant="outline"
-            onClick={onOpenOutDir}
-          />
-          <Button
-            text="完成"
-            size="small"
-            variant="primary"
-            onClick={onClose}
-          />
+          <Button text="打开输出目录" size="small" variant="outline" onClick={onOpenOutDir} />
+          <Button text="完成" size="small" variant="primary" onClick={onClose} />
         </>
       }
     >
@@ -189,9 +174,7 @@ export function ImageEditResultDialog({
         <div className="grid grid-cols-2 gap-2.5">
           <InsetPillRow className="gap-0.5 py-2.5">
             <span className="text-[11px] text-muted">导出成功</span>
-            <span className="tnum text-lg font-semibold text-status-ok">
-              {okCount}
-            </span>
+            <span className="tnum text-lg font-semibold text-status-ok">{okCount}</span>
           </InsetPillRow>
           <InsetPillRow className="gap-0.5 py-2.5">
             <span className="text-[11px] text-muted">导出失败</span>
@@ -234,9 +217,7 @@ export function ImageEditResultDialog({
                   className="flex items-start justify-between gap-2 rounded-[8px] border border-divider bg-card px-2.5 py-1.5 text-[11px]"
                 >
                   <div className="flex min-w-0 items-center gap-1.5">
-                    <span className="tnum shrink-0 text-[10px] text-subtle">
-                      {`#${f.index + 1}`}
-                    </span>
+                    <span className="tnum shrink-0 text-[10px] text-subtle">{`#${f.index + 1}`}</span>
                     <Tooltip content={f.path || f.name} side="top">
                       <span
                         tabIndex={0}

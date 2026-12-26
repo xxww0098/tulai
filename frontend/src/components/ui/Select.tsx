@@ -61,7 +61,7 @@ export function Select({
         data-testid={testId}
         aria-label={ariaLabel}
         className={cn(
-          "inline-flex w-full min-w-0 items-center justify-between gap-1.5 rounded-[10px] border border-strong bg-field text-ink",
+          "tnum inline-flex w-full min-w-0 items-center justify-between [&>span:first-child]:truncate gap-1.5 rounded-[10px] border border-strong bg-field text-ink",
           "transition-[border-color,box-shadow,background-color] duration-150 cursor-pointer select-none",
           "hover:border-[var(--text-subtle)] focus:border-accent focus:outline-none focus:ring-2 focus:ring-[var(--focus-ring)]",
           "disabled:cursor-not-allowed disabled:opacity-50",
@@ -81,7 +81,7 @@ export function Select({
           position="popper"
           sideOffset={4}
           className={cn(
-            "z-[60] max-h-[280px] min-w-[var(--radix-select-trigger-width)] overflow-hidden rounded-[12px] border border-hairline bg-card p-1 text-ink float-shadow",
+            "z-[60] max-h-[min(280px,var(--radix-select-content-available-height))] max-w-[calc(100vw-24px)] min-w-[var(--radix-select-trigger-width)] overflow-hidden rounded-[12px] border border-hairline bg-card p-1 text-ink float-shadow",
             "animate-tulai-scale-in",
             contentClassName,
           )}
@@ -95,7 +95,6 @@ export function Select({
                 className={cn(
                   "relative flex w-full cursor-pointer items-center justify-between gap-2 rounded-[8px] py-1.5 pl-2.5 pr-7 text-xs text-ink outline-none select-none",
                   "data-[highlighted]:bg-accent-soft data-[highlighted]:text-accent",
-                  "data-[state=checked]:font-semibold",
                   "data-[disabled]:pointer-events-none data-[disabled]:opacity-40",
                 )}
               >

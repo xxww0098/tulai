@@ -98,7 +98,7 @@ function appendTooltipExtraLines(lines: string[], extra?: AccountTooltipExtra): 
   if (!extra) return;
   if (typeof extra.todayCount === "number") {
     if (typeof extra.successToday === "number") {
-      lines.push(`今日出图：已派发 ${extra.todayCount} 次 · 成功 ${extra.successToday} 次`);
+      lines.push(`今日出图：已派发 ${extra.todayCount} 次，成功 ${extra.successToday} 次`);
     } else {
       lines.push(`今日派发：${extra.todayCount} 次`);
     }
@@ -155,10 +155,10 @@ export function formatDoubaoPrimary(item: AccountQuotaLike): string {
   const remain = item.creditsRemain ?? -1;
   const total = item.creditsTotal ?? 0;
   if (remain >= 0 && total > 0) {
-    return remain === 0 ? `0 / ${total} 额度 · 已耗尽` : `余 ${remain} / ${total} 额度`;
+    return remain === 0 ? `0 / ${total} 额度 已耗尽` : `余 ${remain} / ${total} 额度`;
   }
   if (remain >= 0) {
-    return remain === 0 ? "0 额度 · 已耗尽" : `余 ${remain} 额度`;
+    return remain === 0 ? "0 额度 已耗尽" : `余 ${remain} 额度`;
   }
   const usagePercent = item.usagePercent ?? -1;
   if (usagePercent > 0) {
@@ -178,7 +178,7 @@ export function formatDoubaoCompactPill(item: AccountQuotaLike): string {
   return "正常";
 }
 
-export function formatDoubaoMetaLine(item: AccountQuotaLike, todayCount?: number): string {
+function getDoubaoDetails(item: AccountQuotaLike, todayCount?: number): string[] {
   const parts: string[] = [];
   if (item.creditsSynced) {
     const remain = item.creditsRemain ?? -1;
@@ -212,7 +212,7 @@ export function formatDoubaoMetaLine(item: AccountQuotaLike, todayCount?: number
       parts.push(`今日 ${todayCount} 次`);
     }
   }
-  return parts.join(" · ");
+  return parts;
 }
 
 export function buildDoubaoStatusTooltip(
@@ -338,15 +338,15 @@ export function formatGeminiQuotaPrimary(item: AccountQuotaLike): string {
   const remain = item.creditsRemain ?? -1;
   const total = item.creditsTotal ?? 0;
   if (isGeminiPercentQuota(item) && remain >= 0) {
-    return remain === 0 ? "剩余 0% · 已耗尽" : `余 ${remain}%`;
+    return remain === 0 ? "剩余 0% 已耗尽" : `余 ${remain}%`;
   }
   if (item.creditsCycle === "ai_credits" && remain >= 0) {
-    return remain === 0 ? "0 AI积分 · 已耗尽" : `余 ${remain} AI积分`;
+    return remain === 0 ? "0 AI积分 已耗尽" : `余 ${remain} AI积分`;
   }
   if (remain >= 0 && total > 0) {
-    return remain === 0 ? `0 / ${total} · 已耗尽` : `余 ${remain} / ${total}`;
+    return remain === 0 ? `0 / ${total} 已耗尽` : `余 ${remain} / ${total}`;
   }
-  return item.memberLabel ? `${item.memberLabel} · 已同步` : "已同步状态";
+  return item.memberLabel ? `${item.memberLabel} 已同步` : "已同步状态";
 }
 
 export function formatGeminiCompactPillQuota(item: AccountQuotaLike): string {
@@ -368,7 +368,7 @@ export function formatGeminiCompactPillQuota(item: AccountQuotaLike): string {
   return "";
 }
 
-export function formatGeminiMetaLine(item: AccountQuotaLike, todayCount?: number): string {
+function getGeminiDetails(item: AccountQuotaLike, todayCount?: number): string[] {
   const parts: string[] = [];
   if (item.creditsSynced) {
     if (item.creditsCycleLabel) {
@@ -389,7 +389,7 @@ export function formatGeminiMetaLine(item: AccountQuotaLike, todayCount?: number
       parts.push(`今日 ${todayCount} 次`);
     }
   }
-  return parts.join(" · ");
+  return parts;
 }
 
 export function buildGeminiStatusTooltip(
@@ -563,10 +563,10 @@ export function formatQwenCreditsPrimary(item: AccountQuotaLike): string {
   const remain = item.creditsRemain ?? -1;
   const total = item.creditsTotal ?? 0;
   if (remain >= 0 && total > 0) {
-    return remain === 0 ? `0 / ${total} 积分 · 已耗尽` : `余 ${remain} / ${total} 积分`;
+    return remain === 0 ? `0 / ${total} 积分 已耗尽` : `余 ${remain} / ${total} 积分`;
   }
   if (remain >= 0) {
-    return remain === 0 ? "0 积分 · 已耗尽" : `余 ${remain} 积分`;
+    return remain === 0 ? "0 积分 已耗尽" : `余 ${remain} 积分`;
   }
   return "积分未同步";
 }
@@ -578,7 +578,7 @@ export function formatQwenCompactPillCredits(item: AccountQuotaLike): string {
   return `${remain}分`;
 }
 
-export function formatQwenMetaLine(item: AccountQuotaLike, todayCount?: number): string {
+function getQwenDetails(item: AccountQuotaLike, todayCount?: number): string[] {
   const parts: string[] = [];
   if (item.creditsSynced) {
     if (item.creditsResetLabel) {
@@ -605,7 +605,7 @@ export function formatQwenMetaLine(item: AccountQuotaLike, todayCount?: number):
       parts.push(`今日 ${todayCount} 次`);
     }
   }
-  return parts.join(" · ");
+  return parts;
 }
 
 export function buildQwenStatusTooltip(
@@ -630,7 +630,7 @@ export function buildQwenStatusTooltip(
       lines.push(`周期：${item.creditsCycleLabel}`);
     }
     if (item.memberLabel) {
-      lines.push(`套餐：${item.memberLabel}${item.watermarkFree ? " · 支持去水印" : " · 默认带水印"}`);
+      lines.push(`套餐：${item.memberLabel}${item.watermarkFree ? "，支持去水印" : "，默认带水印"}`);
     }
     if (item.concurrencyLimit !== undefined && item.concurrencyLimit < 0) {
       lines.push("并发上限：会员不限并发");
@@ -694,13 +694,13 @@ export function formatJimengCreditsPrimary(item: AccountQuotaLike): string {
   const total = item.creditsTotal ?? 0;
   const est = jimengAffordableImages(item);
   if (remain >= 0 && total > 0) {
-    if (remain === 0) return `0 / ${total} 积分 · 已耗尽`;
-    if (est === 0) return `余 ${remain} / ${total} 积分 · 不足1张`;
+    if (remain === 0) return `0 / ${total} 积分 已耗尽`;
+    if (est === 0) return `余 ${remain} / ${total} 积分 不足1张`;
     return `余 ${remain} / ${total} 积分`;
   }
   if (remain >= 0) {
-    if (remain === 0) return "0 积分 · 已耗尽";
-    if (est === 0) return `余 ${remain} 积分 · 不足1张`;
+    if (remain === 0) return "0 积分 已耗尽";
+    if (est === 0) return `余 ${remain} 积分 不足1张`;
     return `余 ${remain} 积分`;
   }
   return "积分未同步";
@@ -713,7 +713,7 @@ export function formatJimengCompactPillCredits(item: AccountQuotaLike): string {
   return `${remain}分`;
 }
 
-export function formatJimengMetaLine(item: AccountQuotaLike, todayCount?: number): string {
+function getJimengDetails(item: AccountQuotaLike, todayCount?: number): string[] {
   const parts: string[] = [];
   if (item.creditsSynced) {
     if (item.creditsResetLabel) {
@@ -733,13 +733,13 @@ export function formatJimengMetaLine(item: AccountQuotaLike, todayCount?: number
       parts.push(`今日 ${todayCount} 次`);
     }
   } else {
-    parts.push("Seedream 4.7 · 单批≤6张");
+    parts.push("Seedream 4.7", "单批≤6张");
     parts.push("1分/张");
     if (typeof todayCount === "number" && todayCount > 0) {
       parts.push(`今日 ${todayCount} 次`);
     }
   }
-  return parts.join(" · ");
+  return parts;
 }
 
 export function buildJimengStatusTooltip(
@@ -767,18 +767,18 @@ export function buildJimengStatusTooltip(
       lines.push(`会员套餐：${item.memberLabel}`);
     }
     if (est !== null && est <= 0) {
-      lines.push(`默认模型：Seedream 4.7 · 当前剩余积分不足 1 张（单批上限 ${JIMENG_MAX_BATCH_IMAGES} 张，积分不足时按可生图张数自动缩减）`);
+      lines.push(`默认模型：Seedream 4.7，当前剩余积分不足 1 张（单批上限 ${JIMENG_MAX_BATCH_IMAGES} 张，积分不足时按可生图张数自动缩减）`);
     } else if (est !== null && est < JIMENG_MAX_BATCH_IMAGES) {
-      lines.push(`默认模型：Seedream 4.7 · 当前单批最多导入 ${est} 张（受剩余积分限制，满额最多 ${JIMENG_MAX_BATCH_IMAGES} 张；比例与分辨率按工作台设置）`);
+      lines.push(`默认模型：Seedream 4.7，当前单批最多导入 ${est} 张（受剩余积分限制，满额最多 ${JIMENG_MAX_BATCH_IMAGES} 张；比例与分辨率按工作台设置）`);
     } else {
-      lines.push(`默认模型：Seedream 4.7 · 单批最多导入 ${JIMENG_MAX_BATCH_IMAGES} 张（积分不足时按剩余可生图张数自动缩减；比例与分辨率按工作台设置）`);
+      lines.push(`默认模型：Seedream 4.7，单批最多导入 ${JIMENG_MAX_BATCH_IMAGES} 张（积分不足时按剩余可生图张数自动缩减；比例与分辨率按工作台设置）`);
     }
     if (item.creditsSyncedLabel) {
       lines.push(`状态同步：${item.creditsSyncedLabel}`);
     }
   } else {
     lines.push("即梦积分尚未同步，点击「同步」或完成一次出图后自动读取");
-    lines.push(`默认模型：图片生成 · Seedream 4.7 · 单批最多导入 ${JIMENG_MAX_BATCH_IMAGES} 张（积分不足时按剩余可生图张数自动缩减；比例与分辨率按工作台设置）`);
+    lines.push(`默认模型：图片生成，Seedream 4.7，单批最多导入 ${JIMENG_MAX_BATCH_IMAGES} 张（积分不足时按剩余可生图张数自动缩减；比例与分辨率按工作台设置）`);
   }
   appendTooltipExtraLines(lines, extra);
   return lines.join("\n");
@@ -790,4 +790,52 @@ export function summarizeJimengPool(items: AccountQuotaLike[]): CreditPoolSummar
     isVip: (item) => isPaidMemberTier(item.memberTier),
     isExhausted: (item, remain) => remain === 0 || jimengAffordableImages(item) === 0,
   });
+}
+
+// Shared by the account table, workbench rows and collapsed account list.
+const QUOTA_FORMATS = {
+  doubao: {
+    kind: "doubao",
+    primary: formatDoubaoPrimary,
+    compact: formatDoubaoCompactPill,
+    details: getDoubaoDetails,
+    tone: doubaoStatusTone,
+    progress: doubaoProgressTone,
+    tooltip: buildDoubaoStatusTooltip,
+  },
+  qwen: {
+    kind: "qwen",
+    primary: formatQwenCreditsPrimary,
+    compact: formatQwenCompactPillCredits,
+    details: getQwenDetails,
+    tone: qwenCreditTone,
+    progress: qwenProgressTone,
+    tooltip: buildQwenStatusTooltip,
+  },
+  gemini: {
+    kind: "gemini",
+    primary: formatGeminiQuotaPrimary,
+    compact: formatGeminiCompactPillQuota,
+    details: getGeminiDetails,
+    tone: geminiQuotaTone,
+    progress: geminiProgressTone,
+    tooltip: buildGeminiStatusTooltip,
+  },
+  jimeng: {
+    kind: "jimeng",
+    primary: formatJimengCreditsPrimary,
+    compact: formatJimengCompactPillCredits,
+    details: getJimengDetails,
+    tone: jimengCreditTone,
+    progress: jimengProgressTone,
+    tooltip: buildJimengStatusTooltip,
+  },
+} as const;
+
+export function quotaFormatFor(item: Pick<AccountQuotaLike, "platform">) {
+  if (isDoubaoAccount(item)) return QUOTA_FORMATS.doubao;
+  if (isGeminiAccount(item)) return QUOTA_FORMATS.gemini;
+  if (isJimengAccount(item)) return QUOTA_FORMATS.jimeng;
+  if (isQwenAccount(item)) return QUOTA_FORMATS.qwen;
+  return null;
 }

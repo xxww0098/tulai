@@ -115,12 +115,12 @@ func TestMCPClaimWaitsForWorkbenchAndRestoresRunState(t *testing.T) {
 	req := mcpserver.Request{Provider: "豆包", Prompt: "x", Count: 1}
 
 	a.running, a.runPage = true, pageWash
-	if claim := a.claimMCPRun(ctx, req); claim.ok || claim.err != nil {
+	if claim := a.claimGeneration(ctx, req, mcpOutputDir); claim.ok || claim.err != nil {
 		t.Fatalf("claim during workbench run = %+v", claim)
 	}
 
 	a.running, a.runPage, a.useRunView = false, pageWash, true
-	claim := a.claimMCPRun(ctx, req)
+	claim := a.claimGeneration(ctx, req, mcpOutputDir)
 	if !claim.ok || claim.err != nil {
 		t.Fatalf("idle claim = %+v", claim)
 	}
@@ -148,7 +148,7 @@ func TestMCPClaimWaitsForWorkbenchAndRestoresRunState(t *testing.T) {
 
 	canceled, cancel := context.WithCancel(ctx)
 	cancel()
-	if claim := a.claimMCPRun(canceled, req); claim.ok || claim.err == nil {
+	if claim := a.claimGeneration(canceled, req, mcpOutputDir); claim.ok || claim.err == nil {
 		t.Fatalf("canceled claim = %+v", claim)
 	}
 }

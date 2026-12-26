@@ -10,7 +10,9 @@ import (
 	"image/draw"
 	"image/png"
 	"math"
+	"runtime"
 	"sync"
+	"sync/atomic"
 )
 
 //go:embed watermarks
@@ -36,7 +38,33 @@ var (
 	watermarkTplOnce sync.Once
 	watermarkTplMap  map[string]image.Image
 	watermarkTplErr  error
+	watermarkHPCache sync.Map // key: tplHPKey -> cachedTemplateHP
 )
+
+type tplHPKey struct {
+	tpl    image.Image
+	tw, th int
+}
+
+type cachedTemplateHP struct {
+	hp    []float64
+	total float64
+}
+
+func getTemplateHP(template image.Image, tw, th int) ([]float64, float64) {
+	key := tplHPKey{tpl: template, tw: tw, th: th}
+	if v, ok := watermarkHPCache.Load(key); ok {
+		c := v.(cachedTemplateHP)
+		return c.hp, c.total
+	}
+	tp := watermarkHighPass(resize(template, tw, th))
+	total := 0.0
+	for _, v := range tp {
+		total += v * v
+	}
+	watermarkHPCache.Store(key, cachedTemplateHP{hp: tp, total: total})
+	return tp, total
+}
 
 func loadWatermarkTemplate(file string) (image.Image, error) {
 	watermarkTplOnce.Do(func() {
@@ -76,6 +104,92 @@ func RemoveWatermark(ctx context.Context, src image.Image, platform string) (ima
 // RemoveWashWatermark includes the calibrated domestic and international Qwen editor marks.
 func RemoveWashWatermark(ctx context.Context, src image.Image, platform string) (image.Image, bool, error) {
 	return removeWatermark(ctx, src, platform, true)
+}
+
+func cloneToNRGBA(src image.Image) *image.NRGBA {
+	b := src.Bounds()
+	dst := image.NewNRGBA(b)
+	w, h := b.Dx(), b.Dy()
+	switch s := src.(type) {
+	case *image.NRGBA:
+		if s.Stride == dst.Stride && s.Rect == b {
+			copy(dst.Pix, s.Pix)
+			return dst
+		}
+		rowBytes := w * 4
+		for y := 0; y < h; y++ {
+			sOff := (y+b.Min.Y-s.Rect.Min.Y)*s.Stride + (b.Min.X-s.Rect.Min.X)*4
+			dOff := y * dst.Stride
+			copy(dst.Pix[dOff:dOff+rowBytes], s.Pix[sOff:sOff+rowBytes])
+		}
+		return dst
+	case *image.RGBA:
+		for y := 0; y < h; y++ {
+			sOff := (y+b.Min.Y-s.Rect.Min.Y)*s.Stride + (b.Min.X-s.Rect.Min.X)*4
+			dOff := y * dst.Stride
+			sRow := s.Pix[sOff : sOff+w*4]
+			dRow := dst.Pix[dOff : dOff+w*4]
+			for x := 0; x < w*4; x += 4 {
+				a := sRow[x+3]
+				if a == 255 {
+					dRow[x] = sRow[x]
+					dRow[x+1] = sRow[x+1]
+					dRow[x+2] = sRow[x+2]
+					dRow[x+3] = 255
+				} else if a == 0 {
+					dRow[x] = 0
+					dRow[x+1] = 0
+					dRow[x+2] = 0
+					dRow[x+3] = 0
+				} else {
+					a32 := uint32(a)
+					dRow[x] = uint8(((uint32(sRow[x]) * 0xffff) / a32) >> 8)
+					dRow[x+1] = uint8(((uint32(sRow[x+1]) * 0xffff) / a32) >> 8)
+					dRow[x+2] = uint8(((uint32(sRow[x+2]) * 0xffff) / a32) >> 8)
+					dRow[x+3] = a
+				}
+			}
+		}
+		return dst
+	case *image.YCbCr:
+		for y := b.Min.Y; y < b.Max.Y; y++ {
+			dOff := (y - b.Min.Y) * dst.Stride
+			for x := b.Min.X; x < b.Max.X; x++ {
+				yi := s.YOffset(x, y)
+				ci := s.COffset(x, y)
+				r, g, bl := color.YCbCrToRGB(s.Y[yi], s.Cb[ci], s.Cr[ci])
+				dst.Pix[dOff] = r
+				dst.Pix[dOff+1] = g
+				dst.Pix[dOff+2] = bl
+				dst.Pix[dOff+3] = 255
+				dOff += 4
+			}
+		}
+		return dst
+	default:
+		draw.Draw(dst, b, src, b.Min, draw.Src)
+		return dst
+	}
+}
+
+func cloneToNRGBA64(src image.Image) *image.NRGBA64 {
+	b := src.Bounds()
+	dst := image.NewNRGBA64(b)
+	if s, ok := src.(*image.NRGBA64); ok {
+		if s.Stride == dst.Stride && s.Rect == b {
+			copy(dst.Pix, s.Pix)
+			return dst
+		}
+		rowBytes := b.Dx() * 8
+		for y := 0; y < b.Dy(); y++ {
+			sOff := (y+b.Min.Y-s.Rect.Min.Y)*s.Stride + (b.Min.X-s.Rect.Min.X)*8
+			dOff := y * dst.Stride
+			copy(dst.Pix[dOff:dOff+rowBytes], s.Pix[sOff:sOff+rowBytes])
+		}
+		return dst
+	}
+	draw.Draw(dst, b, src, b.Min, draw.Src)
+	return dst
 }
 
 func removeWatermark(ctx context.Context, src image.Image, platform string, wash bool) (image.Image, bool, error) {
@@ -127,14 +241,12 @@ func removeWatermark(ctx context.Context, src image.Image, platform string, wash
 	destination := func() draw.Image {
 		if is16Bit {
 			if dst16 == nil {
-				dst16 = image.NewNRGBA64(b)
-				draw.Draw(dst16, b, src, b.Min, draw.Src)
+				dst16 = cloneToNRGBA64(src)
 			}
 			return dst16
 		}
 		if dst8 == nil {
-			dst8 = image.NewNRGBA(b)
-			draw.Draw(dst8, b, src, b.Min, draw.Src)
+			dst8 = cloneToNRGBA(src)
 		}
 		return dst8
 	}
@@ -560,26 +672,63 @@ func matchWatermarkWindow(ctx context.Context, hp []float64, roi image.Rectangle
 	best := 0.0
 	var area image.Rectangle
 	scale := float64(min(w, h)) / float64(style.ref)
-	rw := roi.Dx()
-	for _, factor := range factors {
+	rw, rh := roi.Dx(), roi.Dy()
+	useFFT := shift >= 4 && len(factors) >= 3 && rw > 0 && rh > 0 && rw <= 1024 && rh <= 1024
+	var plan *fft2DPlan
+	if useFFT {
+		plan = newFFT2DPlan(hp, rw, rh)
+		defer plan.release()
+	}
+	type factorRes struct {
+		area image.Rectangle
+		best float64
+		err  error
+	}
+	evalOne := func(factor float64, sc *fft2DScratch) factorRes {
 		tw := max(3, int(math.Round(float64(template.Bounds().Dx())*scale*factor)))
 		th := max(3, int(math.Round(float64(template.Bounds().Dy())*scale*factor)))
-		tp := watermarkHighPass(resize(template, tw, th))
-		total := 0.0
-		for _, v := range tp {
-			total += v * v
-		}
+		tp, total := getTemplateHP(template, tw, th)
 		if total < 0.001 {
-			continue
+			return factorRes{}
 		}
 		x := int(math.Round(float64(style.x) * scale))
 		y := int(math.Round(float64(style.y) * scale))
 		if !style.topLeft {
 			x, y = w-x-tw, h-y-th
 		}
+		var res factorRes
+		if plan != nil && tw <= rw && th <= rh {
+			if err := ctx.Err(); err != nil {
+				return factorRes{err: err}
+			}
+			corr := plan.correlate(sc, tp, tw, th)
+			fw := plan.fw
+			for dy := -shift; dy <= shift; dy++ {
+				for dx := -shift; dx <= shift; dx++ {
+					x0, y0 := x+dx, y+dy
+					if x0 < 1 || y0 < 1 || x0+tw >= w || y0+th >= h {
+						continue
+					}
+					if x0 < roi.Min.X || y0 < roi.Min.Y || x0+tw > roi.Max.X || y0+th > roi.Max.Y {
+						continue
+					}
+					rx0, ry0 := x0-roi.Min.X, y0-roi.Min.Y
+					yy := plan.windowEnergy(rx0, ry0, tw, th)
+					if yy <= 0 {
+						continue
+					}
+					xy := corr[(ry0+th-1)*fw+(rx0+tw-1)]
+					score := math.Abs(xy) / math.Sqrt(total*yy)
+					if score > res.best {
+						res.best, res.area = score, image.Rect(x0, y0, x0+tw, y0+th)
+					}
+				}
+			}
+			return res
+		}
 		for dy := -shift; dy <= shift; dy++ {
 			if err := ctx.Err(); err != nil {
-				return area, best, err
+				return factorRes{err: err}
 			}
 			for dx := -shift; dx <= shift; dx++ {
 				x0, y0 := x+dx, y+dy
@@ -604,10 +753,55 @@ func matchWatermarkWindow(ctx context.Context, hp []float64, roi image.Rectangle
 					continue
 				}
 				score := math.Abs(xy) / math.Sqrt(total*yy)
-				if score > best {
-					best, area = score, image.Rect(x0, y0, x0+tw, y0+th)
+				if score > res.best {
+					res.best, res.area = score, image.Rect(x0, y0, x0+tw, y0+th)
 				}
 			}
+		}
+		return res
+	}
+	if plan != nil && len(factors) >= 4 && len(factors)*plan.fw*plan.fh >= 262144 {
+		results := make([]factorRes, len(factors))
+		workers := min(runtime.NumCPU(), 4, (len(factors)+1)/2)
+		var next atomic.Int32
+		n := plan.fw * plan.fh
+		var wg sync.WaitGroup
+		for range workers {
+			wg.Go(func() {
+				sc := acquireFFT2DScratch(n)
+				defer releaseFFT2DScratch(sc)
+				for {
+					i := int(next.Add(1) - 1)
+					if i >= len(factors) {
+						return
+					}
+					results[i] = evalOne(factors[i], sc)
+				}
+			})
+		}
+		wg.Wait()
+		for _, r := range results {
+			if r.err != nil {
+				return area, best, r.err
+			}
+			if r.best > best {
+				best, area = r.best, r.area
+			}
+		}
+		return area, best, nil
+	}
+	var sc *fft2DScratch
+	if plan != nil {
+		sc = acquireFFT2DScratch(plan.fw * plan.fh)
+		defer releaseFFT2DScratch(sc)
+	}
+	for _, factor := range factors {
+		r := evalOne(factor, sc)
+		if r.err != nil {
+			return area, best, r.err
+		}
+		if r.best > best {
+			best, area = r.best, r.area
 		}
 	}
 	return area, best, nil
@@ -682,53 +876,47 @@ func matchJimengTopLeftWatermark(ctx context.Context, src image.Image, w, h int,
 	rw, rh := roi.Dx(), roi.Dy()
 	hp := localNormHighPass(roiGray, rw, rh)
 
-	var bestArea image.Rectangle
-	bestRank := 0.0
-	bestOut := 0.0
-	for _, tw := range widths {
+	type scaleRes struct {
+		area image.Rectangle
+		rank float64
+		out  float64
+		err  error
+	}
+	plan := newFFT2DPlan(hp, rw, rh)
+	defer plan.release()
+	fw := plan.fw
+	results := make([]scaleRes, len(widths))
+	evalScale := func(tw int, sc *fft2DScratch) scaleRes {
 		if err := ctx.Err(); err != nil {
-			return bestArea, bestOut, err
+			return scaleRes{err: err}
 		}
 		th := max(8, int(math.Round(float64(tw)*tplH/tplW)))
 		if tw+2 >= rw || th+2 >= rh {
-			continue
+			return scaleRes{}
 		}
-		tp := watermarkHighPass(resize(template, tw, th))
-		total := 0.0
-		for _, v := range tp {
-			total += v * v
-		}
+		tp, total := getTemplateHP(template, tw, th)
 		if total < 0.001 {
-			continue
+			return scaleRes{}
 		}
 		limX := min(maxOff, rw-tw-2)
 		limY := min(maxOff, rh-th-2)
 		if limX < 1 || limY < 1 {
-			continue
+			return scaleRes{}
 		}
 		ix0 := max(1, int(math.Round(float64(tw)*0.12)))
 		ix1 := min(tw-1, int(math.Round(float64(tw)*0.88)))
 		iy0 := max(1, int(math.Round(float64(th)*0.20)))
 		iy1 := min(th-1, int(math.Round(float64(th)*0.80)))
-		// 全像素（1px 步长）遍历左上角窗口，避免细笔画在 2px 粗步长下恰好落入高通负瓣导致漏检。
+		corr := plan.correlate(sc, tp, tw, th)
+		var res scaleRes
 		for y0 := 1; y0 <= limY; y0++ {
-			if err := ctx.Err(); err != nil {
-				return bestArea, bestOut, err
-			}
+			cRow := (y0 + th - 1) * fw
 			for x0 := 1; x0 <= limX; x0++ {
-				xy, yy := 0.0, 0.0
-				for row := 0; row < th; row++ {
-					tpRow := tp[row*tw : (row+1)*tw]
-					hpRow := hp[(y0+row)*rw+x0 : (y0+row)*rw+x0+tw]
-					for col := 0; col < tw; col++ {
-						a, v := tpRow[col], hpRow[col]
-						xy += a * v
-						yy += v * v
-					}
-				}
+				yy := plan.windowEnergy(x0, y0, tw, th)
 				if yy < 1e-6 {
 					continue
 				}
+				xy := corr[cRow+x0+tw-1]
 				fullS := xy / math.Sqrt(total*yy)
 				absFull := math.Abs(fullS)
 				if absFull < 0.36 {
@@ -739,18 +927,57 @@ func matchJimengTopLeftWatermark(ctx context.Context, src image.Image, w, h int,
 					continue
 				}
 				absInner := math.Abs(innerS)
-				// 同时满足整框与内部字形同极性高相关，避免左上角恰好有空白圆角方框时误判。
 				valid := (absFull >= 0.42 && absInner >= 0.28) || (absFull >= 0.36 && absInner >= 0.40)
 				if !valid {
 					continue
 				}
 				rank := 0.6*absFull + 0.4*absInner
-				if rank > bestRank {
-					bestRank = rank
-					bestOut = math.Max(absFull, absInner)
-					bestArea = image.Rect(x0, y0, x0+tw, y0+th)
+				if rank > res.rank {
+					res.rank = rank
+					res.out = math.Max(absFull, absInner)
+					res.area = image.Rect(x0, y0, x0+tw, y0+th)
 				}
 			}
+		}
+		return res
+	}
+	if len(widths) >= 4 && len(widths)*plan.fw*plan.fh >= 262144 {
+		workers := min(runtime.NumCPU(), 4, (len(widths)+1)/2)
+		var next atomic.Int32
+		n := plan.fw * plan.fh
+		var wg sync.WaitGroup
+		for range workers {
+			wg.Go(func() {
+				sc := acquireFFT2DScratch(n)
+				defer releaseFFT2DScratch(sc)
+				for {
+					i := int(next.Add(1) - 1)
+					if i >= len(widths) {
+						return
+					}
+					results[i] = evalScale(widths[i], sc)
+				}
+			})
+		}
+		wg.Wait()
+	} else {
+		sc := acquireFFT2DScratch(plan.fw * plan.fh)
+		defer releaseFFT2DScratch(sc)
+		for i, tw := range widths {
+			results[i] = evalScale(tw, sc)
+		}
+	}
+	var bestArea image.Rectangle
+	bestRank := 0.0
+	bestOut := 0.0
+	for _, r := range results {
+		if r.err != nil {
+			return bestArea, bestOut, r.err
+		}
+		if r.rank > bestRank {
+			bestRank = r.rank
+			bestOut = r.out
+			bestArea = r.area
 		}
 	}
 	return bestArea, bestOut, nil
@@ -767,39 +994,48 @@ type repairTarget struct {
 
 func newRepairTarget(dst8 *image.NRGBA, dst16 *image.NRGBA64) repairTarget {
 	if dst16 != nil {
+		b := dst16.Bounds()
+		pix := dst16.Pix
+		stride := dst16.Stride
 		return repairTarget{
-			bounds:    dst16.Bounds(),
+			bounds:    b,
 			maxVal:    65535.0,
 			texCap:    18.0 * 257.0,
 			changeTol: 0.02 * 257.0,
 			getRGB: func(x, y int) (float64, float64, float64) {
-				c := dst16.NRGBA64At(x, y)
-				return float64(c.R), float64(c.G), float64(c.B)
+				i := (y-b.Min.Y)*stride + (x-b.Min.X)*8
+				return float64(uint16(pix[i])<<8 | uint16(pix[i+1])),
+					float64(uint16(pix[i+2])<<8 | uint16(pix[i+3])),
+					float64(uint16(pix[i+4])<<8 | uint16(pix[i+5]))
 			},
-			setRGB: func(x, y int, r, g, b float64) {
-				c := dst16.NRGBA64At(x, y)
-				c.R = uint16(math.Round(math.Max(0, math.Min(65535, r))))
-				c.G = uint16(math.Round(math.Max(0, math.Min(65535, g))))
-				c.B = uint16(math.Round(math.Max(0, math.Min(65535, b))))
-				dst16.SetNRGBA64(x, y, c)
+			setRGB: func(x, y int, r, g, bl float64) {
+				i := (y-b.Min.Y)*stride + (x-b.Min.X)*8
+				rv := uint16(math.Round(math.Max(0, math.Min(65535, r))))
+				gv := uint16(math.Round(math.Max(0, math.Min(65535, g))))
+				bv := uint16(math.Round(math.Max(0, math.Min(65535, bl))))
+				pix[i], pix[i+1] = byte(rv>>8), byte(rv)
+				pix[i+2], pix[i+3] = byte(gv>>8), byte(gv)
+				pix[i+4], pix[i+5] = byte(bv>>8), byte(bv)
 			},
 		}
 	}
+	b := dst8.Bounds()
+	pix := dst8.Pix
+	stride := dst8.Stride
 	return repairTarget{
-		bounds:    dst8.Bounds(),
+		bounds:    b,
 		maxVal:    255.0,
 		texCap:    18.0,
 		changeTol: 0.02,
 		getRGB: func(x, y int) (float64, float64, float64) {
-			c := dst8.NRGBAAt(x, y)
-			return float64(c.R), float64(c.G), float64(c.B)
+			i := (y-b.Min.Y)*stride + (x-b.Min.X)*4
+			return float64(pix[i]), float64(pix[i+1]), float64(pix[i+2])
 		},
-		setRGB: func(x, y int, r, g, b float64) {
-			c := dst8.NRGBAAt(x, y)
-			c.R = uint8(math.Round(math.Max(0, math.Min(255, r))))
-			c.G = uint8(math.Round(math.Max(0, math.Min(255, g))))
-			c.B = uint8(math.Round(math.Max(0, math.Min(255, b))))
-			dst8.SetNRGBA(x, y, c)
+		setRGB: func(x, y int, r, g, bl float64) {
+			i := (y-b.Min.Y)*stride + (x-b.Min.X)*4
+			pix[i] = uint8(math.Round(math.Max(0, math.Min(255, r))))
+			pix[i+1] = uint8(math.Round(math.Max(0, math.Min(255, g))))
+			pix[i+2] = uint8(math.Round(math.Max(0, math.Min(255, bl))))
 		},
 	}
 }
@@ -831,7 +1067,7 @@ func resizeGrayBuffer(src []float64, sw, sh, dw, dh int) []float64 {
 	return out
 }
 
-func bestCorrInWindow(ctx context.Context, hp []float64, roi image.Rectangle, tp []float64, tw, th, hpRad, baseX, baseY, shiftX, shiftY, step int) (bestScore float64, bestDX, bestDY int, ok bool, err error) {
+func bestCorrInWindow(ctx context.Context, hp, yyInt []float64, roi image.Rectangle, tp []float64, tw, th, hpRad, baseX, baseY, shiftX, shiftY, step int) (bestScore float64, bestDX, bestDY int, ok bool, err error) {
 	thp := highPassWithRad(tp, tw, th, hpRad)
 	tt := 0.0
 	for _, v := range thp {
@@ -857,18 +1093,36 @@ func bestCorrInWindow(ctx context.Context, hp []float64, roi image.Rectangle, tp
 				continue
 			}
 			rx0 := x0 - roi.Min.X
-			xy, yy := 0.0, 0.0
-			for row := 0; row < th; row++ {
-				tpRow := thp[row*tw : (row+1)*tw]
-				hpRow := hp[(ry0+row)*rw+rx0 : (ry0+row)*rw+rx0+tw]
-				for col := 0; col < tw; col++ {
-					a, v := tpRow[col], hpRow[col]
-					xy += a * v
-					yy += v * v
+			var xy, yy float64
+			if yyInt != nil {
+				yy = windowEnergyIntegral(yyInt, rw, rx0, ry0, tw, th)
+				if yy < 1e-6 {
+					continue
 				}
-			}
-			if yy < 1e-6 {
-				continue
+				for row := 0; row < th; row++ {
+					tpRow := thp[row*tw : (row+1)*tw]
+					hpRow := hp[(ry0+row)*rw+rx0 : (ry0+row)*rw+rx0+tw]
+					col := 0
+					for ; col+3 < tw; col += 4 {
+						xy += tpRow[col]*hpRow[col] + tpRow[col+1]*hpRow[col+1] + tpRow[col+2]*hpRow[col+2] + tpRow[col+3]*hpRow[col+3]
+					}
+					for ; col < tw; col++ {
+						xy += tpRow[col] * hpRow[col]
+					}
+				}
+			} else {
+				for row := 0; row < th; row++ {
+					tpRow := thp[row*tw : (row+1)*tw]
+					hpRow := hp[(ry0+row)*rw+rx0 : (ry0+row)*rw+rx0+tw]
+					for col := 0; col < tw; col++ {
+						a, v := tpRow[col], hpRow[col]
+						xy += a * v
+						yy += v * v
+					}
+				}
+				if yy < 1e-6 {
+					continue
+				}
 			}
 			s := xy / math.Sqrt(tt*yy)
 			if !ok || s > bestScore {
@@ -907,6 +1161,7 @@ func refineJimengMatch(ctx context.Context, src image.Image, template image.Imag
 
 	roiGray := extractGrayBuffer(src, roi)
 	rhp := localNormHighPassWithRad(roiGray, rw, rh, hpRad, nmRad)
+	yyInt := buildSquaredIntegral(rhp, rw, rh)
 	tpl0 := extractGrayBuffer(template, template.Bounds())
 
 	bestScore := -1.0
@@ -914,19 +1169,56 @@ func refineJimengMatch(ctx context.Context, src image.Image, template image.Imag
 	haveBest := false
 
 	// 阶段 1：粗步长（2px）联合搜索尺度与位移，吸收非等比或工作缩放取整误差。
+	type stage1Cand struct{ dw, dh int }
+	type stage1Res struct {
+		s      float64
+		dx, dy int
+		dw, dh int
+		ok     bool
+		err    error
+	}
+	cands := make([]stage1Cand, 0, maxDW+1)
 	for dtw := -maxDW; dtw <= maxDW; dtw += 2 {
 		dw := roughW + dtw
 		dh := int(math.Round(float64(dw) * float64(th0) / float64(tw0)))
 		if dw < 20 || dh < 10 || dw >= rw || dh >= rh {
 			continue
 		}
-		rt := resizeGrayBuffer(tpl0, tw0, th0, dw, dh)
-		s, dx, dy, ok, corrErr := bestCorrInWindow(ctx, rhp, roi, rt, dw, dh, hpRad, mapped.Min.X, mapped.Min.Y, shift, shift, 2)
-		if corrErr != nil {
-			return mapped.Intersect(b), image.Point{}, image.Point{}, corrErr
+		cands = append(cands, stage1Cand{dw: dw, dh: dh})
+	}
+	evalStage1 := func(c stage1Cand) stage1Res {
+		rt := resizeGrayBuffer(tpl0, tw0, th0, c.dw, c.dh)
+		s, dx, dy, ok, corrErr := bestCorrInWindow(ctx, rhp, yyInt, roi, rt, c.dw, c.dh, hpRad, mapped.Min.X, mapped.Min.Y, shift, shift, 2)
+		return stage1Res{s: s, dx: dx, dy: dy, dw: c.dw, dh: c.dh, ok: ok, err: corrErr}
+	}
+	stage1 := make([]stage1Res, len(cands))
+	if len(cands) >= 4 {
+		workers := min(runtime.NumCPU(), 4, (len(cands)+1)/2)
+		var next atomic.Int32
+		var wg sync.WaitGroup
+		for range workers {
+			wg.Go(func() {
+				for {
+					i := int(next.Add(1) - 1)
+					if i >= len(cands) {
+						return
+					}
+					stage1[i] = evalStage1(cands[i])
+				}
+			})
 		}
-		if ok && (!haveBest || s > bestScore) {
-			bestScore, bestX, bestY, bestW, bestH, haveBest = s, mapped.Min.X+dx, mapped.Min.Y+dy, dw, dh, true
+		wg.Wait()
+	} else {
+		for i, c := range cands {
+			stage1[i] = evalStage1(c)
+		}
+	}
+	for _, r := range stage1 {
+		if r.err != nil {
+			return mapped.Intersect(b), image.Point{}, image.Point{}, r.err
+		}
+		if r.ok && (!haveBest || r.s > bestScore) {
+			bestScore, bestX, bestY, bestW, bestH, haveBest = r.s, mapped.Min.X+r.dx, mapped.Min.Y+r.dy, r.dw, r.dh, true
 		}
 	}
 
@@ -939,7 +1231,7 @@ func refineJimengMatch(ctx context.Context, src image.Image, template image.Imag
 			continue
 		}
 		rt := resizeGrayBuffer(tpl0, tw0, th0, dw, dh)
-		s, dx, dy, ok, corrErr := bestCorrInWindow(ctx, rhp, roi, rt, dw, dh, hpRad, cx, cy, 2, 2, 1)
+		s, dx, dy, ok, corrErr := bestCorrInWindow(ctx, rhp, yyInt, roi, rt, dw, dh, hpRad, cx, cy, 2, 2, 1)
 		if corrErr != nil {
 			return mapped.Intersect(b), image.Point{}, image.Point{}, corrErr
 		}
@@ -951,12 +1243,12 @@ func refineJimengMatch(ctx context.Context, src image.Image, template image.Imag
 	// 阶段 3：外框与「AI生成」字形各自在 ±2px 内独立对齐。
 	rt := resizeGrayBuffer(tpl0, tw0, th0, bestW, bestH)
 	pill0, glyph0 := splitJimengMasks(rt, bestW, bestH)
-	if _, dx, dy, ok, corrErr := bestCorrInWindow(ctx, rhp, roi, pill0, bestW, bestH, hpRad, bestX, bestY, 2, 2, 1); corrErr != nil {
+	if _, dx, dy, ok, corrErr := bestCorrInWindow(ctx, rhp, yyInt, roi, pill0, bestW, bestH, hpRad, bestX, bestY, 2, 2, 1); corrErr != nil {
 		return mapped.Intersect(b), image.Point{}, image.Point{}, corrErr
 	} else if ok {
 		pillDelta = image.Pt(dx, dy)
 	}
-	if _, dx, dy, ok, corrErr := bestCorrInWindow(ctx, rhp, roi, glyph0, bestW, bestH, hpRad, bestX, bestY, 2, 2, 1); corrErr != nil {
+	if _, dx, dy, ok, corrErr := bestCorrInWindow(ctx, rhp, yyInt, roi, glyph0, bestW, bestH, hpRad, bestX, bestY, 2, 2, 1); corrErr != nil {
 		return mapped.Intersect(b), image.Point{}, image.Point{}, corrErr
 	} else if ok {
 		glyphDelta = image.Pt(dx, dy)
@@ -1244,30 +1536,50 @@ func repairJimengWatermark(ctx context.Context, target repairTarget, template im
 	guide := make([][3]float64, len(out))
 	copy(guide, out)
 	const inv2SigmaSq = 1.0 / (2.0 * 0.15 * 0.15)
+	// Precompute normalized 4-neighbor bilateral weights once from immutable guide.
+	bilatW := make([][4]float64, len(rimPts))
+	for k, i := range rimPts {
+		gc := guide[i]
+		nbs := [4]int{i - pw, i + pw, i - 1, i + 1}
+		var ws [4]float64
+		var sw float64
+		for d, nb := range nbs {
+			nc := guide[nb]
+			dr, dg, db := gc[0]-nc[0], gc[1]-nc[1], gc[2]-nc[2]
+			w := math.Exp(-(dr*dr + dg*dg + db*db) * inv2SigmaSq)
+			if !rimDilated[nb] {
+				w *= 1.5
+			}
+			ws[d] = w
+			sw += w
+		}
+		if sw > 1e-6 {
+			invSW := 1.0 / sw
+			ws[0] *= invSW
+			ws[1] *= invSW
+			ws[2] *= invSW
+			ws[3] *= invSW
+		} else {
+			ws = [4]float64{}
+		}
+		bilatW[k] = ws
+	}
 	for iter := 0; iter < 35; iter++ {
 		if iter%10 == 0 {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
 		}
-		for _, i := range rimPts {
-			gc := guide[i]
-			var sr, sg, sb, sw float64
-			for _, nb := range []int{i - pw, i + pw, i - 1, i + 1} {
-				nc := guide[nb]
-				dr, dg, db := gc[0]-nc[0], gc[1]-nc[1], gc[2]-nc[2]
-				d2 := dr*dr + dg*dg + db*db
-				w := math.Exp(-d2 * inv2SigmaSq)
-				if !rimDilated[nb] {
-					w *= 1.5
-				}
-				sr += w * out[nb][0]
-				sg += w * out[nb][1]
-				sb += w * out[nb][2]
-				sw += w
+		for k, i := range rimPts {
+			ws := bilatW[k]
+			if ws[0]+ws[1]+ws[2]+ws[3] == 0 {
+				continue
 			}
-			if sw > 1e-6 {
-				out[i] = [3]float64{sr / sw, sg / sw, sb / sw}
+			p0, p1, p2, p3 := out[i-pw], out[i+pw], out[i-1], out[i+1]
+			out[i] = [3]float64{
+				ws[0]*p0[0] + ws[1]*p1[0] + ws[2]*p2[0] + ws[3]*p3[0],
+				ws[0]*p0[1] + ws[1]*p1[1] + ws[2]*p2[1] + ws[3]*p3[1],
+				ws[0]*p0[2] + ws[1]*p1[2] + ws[2]*p2[2] + ws[3]*p3[2],
 			}
 		}
 	}
@@ -1326,24 +1638,131 @@ func repairWatermark(ctx context.Context, target repairTarget, template image.Im
 		area.Max.Y+radius+2,
 	).Intersect(target.bounds)
 	w, h := patch.Dx(), patch.Dy()
-	mask := make([]bool, w*h)
-	for y := 0; y < area.Dy(); y++ {
-		if y%16 == 0 {
-			if err := ctx.Err(); err != nil {
-				return err
+	mask0 := make([]bool, w*h)
+	aw, ah := area.Dx(), area.Dy()
+	ox, oy := area.Min.X-patch.Min.X, area.Min.Y-patch.Min.Y
+	mb := maskImage.Bounds()
+	switch m := maskImage.(type) {
+	case *image.RGBA:
+		for y := 0; y < ah; y++ {
+			if y%16 == 0 {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
 			}
-		}
-		for x := 0; x < area.Dx(); x++ {
-			r, g, b, _ := maskImage.At(x, y).RGBA()
-			if max(r, g, b) < 8*257 {
+			py := oy + y
+			if py < 0 || py >= h {
 				continue
 			}
-			for dy := -radius; dy <= radius; dy++ {
-				for dx := -radius; dx <= radius; dx++ {
-					p := image.Pt(area.Min.X+x+dx, area.Min.Y+y+dy)
-					if p.In(patch) {
-						mask[(p.Y-patch.Min.Y)*w+p.X-patch.Min.X] = true
-					}
+			sOff := (y+mb.Min.Y-m.Rect.Min.Y)*m.Stride + (mb.Min.X-m.Rect.Min.X)*4
+			rowOff := py * w
+			for x := 0; x < aw; x++ {
+				px := ox + x
+				if px < 0 || px >= w {
+					continue
+				}
+				i := sOff + x*4
+				if max(m.Pix[i], m.Pix[i+1], m.Pix[i+2]) >= 8 {
+					mask0[rowOff+px] = true
+				}
+			}
+		}
+	case *image.NRGBA:
+		for y := 0; y < ah; y++ {
+			if y%16 == 0 {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+			}
+			py := oy + y
+			if py < 0 || py >= h {
+				continue
+			}
+			sOff := (y+mb.Min.Y-m.Rect.Min.Y)*m.Stride + (mb.Min.X-m.Rect.Min.X)*4
+			rowOff := py * w
+			for x := 0; x < aw; x++ {
+				px := ox + x
+				if px < 0 || px >= w {
+					continue
+				}
+				i := sOff + x*4
+				if max(m.Pix[i], m.Pix[i+1], m.Pix[i+2]) >= 8 {
+					mask0[rowOff+px] = true
+				}
+			}
+		}
+	default:
+		for y := 0; y < ah; y++ {
+			if y%16 == 0 {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+			}
+			py := oy + y
+			if py < 0 || py >= h {
+				continue
+			}
+			rowOff := py * w
+			for x := 0; x < aw; x++ {
+				px := ox + x
+				if px < 0 || px >= w {
+					continue
+				}
+				r, g, b, _ := maskImage.At(x, y).RGBA()
+				if max(r, g, b) >= 8*257 {
+					mask0[rowOff+px] = true
+				}
+			}
+		}
+	}
+	var mask []bool
+	if radius <= 0 {
+		mask = mask0
+	} else {
+		hMask := make([]bool, w*h)
+		for y := 0; y < h; y++ {
+			rowOff := y * w
+			cnt := 0
+			initEnd := min(w, radius+1)
+			for x := 0; x < initEnd; x++ {
+				if mask0[rowOff+x] {
+					cnt++
+				}
+			}
+			for x := 0; x < w; x++ {
+				if cnt > 0 {
+					hMask[rowOff+x] = true
+				}
+				addX := x + radius + 1
+				if addX < w && mask0[rowOff+addX] {
+					cnt++
+				}
+				remX := x - radius
+				if remX >= 0 && mask0[rowOff+remX] {
+					cnt--
+				}
+			}
+		}
+		mask = make([]bool, w*h)
+		for x := 0; x < w; x++ {
+			cnt := 0
+			initEnd := min(h, radius+1)
+			for y := 0; y < initEnd; y++ {
+				if hMask[y*w+x] {
+					cnt++
+				}
+			}
+			for y := 0; y < h; y++ {
+				if cnt > 0 {
+					mask[y*w+x] = true
+				}
+				addY := y + radius + 1
+				if addY < h && hMask[addY*w+x] {
+					cnt++
+				}
+				remY := y - radius
+				if remY >= 0 && hMask[remY*w+x] {
+					cnt--
 				}
 			}
 		}
@@ -1371,28 +1790,74 @@ func repairWatermark(ctx context.Context, target repairTarget, template image.Im
 	}
 	for pos := 0; pos < len(queue); pos++ {
 		i := queue[pos]
-		for _, j := range []int{i - w, i + w, i - 1, i + 1} {
-			if j < 0 || j >= len(mask) || known[j] || (j/w != i/w && (j == i-1 || j == i+1)) {
-				continue
+		y := i / w
+		x := i - y*w
+		v := values[i]
+		if y > 0 {
+			j := i - w
+			if !known[j] {
+				values[j], known[j] = v, true
+				queue = append(queue, j)
 			}
-			values[j], known[j] = values[i], true
-			queue = append(queue, j)
+		}
+		if y+1 < h {
+			j := i + w
+			if !known[j] {
+				values[j], known[j] = v, true
+				queue = append(queue, j)
+			}
+		}
+		if x > 0 {
+			j := i - 1
+			if !known[j] {
+				values[j], known[j] = v, true
+				queue = append(queue, j)
+			}
+		}
+		if x+1 < w {
+			j := i + 1
+			if !known[j] {
+				values[j], known[j] = v, true
+				queue = append(queue, j)
+			}
 		}
 	}
+	// 预筛选内部洞像素，避免迭代内取模和越界判断，并用 SOR 加速离散调和收敛。
+	interiorHoles := make([]int, 0, len(holes))
+	for _, i := range holes {
+		if i < w || i >= len(mask)-w {
+			continue
+		}
+		x := i % w
+		if x == 0 || x == w-1 {
+			continue
+		}
+		interiorHoles = append(interiorHoles, i)
+	}
+	const sorOmega = 1.75
 	for iteration := 0; iteration < 300; iteration++ {
-		if err := ctx.Err(); err != nil {
-			return err
+		if iteration&15 == 0 {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 		}
 		change := 0.0
-		for _, i := range holes {
-			if i < w || i >= len(mask)-w || i%w == 0 || i%w == w-1 {
-				continue
+		for _, i := range interiorHoles {
+			u, d, l, r := values[i-w], values[i+w], values[i-1], values[i+1]
+			cur := values[i]
+			next0 := cur[0] + sorOmega*((u[0]+d[0]+l[0]+r[0])*0.25-cur[0])
+			if diff := math.Abs(next0 - cur[0]); diff > change {
+				change = diff
 			}
-			for c := 0; c < 3; c++ {
-				v := (values[i-w][c] + values[i+w][c] + values[i-1][c] + values[i+1][c]) / 4
-				change = math.Max(change, math.Abs(v-values[i][c]))
-				values[i][c] = v
+			next1 := cur[1] + sorOmega*((u[1]+d[1]+l[1]+r[1])*0.25-cur[1])
+			if diff := math.Abs(next1 - cur[1]); diff > change {
+				change = diff
 			}
+			next2 := cur[2] + sorOmega*((u[2]+d[2]+l[2]+r[2])*0.25-cur[2])
+			if diff := math.Abs(next2 - cur[2]); diff > change {
+				change = diff
+			}
+			values[i] = [3]float64{next0, next1, next2}
 		}
 		if change < target.changeTol {
 			break

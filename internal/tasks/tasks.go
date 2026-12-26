@@ -63,12 +63,13 @@ type Task struct {
 	savedHashes        map[string]bool
 	matchedSavedResult bool   // 本轮是否再次获取到本任务已成功落盘的原图
 	washWaitTimedOut   bool   // 豆包已确认接收多图批次，等待结果超时
+	washUnmapped       bool   // 本批有回图但没有任何可验证的源图关联
 	slot               int64  // 这次派发时占用的浏览器，完成后用来释放并发名额
 	ranOn              int64  // 实际打到的账号。轮换后 BrowserID 会改成下一个
 	avoidBrowser       int64     // 刚因普通失败换出的账号，避免目标账号忙时立刻弹回原账号
 	rotated            bool      // 失败后已改派，调度器要把任务放回队列
 	retryAfter         time.Time // 失败换号后的非阻塞退避截止时间，不占用原账号和并发名额
-	pauseNote          string    // quota 或 login。换号日志已经写过时，不再补一句容易看错的说明
+	pauseNote          string    // 记录换号、等登录或缩批原因，避免重复提示
 	replyRetried       bool   // 平台回了报错后已经在新对话里重试过一次
 	presendRetried     bool   // 发送前就失败的任务已自动重试过一次
 	Reassigned         string // 改派到的账号名。卡片写「已改由…」，成功后也留着
@@ -148,10 +149,9 @@ type Options struct {
 	// CombineImages 让自由生图把全部 Images 作为同一单的多张参考图一起上传，
 	// 不再按源图拆单（供 MCP 外部调用传入多参考图）。洗图与裂变忽略此项。
 	CombineImages bool
-	// 结果图不经页面、直接按地址下载时的设置。并发按站点算，整批任务共用。
-	DownloadConcurrency int // 每个站点同时下载几个，0 按 2
-	DownloadRetries     int // 失败重试次数
-	DownloadRateKBps    int // 限速，0 不限制
+	// DirectFetchFallback 开启后，结果图页面内取回失败时直接按 HTTP 地址兜底拉取。
+	// 零值关闭，避免测试或直接调用引擎的地方意外发起网络请求。
+	DirectFetchFallback bool
 }
 
 // queueUnit 是队列的一行原料。图生图带源图并循环提示词；文生图固定一条提示词且没有源图。

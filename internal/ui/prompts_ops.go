@@ -129,6 +129,19 @@ func promptOptionLabel(id string, options []prompts.Template) string {
 	return ""
 }
 
+// 切换输入方式和恢复工作区时，纯文字裂变不能沿用依赖母图的内置提示词。
+func (a *App) syncFissionPrompt() {
+	switch {
+	case a.skipImages && prompts.IsDefaultFissionPrompt(a.prompts):
+		a.prompts = ""
+	case !a.skipImages && strings.TrimSpace(a.prompts) == "":
+		a.prompts = DefaultFissionPrompt
+	default:
+		return
+	}
+	a.fissionPromptChoice = choosePromptLabel
+}
+
 func (a *App) taskPromptList() []string {
 	if a.statePage == pageFission {
 		if a.skipImages {

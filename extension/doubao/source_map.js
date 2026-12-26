@@ -23,7 +23,83 @@
     return queue.length ? null : lists
   }
 
-  function analyzeList(list, names) {
+  function attachmentImage(entry) {
+    const image = entry?.image
+    if (!image || (entry.name && image.name && entry.name !== image.name)) return null
+    return { name: image.name || entry.name, uri: image.uri }
+  }
+
+  function attachmentImages(blocks) {
+    return blocks.flatMap(block => {
+      const entries = block?.content?.attachment_block?.attachments
+      return Array.isArray(entries) ? entries.map(attachmentImage) : []
+    })
+  }
+
+  // 只保留本轮发送消息中的文件名与 URI，不保留请求正文、提示词或签名地址。
+  function submittedAttachments(body) {
+    if (typeof body !== 'string' || body.length > 2 * 1024 * 1024) return null
+    try {
+      const messages = JSON.parse(body)?.messages
+      if (!Array.isArray(messages) || messages.length !== 1) return null
+      const message = messages[0]
+      const blocks = message.content_block ?? message.content_blocks ?? []
+      const images = attachmentImages(blocks)
+      if (Array.isArray(message.attachments) && message.attachments.length) {
+        if (images.length) return null
+        for (const entry of message.attachments) images.push(attachmentImage(entry))
+      }
+      if (images.length < 2 || images.length > 10 || images.some(img =>
+        typeof img?.name !== 'string' || !img.name || typeof img.uri !== 'string' || !img.uri)) return null
+      return images.map(({ name, uri }) => ({ name, uri }))
+    } catch { return null }
+  }
+
+  function attachmentGroup(images, names) {
+    if (images?.length !== names.length) return null
+    const group = new Map()
+    for (const image of images) {
+      const index = names.indexOf(image?.name)
+      if (index < 0 || typeof image.uri !== 'string' || !image.uri || group.has(image.uri)) return null
+      group.set(image.uri, index + 1)
+    }
+    return new Set(group.values()).size === names.length ? group : null
+  }
+
+  // 同一次发送可能在会话页拆成两条用户消息。以正文为回合边界，只接受同组、
+  // 同一发送者且序号紧邻的唯一附件消息。正文须点名本批全部文件。
+  function turnAttachments(list, latest, names) {
+    const { message, blocks, attachments, order } = latest
+    if (attachments.length) return attachments
+    const text = blocks.map(block => block?.content?.text_block?.text || '').join(' ')
+    if (!names.every(name => text.includes(name))) return null
+    const group = message.ext?.group
+    if (typeof group !== 'string' || !group.trim() || group === '0') return []
+    const peers = list.filter(other => other !== message && other?.ext?.group === group && isUserMessage(other))
+    if (!peers.length) return []
+    const [peer] = peers
+    if (peers.length !== 1 || messageSeq(peer) !== order - 1n ||
+        !message.sender || peer.sender !== message.sender || peer.conversation_id !== message.conversation_id ||
+        peer.section_id !== message.section_id || peer.ext.inner_log_id !== message.ext.inner_log_id ||
+        !Array.isArray(peer.content_block)) return null
+    const images = attachmentImages(peer.content_block)
+    return images.length ? images : null
+  }
+
+  function batchGroup(message, images, names, sent) {
+    if (!images || isAssistantMessage(message)) return null
+    if (!sent) return attachmentGroup(images, names)
+    // 记录与发送时的证据冲突时不能用任何一方覆盖另一方。
+    if (!images.length) return sent
+    if (images.length !== names.length || new Set(images.map(img => img?.uri)).size !== names.length) return null
+    for (const image of images) {
+      const index = sent.get(image?.uri)
+      if (!index || (image.name && names[index - 1] !== image.name)) return null
+    }
+    return sent
+  }
+
+  function analyzeList(list, names, sent) {
     let latest = null, ambiguous = false, invalidSequence = false
     const unfinished = []
     const refs = new Map()
@@ -33,22 +109,13 @@
     for (const message of list) {
       const msgSeq = messageSeq(message)
       const blocks = Array.isArray(message?.content_block) ? message.content_block : []
-      const attachments = blocks.flatMap(block => {
-        const entries = block?.content?.attachment_block?.attachments
-        return Array.isArray(entries) ? entries : []
-      })
+      const attachments = attachmentImages(blocks)
       if (attachments.length || isUserMessage(message)) {
         if (msgSeq === null) { invalidSequence = true; continue }
-        const group = new Map()
-        for (const entry of attachments) {
-          const image = entry?.image
-          const index = names.indexOf(image?.name)
-          if (index >= 0 && typeof image?.uri === 'string' && image.uri) group.set(image.uri, index + 1)
-        }
-        const candidate = attachments.length === names.length && group.size === names.length &&
-          new Set(group.values()).size === names.length && !isAssistantMessage(message) ? group : null
-        if (!latest || msgSeq > latest.order) { latest = { order: msgSeq, group: candidate }; ambiguous = false }
-        else if (msgSeq === latest.order) ambiguous = true
+        if (!latest || msgSeq > latest.order) {
+          latest = { order: msgSeq, message, blocks, attachments }
+          ambiguous = false
+        } else if (msgSeq === latest.order) ambiguous = true
         continue
       }
       if (isAssistantMessage(message) && (String(message.ext?.is_finish) === '0' ||
@@ -90,6 +157,12 @@
         }
       }
     }
+    if (latest) {
+      const images = turnAttachments(list, latest, names)
+      latest = { order: latest.order, group: batchGroup(latest.message, images, names, sent),
+        count: images?.length || 0, named: images?.filter(img => names.includes(img?.name)).length || 0,
+        uris: new Set(images?.map(img => img?.uri).filter(Boolean)).size }
+    }
     const pending = latest && unfinished.some(seq => seq === null || seq > latest.order)
     return { latest, ambiguous, invalidSequence, refs, keySeqs, uriOwners, items, pending }
   }
@@ -106,12 +179,23 @@
     return latest.group.get(uri) || 0
   }
 
-  function currentBatch(state, names) {
+  function currentBatch(state, names, diagnostic, submitted) {
     if (!Array.isArray(names) || names.length < 2 || new Set(names).size !== names.length) return null
     const lists = collectLists(state)
     if (!lists) return null
-    const matched = lists.map(list => analyzeList(list, names)).filter(analysis =>
-      analysis.latest?.group && !analysis.ambiguous && !analysis.invalidSequence)
+    const sent = attachmentGroup(submitted, names)
+    if (submitted && !sent) {
+      if (diagnostic) diagnostic.reason = 'submission'
+      return null
+    }
+    const analyses = lists.map(list => analyzeList(list, names, sent))
+    const matched = analyses.filter(analysis => analysis.latest?.group && !analysis.ambiguous && !analysis.invalidSequence)
+    if (diagnostic) {
+      const latest = analyses.map(a => a.latest).filter(Boolean).sort((a, b) => b.named - a.named || b.count - a.count)[0]
+      diagnostic.empty = analyses.every(a => !a.latest && !a.invalidSequence && !a.items.length)
+      diagnostic.batch = { lists: lists.length, matches: matched.length, sent: sent?.size || 0,
+        count: latest?.count || 0, named: latest?.named || 0, uris: latest?.uris || 0 }
+    }
     return matched.length === 1 ? matched[0] : null
   }
 
@@ -121,9 +205,10 @@
     return result.indices.slice(0, images.length)
   }
 
-  function resolve(state, names, images, diagnostic = {}) {
+  function resolve(state, names, images, diagnostic = {}, submitted) {
+    diagnostic.empty = false
     diagnostic.reason = state ? 'batch' : 'unavailable'
-    const analysis = currentBatch(state, names)
+    const analysis = currentBatch(state, names, diagnostic, submitted)
     if (!analysis || !Array.isArray(images) || images.length < 1 || images.length > names.length) return null
     const pending = analysis.pending && images.length < names.length
     diagnostic.reason = pending ? 'pending' : 'images'
@@ -159,8 +244,8 @@
   }
 
   // 没有页面上的图卡时，只从会话里唯一对应本批附件的消息列表恢复。
-  function recover(state, names) {
-    const analysis = currentBatch(state, names)
+  function recover(state, names, submitted) {
+    const analysis = currentBatch(state, names, null, submitted)
     if (!analysis) return null
     const bySource = new Map()
     for (const item of analysis.items) {
@@ -209,20 +294,23 @@
     }
   }
 
-  async function recoverFromConversation(conversation, names) {
+  async function recoverFromConversation(conversation, names, submitted) {
     const href = validConversationURL(conversation)
-    return href ? recover(await readConversation(href), names) : null
+    return href ? recover(await readConversation(href), names, submitted) : null
   }
 
-  async function resolveFromConversation(conversation, names, images, diagnostic = {}) {
+  async function resolveFromConversation(conversation, names, images, diagnostic = {}, submitted) {
     const href = validConversationURL(conversation)
     diagnostic.reason = 'conversation'
     if (!href) return null
     let previous = null
+    diagnostic.noHistory = true
+    delete diagnostic.batch
     const sourceByKey = new Map(), keyBySource = new Map()
     for (let attempt = 0; attempt < 3; attempt++) {
       const state = await readConversation(href)
-      const result = resolve(state, names, images, diagnostic)
+      const result = resolve(state, names, images, diagnostic, submitted)
+      if (state && !diagnostic.empty) diagnostic.noHistory = false
       for (const [i, source] of (result?.indices || []).entries()) {
         if (!source) continue
         const key = imageKey(result.images[i].url)
@@ -261,119 +349,66 @@
     return null
   }
 
-  // 从流式 SSE 捕获的附件与生成项直接构建严格 1-to-1 映射，跳过 8MB SSR 页面抓包。
-  // 任何附件不全、URI 缺失或一对多歧义都返回 null，由调用方回退到完整对话核对。
-  function analyzeSSE(sseState, names) {
-    if (!sseState || !Array.isArray(names) || names.length < 2 || new Set(names).size !== names.length) return null
-    const attachments = Array.isArray(sseState.attachments) ? sseState.attachments : []
-    const creations = Array.isArray(sseState.creations) ? sseState.creations : []
-    if (!attachments.length || !creations.length) return null
-    const group = new Map()
-    const seenNames = new Set()
-    for (const entry of attachments) {
-      if (!entry || typeof entry.name !== 'string' || typeof entry.uri !== 'string' || !entry.uri) continue
-      const idx = names.indexOf(entry.name)
-      if (idx < 0) continue
-      if (seenNames.has(entry.name)) {
-        // 同一文件名在流中多次出现但 URI 不同则有歧义。
-        if (!group.get(entry.uri) || group.get(entry.uri)[0] !== idx + 1) return null
+  // 只取生成流中的结构化图片引用。忽略提示词、正文及散落的图片链接。
+  function streamCreations(text) {
+    if (typeof text !== 'string' || text.length > 8 * 1024 * 1024) return null
+    const creations = []
+    const stack = []
+    for (const line of text.split(/\r?\n/)) {
+      if (!line.startsWith('data:') || !line.includes('gen_params')) continue
+      stack.push(line.slice(5).trim())
+    }
+    let visited = 0
+    while (stack.length) {
+      if (++visited > 50000 || creations.length > 256) return null
+      let value = stack.pop()
+      if (typeof value === 'string') {
+        if (!value.includes('gen_params')) continue
+        try { value = JSON.parse(value) } catch { return null }
+      }
+      if (!value || typeof value !== 'object') continue
+      if (value.gen_params && (value.image_ori_raw || value.image_ori || value.image_preview)) {
+        const rawUrl = value.image_ori_raw?.url
+        const url = value.image_preview?.url || value.image_ori?.url || rawUrl
+        const keys = [rawUrl, value.image_ori?.url, value.image_preview?.url].filter(Boolean).map(imageKey)
+        if (!keys[0] || new Set(keys).size !== 1) return null
+        creations.push({ url, rawUrl, imgUris: value.gen_params.img_uris, imgUri: value.gen_params.img_uri })
         continue
       }
-      seenNames.add(entry.name)
-      group.set(entry.uri, (group.get(entry.uri) || []).concat(idx + 1))
-    }
-    const sourceIndices = [...group.values()].flat()
-    if (group.size !== names.length || sourceIndices.length !== names.length || new Set(sourceIndices).size !== names.length) {
-      return null
-    }
-    const refs = new Map()
-    const uriOwners = new Map()
-    const byKey = new Map()
-    for (const creation of creations) {
-      const raw = creation && creation.rawUrl
-      const url = creation && creation.url
-      const key = imageKey(raw || url)
-      if (!key) continue
-      const imgUris = Array.isArray(creation.imgUris) ? creation.imgUris : []
-      const imgUri = typeof creation.imgUri === 'string' ? creation.imgUri : ''
-      const valid = imgUris.length === 1 && typeof imgUris[0] === 'string' && imgUris[0] && (!imgUri || imgUri === imgUris[0])
-      const uris = refs.get(key) || new Set()
-      uris.add(valid ? imgUris[0] : '')
-      refs.set(key, uris)
-      for (const uri of imgUris) {
-        if (typeof uri === 'string' && uri) {
-          const owners = uriOwners.get(uri) || new Set()
-          owners.add(key)
-          uriOwners.set(uri, owners)
-        }
-      }
-      if (valid) {
-        const prev = byKey.get(key)
-        if (!prev || (!prev.rawUrl && imageKey(raw))) {
-          byKey.set(key, { key, url: url || raw, rawUrl: imageKey(raw) ? raw : '' })
-        }
+      for (const [key, child] of Object.entries(value)) {
+        if (child && (typeof child === 'object' || key === 'event_data' || key === 'content' || key === 'data')) stack.push(child)
       }
     }
-    function indexFor(key) {
-      const uris = refs.get(key)
-      if (!uris || uris.size !== 1) return 0
-      const uri = [...uris][0]
-      if (!uri) return 0
-      const owners = uriOwners.get(uri)
-      if (!owners || owners.size !== 1) return 0
-      return group.get(uri)?.[0] || 0
-    }
-    return { indexFor, byKey }
+    return creations
   }
 
-  function resolveFromSSE(sseState, names, images) {
-    if (!Array.isArray(images) || images.length < 1 || !Array.isArray(names) || images.length > names.length) return null
-    const keys = images.map(item => imageKey(item && (item.rawUrl || item.url)))
-    if (keys.some(key => !key) || new Set(keys).size !== keys.length) return null
-    const analysis = analyzeSSE(sseState, names)
-    if (!analysis) return null
-    const indices = keys.map(key => analysis.indexFor(key))
-    if (indices.includes(0) || new Set(indices).size !== keys.length) return null
-    const present = new Set(keys)
-    const outImages = images.map((item, i) => {
-      const fromSSE = analysis.byKey.get(keys[i])
-      if (fromSSE && fromSSE.rawUrl && !item.rawUrl) {
-        return { url: item.url, rawUrl: fromSSE.rawUrl }
-      }
-      return item
-    })
-    const outIndices = indices.slice()
-    if (outImages.length < names.length) {
-      const usedSources = new Set(outIndices)
-      for (const [key, item] of analysis.byKey) {
-        if (present.has(key)) continue
-        const idx = analysis.indexFor(key)
-        if (!idx || usedSources.has(idx)) continue
-        present.add(key)
-        usedSources.add(idx)
-        outImages.push({ url: item.url, rawUrl: item.rawUrl || undefined })
-        outIndices.push(idx)
-      }
-    }
-    if (outImages.length > names.length || new Set(outIndices).size !== outIndices.length) return null
-    return { images: outImages, indices: outIndices }
+  // 同一请求的附件和响应形成一个封闭回合，复用与会话页相同的冲突检查。
+  function streamState(stream) {
+    if (!Array.isArray(stream?.attachments) || !Array.isArray(stream.creations)) return null
+    const attachments = stream.attachments.map(image => ({ image }))
+    const creations = stream.creations.map(item => ({ image: {
+      image_ori_raw: { url: item?.rawUrl }, image_preview: { url: item?.url },
+      gen_params: { img_uris: item?.imgUris, img_uri: item?.imgUri },
+    } }))
+    return { message_list: [
+      { index: 1, user_type: 1, content_block: [{ content: { attachment_block: { attachments } } }] },
+      { index: 2, user_type: 2, content_block: [{ content: { creation_block: { creations } } }] },
+    ] }
   }
 
-  function recoverFromSSE(sseState, names) {
-    const analysis = analyzeSSE(sseState, names)
-    if (!analysis) return null
-    const bySource = new Map()
-    for (const [key, item] of analysis.byKey) {
-      const idx = analysis.indexFor(key)
-      if (idx && (!bySource.has(idx) || item.rawUrl)) bySource.set(idx, item)
-    }
-    const indices = [...bySource.keys()].sort((a, b) => a - b)
-    if (!indices.length) return null
-    const images = indices.map(idx => {
-      const item = bySource.get(idx)
-      return { url: item.url, rawUrl: item.rawUrl || undefined }
+  function resolveFromSSE(stream, names, images) {
+    const result = resolve(streamState(stream), names, images)
+    if (!result || result.review) return null
+    const originals = new Map(stream.creations.filter(item => imageKey(item.rawUrl)).map(item => [imageKey(item.rawUrl), item.rawUrl]))
+    result.images = result.images.map(item => {
+      const rawUrl = originals.get(imageKey(item.url))
+      return rawUrl && !item.rawUrl ? { ...item, rawUrl } : item
     })
-    return { images, indices }
+    return result
+  }
+
+  function recoverFromSSE(stream, names) {
+    return recover(streamState(stream), names)
   }
 
   function parseBotState(ext) {
@@ -392,7 +427,9 @@
   }
 
   function messageSeq(message) {
-    return /^\d{1,32}$/.test(String(message && message.index || '')) ? BigInt(String(message.index)) : null
+    const index = message?.index
+    if (typeof index === 'number') return Number.isSafeInteger(index) && index >= 0 ? BigInt(index) : null
+    return typeof index === 'string' && /^\d{1,32}$/.test(index) ? BigInt(index) : null
   }
 
   function isUserMessage(message) {
@@ -524,5 +561,5 @@
     return state ? inspectRoute(state, names) : null
   }
 
-  globalThis.TULAIDoubaoSourceMap = { match, resolve, recover, parse, fromConversation, resolveFromConversation, recoverFromConversation, resolveFromSSE, recoverFromSSE, inspectRoute, inspectRouteFromConversation }
+  globalThis.TULAIDoubaoSourceMap = { submittedAttachments, streamCreations, match, resolve, recover, parse, fromConversation, resolveFromConversation, recoverFromConversation, resolveFromSSE, recoverFromSSE, inspectRoute, inspectRouteFromConversation }
 })()

@@ -21,5 +21,5 @@ BrowserData/
 /tulai
 /tulai.exe
 node_modules/
-/internal/fingerprint/bundled/*.zip
+/fingerprint/kernel/bundled/*.zip
 /test_files/

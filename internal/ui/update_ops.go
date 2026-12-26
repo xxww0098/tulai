@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/xxww0098/tulai/fingerprint/kernel"
 	"github.com/xxww0098/tulai/internal/browser"
 	"github.com/xxww0098/tulai/internal/logging"
 	"github.com/xxww0098/tulai/internal/update"
@@ -124,7 +125,7 @@ func (a *App) silentCheck() {
 	start := false
 	a.syncUI(func() {
 		if a.store != nil && a.store.GetBool(settingKernelAutoUpdate) {
-			if _, installed := browser.InstalledRuntime(browser.ConfigDir(), a.browserBackend); installed {
+			if _, installed := kernel.Installed(browser.ConfigDir()); installed {
 				a.prepareBrowserRuntime(true, nil)
 			}
 		}
@@ -276,15 +277,7 @@ func canReuseUpdateAsset(assetPath, assetVer, wantVer string, assetMode, wantMod
 }
 
 func (a *App) tasksRunning() bool {
-	if a.running || a.dedup.busy || a.fileRename.busy || a.edit.running {
-		return true
-	}
-	for _, t := range a.dlTasks {
-		if t.Phase == dlActive {
-			return true
-		}
-	}
-	return false
+	return a.running || a.dedup.busy || a.fileRename.busy || a.edit.running
 }
 
 func (a *App) applyUpdate() {
@@ -863,4 +856,32 @@ func formatUpdateProgress(p update.Progress) string {
 		b.WriteString("）")
 	}
 	return b.String()
+}
+
+func formatBytes(n int64) string {
+	if n < 0 {
+		n = 0
+	}
+	const (
+		kb = 1024
+		mb = 1024 * kb
+		gb = 1024 * mb
+	)
+	switch {
+	case n >= gb:
+		return fmt.Sprintf("%.1f GB", float64(n)/float64(gb))
+	case n >= mb:
+		return fmt.Sprintf("%.1f MB", float64(n)/float64(mb))
+	case n >= kb:
+		return fmt.Sprintf("%.1f KB", float64(n)/float64(kb))
+	default:
+		return fmt.Sprintf("%d B", n)
+	}
+}
+
+func formatSpeed(bps int64) string {
+	if bps <= 0 {
+		return "0 B/s"
+	}
+	return formatBytes(bps) + "/s"
 }

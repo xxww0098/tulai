@@ -181,9 +181,45 @@ context.window = context
 context.globalThis = context
 vm.runInContext(fs.readFileSync(path.join(__dirname, '..', '..', '..', 'extension', 'doubao', 'raw.js'), 'utf8'), context)
 vm.runInContext(fs.readFileSync(path.join(__dirname, 'hook.js'), 'utf8'), context)
+vm.runInContext(fs.readFileSync(path.join(__dirname, 'composer.js'), 'utf8'), context)
 
 const live = () => context.__tulaiLiveImages()
 const urls = (state) => Array.from(state.images, (item) => item.url)
+
+// 豆包额度拦截卡没有复制按钮，实测只有 message_text_content 的 data-streaming=false。
+{
+  const message = '今日图片生成免费额度已用完。开通订阅畅享更多额度。\n开通豆包订阅'
+  context.__tulaiMarkTask()
+  const notice = body.appendChild(el('div'))
+  notice.attrs.role = 'alert'
+  notice.innerText = message
+  assert.strictEqual(context.tulaiAccountFault().quota, true)
+  assert.notStrictEqual(live().reason, 'quota-reply', '提示条不能证明本轮拒绝')
+  const rejected = body.appendChild(reply([], { text: message }))
+  const text = rejected.appendChild(el('div'))
+  text.attrs['data-testid'] = 'message_text_content'
+  text.attrs['data-streaming'] = 'true'
+  assert.notStrictEqual(live().reason, 'quota-reply', '回复仍在生成')
+  assert.strictEqual(live().pending, true, '不能让同时出现的账号提示抢先结束本轮等待')
+  text.attrs['data-streaming'] = 'false'
+  assert.strictEqual(live().reason, 'quota-reply')
+  rejected.innerText = '近 7 天额度已用完，预计明天恢复。'
+  assert.strictEqual(live().reason, 'quota-reply')
+  rejected.innerText = '当前账号图片生成额度不足，请明天再试。'
+  assert.strictEqual(live().reason, 'quota-reply')
+  rejected.innerText = '如果额度不足，可以稍后再试。'
+  assert.notStrictEqual(live().reason, 'quota-reply', '普通说明不可触发换号重发')
+  rejected.innerText = '额度已用完？'
+  assert.notStrictEqual(live().reason, 'quota-reply')
+  rejected.innerText = message
+  context.__tulaiMarkTask()
+  assert.notStrictEqual(live().reason, 'quota-reply', '旧对话的额度回复不可复用')
+  const partial = body.appendChild(reply([], { text: message, action: '复制' }))
+  const slot = partial.appendChild(el('div'))
+  slot.attrs['data-testid'] = 'mdbox_image'
+  assert.notStrictEqual(live().reason, 'quota-reply', '有图格不能重新派发')
+  body.childNodes.length = 0
+}
 
 const old = []
 for (let i = 0; i < 5; i++) old.push({ src: 'https://cdn.example/old-' + i + '.png' })
@@ -509,11 +545,11 @@ const doubaoErrShot = context.__tulaiLiveImages()
 assert.strictEqual(doubaoErrShot.reason, 'error-reply', '豆包纯文字报错回复应识别为 error-reply: ' + JSON.stringify(doubaoErrShot))
 assert.strictEqual(doubaoErrShot.fault, '出了点问题，请稍后重试。')
 
-// 豆包额度提示回复不应被误判为临时报错（仍交给 pageAccountFault 识别）
+// 豆包额度提示回复优先于“请稍后重试”，不走临时报错恢复。
 errReply.innerText = '今日免费额度已用完，请稍后重试。'
 errText.innerText = errReply.innerText
 const doubaoQuotaShot = context.__tulaiLiveImages()
-assert.strictEqual(doubaoQuotaShot.reason, 'no-new-image', '额度话术不应被 doubaoFault 拦截: ' + JSON.stringify(doubaoQuotaShot))
+assert.strictEqual(doubaoQuotaShot.reason, 'quota-reply', '额度话术不应被 doubaoFault 拦截: ' + JSON.stringify(doubaoQuotaShot))
 
 // 豆包自由生图（未启用 doubaoTurn）多图网格中未就绪的 lazy 卡片也必须主动切 eager 并滚入视口
 body.childNodes = []
@@ -669,11 +705,34 @@ assert.strictEqual(codeShot.hasCode, true)
   current.childNodes.pop()
   const history = sseCtx.fetch('/chat/99999')
   assert.strictEqual(live().pending, false, '读取会话本身不影响少图计时')
-  const completion = sseCtx.fetch('/samantha/chat/completion')
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../../../extension/doubao/source_map.js'), 'utf8'), sseCtx)
+  const attachments = [1, 2].map(i => ({ image: { name: i + '.png', uri: 'src/' + i } }))
+  const send = url => sseCtx.fetch(url, { method: 'POST', body: JSON.stringify({ messages: [{ attachments }] }) })
+  await send('https://other.example/chat/completion')
+  assert.strictEqual(sseCtx.__tulaiDoubaoTurn.sentAttachments, undefined)
+  const outputs = [2, 1].map(i => ({ image: {
+    image_ori_raw: { url: 'https://p3.byteimg.com/path/' + i }, gen_params: { img_uris: ['src/' + i] },
+  } }))
+  sseText = 'event: STREAM_CHUNK\ndata: ' + JSON.stringify({ event_data: JSON.stringify({ creations: outputs }) }) + '\n'
+  const completion = send('/samantha/chat/completion')
   assert.strictEqual(live().pending, true, '当前生成请求还未结束')
   await Promise.all([history, completion])
   await new Promise(r => setImmediate(r))
   assert.strictEqual(live().pending, false, '流结束后允许进入少图核对')
+  const turn = sseCtx.__tulaiDoubaoTurn
+  const mapped = sseCtx.TULAIDoubaoSourceMap.resolveFromSSE({ attachments: turn.sentAttachments, creations: turn.creations },
+    ['1.png', '2.png'], outputs.map(item => item.image.image_ori_raw))
+  assert.deepStrictEqual(Array.from(mapped.indices), [2, 1])
+  sseText = 'data: ' + JSON.stringify({creations: outputs.slice(0, 1)}) + '\n'
+  await send('https://other.example/chat/completion')
+  await new Promise(r => setImmediate(r))
+  assert.strictEqual(turn.creations.length, 2, '其他站点的响应不能覆盖本次提交结果')
+  await send('/samantha/chat/completion')
+  assert.strictEqual(turn.sentAttachments, null, '同一轮出现第二次提交时不混用两次请求')
+  sseCtx.__tulaiMarkTask()
+  sseCtx.__tulaiMarkDoubaoTurn('下一批')
+  assert.strictEqual(sseCtx.__tulaiDoubaoTurn.sentAttachments, undefined)
+  assert.strictEqual(sseCtx.__tulaiDoubaoTurn.creations, undefined)
 })().catch(err => {
   console.error(err)
   process.exit(1)

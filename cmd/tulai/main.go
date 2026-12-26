@@ -45,6 +45,7 @@ func main() {
 	if handleCommand(os.Args) {
 		return
 	}
+	log.SetOutput(logging.ConsoleWriter())
 	if err != nil {
 		log.Fatalf("定位应用失败: %v", err)
 	}

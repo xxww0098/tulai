@@ -26,7 +26,7 @@ async function copyTileImage(path: string): Promise<void> {
 
 export function formatOrderNo(taskIndex: number): string {
   const num = taskIndex > 0 ? taskIndex : 1;
-  return `#${String(num).padStart(2, "0")}`;
+  return `#${num}`;
 }
 
 function tileBadgeVariant(status?: string): "success" | "warn" | "danger" | "accent" | "neutral" {
@@ -139,7 +139,7 @@ function buildTileMenuItems(tile: ResultTileDTO, ctx: TileMenuContext): MenuActi
   if (tile.canRewash) {
     workflowGroup.push({
       id: "rewash",
-      label: "放回待洗 · 二次洗",
+      label: "放回待洗",
       icon: "rotate-ccw",
       onSelect: () => {
         clearHoverPreview();
@@ -150,7 +150,7 @@ function buildTileMenuItems(tile: ResultTileDTO, ctx: TileMenuContext): MenuActi
   if (tile.path) {
     workflowGroup.push({
       id: "send-to-edit",
-      label: "发送到图片编辑",
+      label: "发送到批处理",
       icon: "sliders-horizontal",
       onSelect: () => {
         clearHoverPreview();
@@ -251,14 +251,14 @@ export const ResultTileCard = memo(
       tile.elapsed,
     ]
       .filter(Boolean)
-      .join(" · ");
+      .join("  ");
     const metaText = [
       tile.accountName,
       tile.elapsed,
       tile.platform && tile.platform !== activePlatform ? tile.platform : "",
     ]
       .filter(Boolean)
-      .join(" · ");
+      .join("  ");
 
     const handleArtworkClick = (e: ReactMouseEvent<HTMLDivElement>) => {
       clearHoverPreview();
@@ -305,6 +305,7 @@ export const ResultTileCard = memo(
               tabIndex={(!live && tile.path) || selectMode ? 0 : undefined}
               onClick={handleArtworkClick}
               onKeyDown={(e) => {
+                if (e.currentTarget !== e.target || e.nativeEvent.isComposing) return;
                 if (e.key === "Enter" || e.key === " ") {
                   e.preventDefault();
                   clearHoverPreview();
@@ -370,13 +371,13 @@ export const ResultTileCard = memo(
             <div className="flex items-center justify-between gap-1 border-t border-divider px-2.5 py-1.5">
               <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                 <span className="truncate text-[11px] font-medium text-ink">
-                  {live ? `${formatOrderNo(tile.taskIndex)} · ${tile.title || tile.prompt || "生成任务"}` : tile.title || `任务 ${formatOrderNo(tile.taskIndex)}`}
+                  {live ? `${formatOrderNo(tile.taskIndex)} ${tile.title || tile.prompt || "生成任务"}` : tile.title || `任务 ${formatOrderNo(tile.taskIndex)}`}
                 </span>
                 {metaText ? (
-                  <span className="tnum truncate text-[10px] text-subtle">{metaText}</span>
+                  <span className="tnum truncate text-[11px] text-subtle">{metaText}</span>
                 ) : null}
                 {tile.reason && !stageOwnsIssueCopy ? (
-                  <span className="select-text truncate text-[10px] text-status-danger">
+                  <span className="select-text truncate text-[11px] text-status-danger">
                     {tile.reason}
                   </span>
                 ) : tile.qualityNote ? (
@@ -384,7 +385,7 @@ export const ResultTileCard = memo(
                     <span
                       tabIndex={0}
                       data-testid={`quality-note-${tile.taskIndex}`}
-                      className="select-text truncate rounded text-[10px] text-status-warn focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--focus-ring)]"
+                      className="select-text truncate rounded text-[11px] text-status-warn focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--focus-ring)]"
                     >
                       {tile.qualityNote}
                     </span>
@@ -477,7 +478,7 @@ export const PendingQueueTile = memo(
                 <div className="flex flex-col items-center gap-1 px-1">
                   <Icon name="clock" size={14} className="text-subtle" />
                   {tile.prompt ? (
-                    <span className="line-clamp-2 text-center text-[9.5px] leading-tight text-muted">
+                    <span className="line-clamp-2 text-center text-[11px] leading-tight text-muted">
                       {tile.prompt}
                     </span>
                   ) : null}
@@ -485,18 +486,18 @@ export const PendingQueueTile = memo(
               )}
             </div>
 
-            <span className="tnum absolute top-[3px] left-[3px] rounded bg-slate-900/75 px-1 py-0.5 text-[9.5px] font-semibold leading-none text-white">
+            <span className="tnum absolute top-[3px] left-[3px] rounded bg-slate-900/75 px-1 py-0.5 text-[11px] font-semibold leading-none text-white">
               {formatOrderNo(tile.taskIndex)}
             </span>
 
             {rewashCount > 0 ? (
-              <span className="absolute bottom-[3px] left-[3px] rounded bg-amber-600/95 px-1 py-0.5 text-[9px] font-semibold leading-none text-white">
+              <span className="absolute bottom-[3px] left-[3px] rounded bg-amber-600/95 px-1 py-0.5 text-[10px] font-semibold leading-none text-white">
                 二次洗
               </span>
             ) : null}
           </div>
 
-          <div className="truncate border-t border-divider px-1.5 py-0.5 text-[10px] text-muted">
+          <div className="truncate border-t border-divider px-1.5 py-0.5 text-[11px] text-muted">
             {tile.title || `任务 ${formatOrderNo(tile.taskIndex)}`}
           </div>
         </div>

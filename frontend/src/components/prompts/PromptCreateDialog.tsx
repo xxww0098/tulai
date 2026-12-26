@@ -6,28 +6,10 @@ import {
   kindIcon,
   normalizeKindLabel,
 } from "@/components/prompts/promptBlocks";
-import {
-  Badge,
-  Button,
-  Dialog,
-  Icon,
-  Input,
-  Select,
-  Switch,
-  Textarea,
-  Tooltip,
-  type MenuActionItem,
-} from "@/components/ui";
+import { Button, Dialog, Icon, Input, Select, Switch, Textarea, type MenuActionItem } from "@/components/ui";
 import { Prompts, invokeIpc } from "@/lib/ipc";
 import type { UseSyncedDraftResult } from "@/lib/useSyncedDraft";
-import {
-  TAB_FISSION,
-  TAB_GEN,
-  TAB_WASH,
-  refreshPrompts,
-  showToast,
-  type PromptTemplateDTO,
-} from "@/store";
+import { TAB_FISSION, TAB_GEN, TAB_WASH, refreshPrompts, showToast, type PromptTemplateDTO } from "@/store";
 
 export type WorkbenchApplyTarget = {
   tab: number;
@@ -35,9 +17,7 @@ export type WorkbenchApplyTarget = {
   batchMode?: "0" | "1";
 };
 
-export function buildApplyMenuItems(
-  onApply: (target: WorkbenchApplyTarget) => void,
-): MenuActionItem[] {
+export function buildApplyMenuItems(onApply: (target: WorkbenchApplyTarget) => void): MenuActionItem[] {
   return [
     {
       id: "apply-gen-text",
@@ -54,7 +34,7 @@ export function buildApplyMenuItems(
     {
       id: "apply-wash",
       label: "填入批量洗图",
-      icon: "wand-sparkles",
+      icon: "file-image",
       onSelect: () => onApply({ tab: TAB_WASH, label: "批量洗图" }),
     },
     {
@@ -69,26 +49,17 @@ export function buildApplyMenuItems(
 export function buildOverflowMenuItems({
   text,
   selectedIsBln,
-  onCopyBody,
   onDuplicate,
   onRestoreBuiltin,
   onRequestDelete,
 }: {
   text: string;
   selectedIsBln: boolean;
-  onCopyBody: () => void;
   onDuplicate: () => void;
   onRestoreBuiltin: () => void;
   onRequestDelete: () => void;
 }): MenuActionItem[] {
   const items: MenuActionItem[] = [
-    {
-      id: "menu-copy-body",
-      label: "复制正文",
-      icon: "copy",
-      disabled: !text.trim(),
-      onSelect: onCopyBody,
-    },
     {
       id: "menu-duplicate",
       label: "另存为副本",
@@ -101,6 +72,7 @@ export function buildOverflowMenuItems({
   if (selectedIsBln) {
     items.push({
       id: "menu-restore",
+      "data-testid": "prompts-restore-btn",
       label: "恢复默认",
       icon: "rotate-ccw",
       onSelect: onRestoreBuiltin,
@@ -108,6 +80,7 @@ export function buildOverflowMenuItems({
   } else {
     items.push({
       id: "menu-delete",
+      "data-testid": "prompts-delete-btn",
       label: "删除模板",
       icon: "trash-2",
       danger: true,
@@ -172,33 +145,20 @@ export function PromptsToolbar({
     <PageToolbar
       left={
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-1.5">
-            <Switch
-              data-testid="prompts-suffix-checkbox"
-              size="small"
-              checked={useSuffix}
-              aria-label="启用生图全局后缀"
-              onCheckedChange={onToggleSuffix}
-            />
-            <span className="text-xs font-medium text-ink select-none">全局后缀</span>
-            <Tooltip
-              content="仅在「自由生图」发送时换行追加到提示词末尾；批量洗图与裂变不附加"
-              side="bottom"
-            >
-              <Badge
-                tabIndex={0}
-                text="仅自由生图"
-                variant={useSuffix ? "accent" : "neutral"}
-                className="focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--focus-ring)]"
-              />
-            </Tooltip>
-          </div>
+          <Switch
+            data-testid="prompts-suffix-checkbox"
+            size="small"
+            checked={useSuffix}
+            label="自由生图后缀"
+            aria-label="启用生图全局后缀"
+            onCheckedChange={onToggleSuffix}
+          />
           <Input
             ref={suffixInputRef}
             data-testid="prompts-suffix-input"
             size="small"
             value={suffixDraft.value}
-            placeholder="如：超清摄影质感，光影自然，无水印"
+            placeholder="在每条提示词末尾追加"
             aria-label="全局提示词后缀"
             onChange={(e) => suffixDraft.onChange(e.target.value)}
             onCompositionStart={suffixDraft.onCompositionStart}
@@ -221,8 +181,7 @@ export function PromptsToolbar({
                 </button>
               ) : null
             }
-            wrapperClassName="w-[180px] sm:w-[220px] lg:w-[272px]"
-            className="w-[180px] sm:w-[220px] lg:w-[272px]"
+            wrapperClassName="w-[230px] lg:w-[300px]"
           />
         </div>
       }
@@ -232,7 +191,7 @@ export function PromptsToolbar({
           text="新建模板"
           size="small"
           icon="plus"
-          variant="primary"
+          variant="outline"
           onClick={onOpenNewDialog}
         />
       }
@@ -302,7 +261,7 @@ export function PromptCreateDialog({
             ref={newNameInputRef}
             data-testid="prompts-new-name"
             value={newName}
-            placeholder="模板名称，如：电商白底主图"
+            placeholder="模板名称"
             aria-label="新建模板名称"
             onChange={(e) => onNewNameChange(e.target.value)}
             className="flex-1"
@@ -320,15 +279,11 @@ export function PromptCreateDialog({
         <Textarea
           data-testid="prompts-new-body"
           value={newText}
-          placeholder="输入模板正文内容..."
+          placeholder="提示词正文"
           aria-label="新建模板内容"
           onChange={(e) => onNewTextChange(e.target.value)}
           className="h-[180px] rounded-[12px] border-hairline bg-sunken/70 p-3 text-[13px] leading-[1.65] focus:bg-field"
         />
-        <div className="flex items-center justify-between text-[11px] text-muted">
-          <span>{getTargetWorkbench(newKind).label}模式下可直接从模板列表填入</span>
-          <span className="tnum">{newText.length} 字符</span>
-        </div>
       </div>
     </Dialog>
   );

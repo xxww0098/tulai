@@ -231,23 +231,13 @@ func TestRunRejectsEmptyImagesAndPrompts(t *testing.T) {
 	}
 }
 
-func TestRunChromeAndEdgeRequireBrowsers(t *testing.T) {
-	for _, backend := range []string{"", "Chrome", "Edge", "Builtin", "ego lite"} {
-		t.Run(backend, func(t *testing.T) {
-			st, err := store.Open(filepath.Join(t.TempDir(), "config.db"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer st.Close()
-			st.Set("browser_backend", backend)
-			e := NewEngine(st, nil, nil, "")
-			err = e.Run(context.Background(), Options{Platforms: []string{"千问"}, Prompts: []string{"画一只猫"}}, func(Task) {
-				t.Fatal("没有浏览器实例时不应开始任务")
-			}, func(Progress) {})
-			if err == nil || err.Error() != "平台[千问]没有配置浏览器，请先在浏览器管理中添加" {
-				t.Fatalf("err = %v", err)
-			}
-		})
+func TestRunRequiresAccount(t *testing.T) {
+	e := NewEngine(openTaskStore(t), nil, nil, "")
+	err := e.Run(t.Context(), Options{Platforms: []string{"千问"}, Prompts: []string{"画一只猫"}}, func(Task) {
+		t.Fatal("没有浏览器实例时不应开始任务")
+	}, func(Progress) {})
+	if err == nil || err.Error() != "平台[千问]没有配置浏览器，请先在浏览器管理中添加" {
+		t.Fatalf("err = %v", err)
 	}
 }
 
@@ -287,19 +277,16 @@ func addBrowsers(t *testing.T, st *store.Store, platforms ...string) {
 	}
 }
 
-func TestBackendSettingsUseFingerprintSession(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "config.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	e := NewEngine(st, nil, nil, "")
+func TestSessionIsScopedToProviderAndAccount(t *testing.T) {
+	e := NewEngine(openTaskStore(t), nil, nil, "")
 	session := &cdp.Session{}
-	e.sessions["Fingerprint:豆包:1"] = session
-	for _, value := range []string{"", "unknown", "Fingerprint"} {
-		st.Set("browser_backend", value)
-		if got, err := e.session(context.Background(), "豆包", 1, nil); err != nil || got != session {
-			t.Fatalf("%s: %p %v", value, got, err)
+	e.sessions[sessionKey{"豆包", 1}] = session
+	if got, err := e.session(t.Context(), "豆包", 1, nil); err != nil || got != session {
+		t.Fatalf("cached session = %p %v", got, err)
+	}
+	for _, other := range []sessionKey{{"千问", 1}, {"豆包", 11}} {
+		if got, err := e.session(t.Context(), other.platform, other.browserID, nil); err == nil || got != nil {
+			t.Fatalf("reused another account's session %+v", other)
 		}
 	}
 }
@@ -310,7 +297,7 @@ func TestRunStartBrowserDifferentPlatformCounts(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	st.Set("browser_backend", "Chrome")
+
 	for _, platform := range []string{"豆包", "豆包", "豆包", "千问"} {
 		if _, err := st.AddBrowser(platform, "test", ""); err != nil {
 			t.Fatal(err)
@@ -335,7 +322,7 @@ func TestRunConcurrentProgress(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	st.Set("browser_backend", "Chrome")
+
 	const count = 2
 	for range count {
 		if _, err := st.AddBrowser("豆包", "test", ""); err != nil {
@@ -405,7 +392,7 @@ func TestRunSerializesEachBrowser(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer st.Close()
-			st.Set("browser_backend", backend)
+
 			opts := Options{Platforms: []string{"豆包"}, Images: make([]string, 4), Concurrency: 4}
 			for range 2 {
 				if _, err := st.AddBrowser("豆包", "test", ""); err != nil {
@@ -1621,7 +1608,6 @@ func TestUnmatchedWashKeepsBatchNameWhenAutoNumber(t *testing.T) {
 
 func TestWashConcurrentResultsMatchTheirSources(t *testing.T) {
 	st := openRotateStore(t)
-	st.Set("browserBackend", "fingerprint")
 	addNamed(t, st, "豆包", "甲")
 	addNamed(t, st, "豆包", "乙")
 	dir := t.TempDir()
@@ -1685,7 +1671,6 @@ func TestWashConcurrentResultsMatchTheirSources(t *testing.T) {
 
 func TestWashSameNameSourcesKeepTaskAssociation(t *testing.T) {
 	st := openRotateStore(t)
-	st.Set("browserBackend", "fingerprint")
 	addNamed(t, st, "豆包", "甲")
 	addNamed(t, st, "豆包", "乙")
 	dir := t.TempDir()

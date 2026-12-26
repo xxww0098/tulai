@@ -116,19 +116,34 @@ func TestQianwenRetryWaitsForGeneration(t *testing.T) {
 	}
 }
 
+func TestGeminiRespectsLongResultWait(t *testing.T) {
+	e := NewEngine(nil, nil, nil, "")
+	for _, tc := range []struct{ seconds, want int }{
+		{0, 240}, {30, 30}, {240, 240}, {420, 420}, {1800, 1800}, {2000, 1800},
+	} {
+		e.opts.WaitResultSeconds = tc.seconds
+		if got := e.resultWaitFor(&Task{Platform: "Gemini"}); got != time.Duration(tc.want)*time.Second {
+			t.Errorf("Gemini wait for %ds = %s, want %ds", tc.seconds, got, tc.want)
+		}
+	}
+	if got := e.resultWaitFor(&Task{Platform: "千问"}); got != 4*time.Minute {
+		t.Errorf("other platforms: %s", got)
+	}
+}
+
 func TestResultWaitHardCap(t *testing.T) {
 	e := NewEngine(nil, nil, nil, "")
 	e.opts.WaitResultSeconds = 1800
-	if e.resultWait() != 4*time.Minute {
-		t.Fatalf("cap = %s", e.resultWait())
+	if e.resultWait("千问") != 4*time.Minute {
+		t.Fatalf("cap = %s", e.resultWait("千问"))
 	}
 	e.opts.WaitResultSeconds = 30
-	if e.resultWait() != 30*time.Second {
-		t.Fatalf("short = %s", e.resultWait())
+	if e.resultWait("千问") != 30*time.Second {
+		t.Fatalf("short = %s", e.resultWait("千问"))
 	}
 	e.opts.WaitResultSeconds = 0
-	if e.resultWait() != 4*time.Minute {
-		t.Fatalf("default = %s", e.resultWait())
+	if e.resultWait("千问") != 4*time.Minute {
+		t.Fatalf("default = %s", e.resultWait("千问"))
 	}
 }
 

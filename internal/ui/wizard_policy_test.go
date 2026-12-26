@@ -5,22 +5,22 @@ import (
 	"testing"
 	"time"
 
-	"github.com/xxww0098/tulai/internal/browser"
 	"github.com/xxww0098/tulai/internal/store"
 )
 
 func TestPlanAccountBrowser(t *testing.T) {
-	need := planAccountBrowser(browser.KindFingerprint, false, true)
-	if need.CanNext || !need.NeedsDownload || need.Backend != browser.KindFingerprint {
+	const version = "159.0.8154.113-v118"
+	need := planAccountBrowser(version, false, true)
+	if need.CanNext || !need.NeedsDownload || need.Title != "安装 Chromium "+version {
 		t.Fatalf("missing: %+v", need)
 	}
-	fpReady := planAccountBrowser(browser.KindFingerprint, true, true)
-	if !fpReady.CanNext || fpReady.NeedsDownload || fpReady.Backend != browser.KindFingerprint {
-		t.Fatalf("fingerprint ready: %+v", fpReady)
+	ready := planAccountBrowser(version, true, true)
+	if !ready.CanNext || ready.NeedsDownload || ready.Title != "Chromium "+version+" 已就绪" {
+		t.Fatalf("ready: %+v", ready)
 	}
-	fpBlocked := planAccountBrowser(browser.KindFingerprint, false, false)
-	if fpBlocked.CanNext || fpBlocked.NeedsDownload || fpBlocked.Blocked == "" || fpBlocked.Backend != browser.KindFingerprint || fpBlocked.Kind != browser.KindFingerprint {
-		t.Fatalf("fingerprint blocked: %+v", fpBlocked)
+	blocked := planAccountBrowser("", false, false)
+	if blocked.CanNext || blocked.NeedsDownload || blocked.Blocked == "" || blocked.Title != "当前架构不支持 Chromium" {
+		t.Fatalf("blocked: %+v", blocked)
 	}
 }
 

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/xxww0098/tulai/fingerprint/kernel"
 	"github.com/xxww0098/tulai/internal/browser"
 	"github.com/xxww0098/tulai/internal/cdp"
 	"github.com/xxww0098/tulai/internal/store"
@@ -15,8 +16,8 @@ import (
 
 func TestManagedFingerprintAccountSessions(t *testing.T) {
 	config := os.Getenv("TULAI_FINGERPRINT_TEST_DATA")
-	if _, ok := browser.InstalledRuntime(config, browser.KindFingerprint); !ok {
-		t.Skip("requires a tulai-managed Fingerprint test runtime")
+	if _, ok := kernel.Installed(config); !ok {
+		t.Skip("requires a tulai-managed Chromium test runtime")
 	}
 	for _, name := range []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"} {
 		t.Setenv(name, "")
@@ -39,11 +40,11 @@ func TestManagedFingerprintAccountSessions(t *testing.T) {
 	}
 	var canvasHashes []string
 	for _, name := range []string{"fp-first", "fp-second"} {
-		row, err := db.AddManagedBrowser("豆包", name, browser.ProfileDir(root, browser.KindFingerprint, name), browser.KindFingerprint)
+		row, err := db.AddBrowser("豆包", name, browser.ProfileDir(root, name))
 		if err != nil {
 			t.Fatal(err)
 		}
-		endpoint, err := manager.StartTask(t.Context(), row, root, browser.KindFingerprint, server.URL)
+		endpoint, err := manager.StartTask(t.Context(), row, root, server.URL)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -95,7 +96,7 @@ func TestManagedFingerprintAccountSessions(t *testing.T) {
 		if err != nil || !bytes.HasPrefix(png, []byte("\x89PNG")) {
 			t.Fatalf("capture: %v", err)
 		}
-		if err := browser.RemoveProfile(root, browser.KindFingerprint, row); err == nil {
+		if err := browser.RemoveProfile(root, row); err == nil {
 			t.Fatal("deleted an active account")
 		}
 		manager.Stop(row.ID)

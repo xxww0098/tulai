@@ -181,8 +181,8 @@ func (a *App) syncOutputCaps(platform string) error {
 func (a *App) syncOneOutputCaps(ctx context.Context, platform string, row store.Browser) (store.ProviderOutputCaps, error) {
 	if a.manager != nil && a.manager.IsRunning(row.ID) {
 		if ep := loginEndpoint(row); ep != "" {
-			if caps, err := a.probeOutputCaps(ctx, platform, ep); err == nil {
-				return caps, nil
+			if caps, err := a.probeOutputCaps(ctx, platform, ep); err == nil || errors.Is(err, cdp.ErrDoubaoWorkMode) {
+				return caps, err
 			}
 		}
 	}
@@ -224,8 +224,8 @@ func (a *App) pollOutputCaps(ctx context.Context, platform, endpoint, home strin
 				probeCtx, probeCancel := context.WithTimeout(ctx, min(10*time.Second, max(time.Second, time.Until(deadline))))
 				caps, pErr := a.probeOutputCaps(probeCtx, platform, endpoint)
 				probeCancel()
-				if pErr == nil {
-					return caps, nil
+				if pErr == nil || errors.Is(pErr, cdp.ErrDoubaoWorkMode) {
+					return caps, pErr
 				}
 				lastErr = pErr
 			}
