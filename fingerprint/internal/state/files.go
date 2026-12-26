@@ -22,7 +22,7 @@ func Read(path string, limit int64) ([]byte, error) {
 	if !info.Mode().IsRegular() || info.Size() > limit {
 		return nil, fmt.Errorf("无效的浏览器文件 %s", filepath.Base(path))
 	}
-	f, err := os.Open(path)
+	f, err := openShared(path)
 	if err != nil {
 		return nil, err
 	}
@@ -32,6 +32,21 @@ func Read(path string, limit int64) ([]byte, error) {
 		return nil, fmt.Errorf("浏览器文件 %s 过大", filepath.Base(path))
 	}
 	return data, err
+}
+
+// openShared opens a file that another goroutine or process may be replacing
+// right now. Windows refuses that open with a sharing violation for as long as
+// the replacement holds the entry. The entry is never partial, so the caller
+// only has to open it again.
+func openShared(path string) (*os.File, error) {
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		f, err := os.Open(path)
+		if err == nil || !inUse(err) || !time.Now().Before(deadline) {
+			return f, err
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 }
 
 // Write replaces a file in one rename. Each writer stages its own private copy.

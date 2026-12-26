@@ -80,13 +80,18 @@ func TestFingerprintStrictCSPAndStealthSignals(t *testing.T) {
 	}
 	defer s.Close()
 
-	s.AppendNavigateScript(`window.__tulaiAsyncProbe = new Promise(r => setTimeout(() => r(window.tulaiCall('cspAsync', 'from-timer')), 20));`)
+	// The probe arms itself only in the main frame of the document this test
+	// inspects. AppendNavigateScript also runs the script in the page that is
+	// already open, and the init script reaches the page's same-origin iframe;
+	// on a slow machine either of those timers reaches the handler besides the
+	// one that counts.
+	s.AppendNavigateScript(`if (window === window.top && location.search === '?armed') window.__tulaiAsyncProbe = new Promise(r => setTimeout(() => r(window.tulaiCall('cspAsync', 'from-timer')), 20));`)
 	var asyncCalls atomic.Int32
 	s.Handle("cspAsync", func(v string) string {
 		asyncCalls.Add(1)
 		return `{"got":"` + v + `"}`
 	})
-	if err := s.Navigate(server.URL); err != nil {
+	if err := s.Navigate(server.URL + "/?armed"); err != nil {
 		t.Fatal(err)
 	}
 	var calls atomic.Int32
