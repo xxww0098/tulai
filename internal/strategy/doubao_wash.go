@@ -24,6 +24,15 @@ var ErrWashNeedsReview = errors.New("豆包已确认接收本批，部分结果�
 
 var errWashReplyPending = errors.New("豆包会话显示本轮仍在生成")
 
+var (
+	errWashUploadRejected   = errors.New("豆包拒绝接收本批附件")
+	washAttachBaseTimeout   = 30 * time.Second
+	washAttachActiveTimeout = 50 * time.Second
+	washAttachSliceTimeout  = 5 * time.Second
+	washAttachToastSettle   = 600 * time.Millisecond
+	washAttachRetrySettle   = 1000 * time.Millisecond
+)
+
 // 图格完成可能只表示一组图已经出现。少图时等回复操作栏和所有图格连续稳定，
 // 再读一次会话；读取期间页面若有变化，丢弃这次核对，继续等本轮结果。
 const doubaoShortReplySettle = 8 * time.Second
@@ -119,10 +128,18 @@ func (d Doubao) UploadFiles(s *cdp.Session, files []string) error {
 		for i, name := range d.washNames {
 			paths[i] = filepath.Join(d.washDir, name)
 		}
+		captureDoubaoUploadToastBaseline(s)
 		if err := chooseUpload(s, paths, false); err == nil {
 			checkErr := checkWashAttachmentsSet(s, d.washNames, true)
 			if checkErr == nil {
 				return nil
+			}
+			if s.Ctx().Err() != nil {
+				return checkErr
+			}
+			if errors.Is(checkErr, errWashUploadRejected) {
+				_ = clearWashAttachments(s)
+				return checkErr
 			}
 			if !clearWashAttachments(s) {
 				return checkErr
@@ -139,6 +156,7 @@ func (d Doubao) UploadFiles(s *cdp.Session, files []string) error {
 	// Some Doubao file choosers accept just one file at a time. Verify each
 	// attachment in the composer before selecting the next one for this message.
 	for i, name := range d.washNames {
+		captureDoubaoUploadToastBaseline(s)
 		if err := chooseUpload(s, []string{filepath.Join(d.washDir, name)}, false); err != nil {
 			if diag, diagErr := s.Evaluate(`window.tulaiUploadAncestorDiagnostic ? tulaiUploadAncestorDiagnostic() : ""`); diagErr == nil && diag != "" {
 				logging.Log.Debugf("豆包逐张上传诊断: %s", diag)
@@ -152,12 +170,93 @@ func (d Doubao) UploadFiles(s *cdp.Session, files []string) error {
 	return nil
 }
 
+type doubaoAttachmentFileInput struct {
+	TestID   string `json:"testid"`
+	Multiple bool   `json:"multiple"`
+	Files    int    `json:"files"`
+	InScope  bool   `json:"inScope"`
+}
+
+type doubaoAttachmentStatus struct {
+	HasComposer    bool                        `json:"hasComposer"`
+	HasScope       bool                        `json:"hasScope"`
+	ScopeTag       string                      `json:"scopeTag"`
+	CardCount      int                         `json:"cardCount"`
+	DocCardCount   int                         `json:"docCardCount"`
+	MatchedCount   int                         `json:"matchedCount"`
+	UnnamedCount   int                         `json:"unnamedCount"`
+	UploadingCount int                         `json:"uploadingCount"`
+	ProgressSample []string                    `json:"progressSample"`
+	RetryCount     int                         `json:"retryCount"`
+	Busy           bool                        `json:"busy"`
+	ToastCode      string                      `json:"toastCode"`
+	FileInputs     []doubaoAttachmentFileInput `json:"fileInputs"`
+}
+
+func captureDoubaoUploadToastBaseline(s *cdp.Session) {
+	if s == nil {
+		return
+	}
+	_, _ = s.Evaluate(`(() => {
+		` + doubaoPagePrelude() + `
+		const page = window.__tulaiWashPage;
+		window.__tulaiDoubaoUploadToastBaseline = new Set(page && typeof page.uploadToastNodes === 'function' ? page.uploadToastNodes(document) : []);
+		return 1;
+	})()`)
+}
+
+func washUploadToastReason(code string) string {
+	switch code {
+	case "format":
+		return "图片格式不受支持"
+	case "size_or_dim":
+		return "图片尺寸过小或体积超过限制"
+	case "max_count":
+		return "图片数量超过当前限制"
+	case "upload_failed":
+		return "部分文件上传或解析失败"
+	case "clear_first":
+		return "需要先清空当前输入区附件"
+	default:
+		return "上传被页面拒收"
+	}
+}
+
+func formatProgressSample(samples []string) string {
+	if len(samples) == 0 {
+		return ""
+	}
+	return "（" + strings.Join(samples, "/") + "）"
+}
+
+func logDoubaoAttachmentDiagnostic(prefix string, expected int, st doubaoAttachmentStatus) {
+	inputs := make([]string, 0, len(st.FileInputs))
+	for _, inp := range st.FileInputs {
+		inputs = append(inputs, fmt.Sprintf("{testid=%s,multi=%t,files=%d,inScope=%t}", inp.TestID, inp.Multiple, inp.Files, inp.InScope))
+	}
+	logging.Log.Debugf("%s：期望 %d 张，输入区 %d 张卡（全页 %d，匹配 %d，无名 %d，上传中 %d%s，失败 %d，busy=%t，hasComposer=%t，hasScope=%t，scopeTag=%s，toast=%s，fileInputs=[%s]）",
+		prefix, expected, st.CardCount, st.DocCardCount, st.MatchedCount, st.UnnamedCount,
+		st.UploadingCount, formatProgressSample(st.ProgressSample), st.RetryCount, st.Busy,
+		st.HasComposer, st.HasScope, st.ScopeTag, st.ToastCode, strings.Join(inputs, ","))
+}
+
 // clearWashAttachments 在多选批量上传部分失败后清理输入区残留附件，确认归零后才允许回退逐张上传。
 func clearWashAttachments(s *cdp.Session) bool {
 	out, err := s.EvaluateAsync(`(async () => {
+		` + doubaoPagePrelude() + `
 		const page = window.__tulaiWashPage;
-		const names = () => (page && typeof page.attachmentNames === 'function') ? page.attachmentNames(document) : [];
-		if (names().length === 0) return true;
+		const scopeCount = () => (page && typeof page.attachmentCount === 'function')
+			? page.attachmentCount(document)
+			: ((page && typeof page.attachmentNames === 'function') ? page.attachmentNames(document).length : 0);
+		const docCount = () => {
+			if (page && typeof page.attachmentStatus === 'function') return page.attachmentStatus(document).docCardCount;
+			return Array.from(document.querySelectorAll('[data-testid="attachment-image-card"]')).filter(el => {
+				const r = el.getBoundingClientRect ? el.getBoundingClientRect() : { width: 0, height: 0 };
+				const st = getComputedStyle(el);
+				return r.width > 5 && r.height > 5 && st.display !== 'none' && st.visibility !== 'hidden' && parseFloat(st.opacity || '1') > 0.05;
+			}).length;
+		};
+		if (scopeCount() === 0) return docCount() === 0;
 		const deadline = Date.now() + 4000;
 		for (let round = 0; round < 3 && Date.now() < deadline; round++) {
 			if (page && typeof page.removeButtons === 'function' && typeof page.composer === 'function') {
@@ -170,7 +269,7 @@ func clearWashAttachments(s *cdp.Session) bool {
 						else if (typeof btn.dispatchEvent === 'function') btn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
 					} catch (e) {}
 					await new Promise(resolve => setTimeout(resolve, 30));
-					if (names().length === 0) return true;
+					if (scopeCount() === 0 && docCount() === 0) return true;
 				}
 			}
 			if (typeof window.tulaiCleanComposer === 'function') {
@@ -178,63 +277,164 @@ func clearWashAttachments(s *cdp.Session) bool {
 			}
 			const waitUntil = Math.min(deadline, Date.now() + 800);
 			while (Date.now() < waitUntil) {
-				if (names().length === 0) return true;
+				if (scopeCount() === 0 && docCount() === 0) return true;
 				await new Promise(resolve => setTimeout(resolve, 40));
 			}
 		}
-		return names().length === 0;
+		return scopeCount() === 0 && docCount() === 0;
 	})()`)
 	return err == nil && out == "true"
 }
 
 func checkWashAttachmentsSet(s *cdp.Session, names []string, wait bool) error {
-	expected, _ := json.Marshal(names)
-	timeout := 0
-	if wait {
-		timeout = 30000
-	}
-	out, err := s.EvaluateAsync(fmt.Sprintf(`(async () => {
-		const page = window.__tulaiWashPage, expected = %s, want = new Set(expected), deadline = Date.now() + %d;
-		for (;;) {
-			const names = page.attachmentNames(document);
-			if (names.length === expected.length && new Set(names).size === want.size &&
-				names.every(name => want.has(name)) && page.freshAttachment(document, new Set())) return true;
-			if (Date.now() >= deadline) return false;
-			await new Promise(resolve => setTimeout(resolve, 40));
-		}
-	})()`, expected, timeout))
-	if err != nil {
-		return err
-	}
-	if out != "true" {
-		return fmt.Errorf("豆包输入区未确认本批 %d 张附件的名称", len(names))
-	}
-	return nil
+	return waitWashAttachments(s, names, false, wait)
 }
 
 func checkWashAttachments(s *cdp.Session, names []string, wait bool) error {
+	return waitWashAttachments(s, names, true, wait)
+}
+
+func waitWashAttachments(s *cdp.Session, names []string, exactOrder bool, wait bool) error {
 	expected, _ := json.Marshal(names)
-	timeout := 0
-	if wait {
-		timeout = 30000
+	timeoutMsg := fmt.Sprintf("豆包输入区未确认本批 %d 张附件的名称", len(names))
+	if exactOrder {
+		timeoutMsg = fmt.Sprintf("豆包输入区未确认本批前 %d 张附件的名称和顺序", len(names))
 	}
-	out, err := s.EvaluateAsync(fmt.Sprintf(`(async () => {
-		const page = window.__tulaiWashPage, expected = %s, deadline = Date.now() + %d;
-		for (;;) {
-			const names = page.attachmentNames(document);
-			if (names.length === expected.length && expected.every((name, i) => name === names[i]) &&
-				page.freshAttachment(document, new Set())) return true;
-			if (Date.now() >= deadline) return false;
-			await new Promise(resolve => setTimeout(resolve, 40));
+	type sliceReply struct {
+		OK             bool                   `json:"ok"`
+		Reason         string                 `json:"reason"`
+		ToastElapsedMs int64                  `json:"toastElapsedMs"`
+		RetryElapsedMs int64                  `json:"retryElapsedMs"`
+		Status         doubaoAttachmentStatus `json:"status"`
+	}
+	runSlice := func(sliceMs int64, toastElapsedMs, retryElapsedMs int64) (sliceReply, error) {
+		out, err := s.EvaluateAsync(fmt.Sprintf(`(async () => {
+			%s
+			const page = window.__tulaiWashPage;
+			const expected = %s;
+			const exactOrder = %t;
+			const want = new Set(expected);
+			const sliceMs = %d;
+			const toastSettleMs = %d;
+			const retrySettleMs = %d;
+			const priorToastMs = %d;
+			const priorRetryMs = %d;
+			const deadline = Date.now() + sliceMs;
+			let toastSince = priorToastMs > 0 ? Date.now() - priorToastMs : 0;
+			let retrySince = priorRetryMs > 0 ? Date.now() - priorRetryMs : 0;
+			let lastStatus = null;
+			for (;;) {
+				const st = page.attachmentStatus(document, window.__tulaiDoubaoUploadToastBaseline);
+				const names = Array.isArray(st.names) ? st.names : [];
+				const matchedCount = exactOrder
+					? names.reduce((acc, name, i) => acc + (i < expected.length && name === expected[i] ? 1 : 0), 0)
+					: names.reduce((acc, name) => acc + (want.has(name) ? 1 : 0), 0);
+				st.matchedCount = matchedCount;
+				lastStatus = st;
+				const namesOK = exactOrder
+					? (names.length === expected.length && expected.every((name, i) => name === names[i]))
+					: (names.length === expected.length && new Set(names).size === want.size && names.every(name => want.has(name)));
+				if (namesOK && st.retryCount === 0 && page.freshAttachment(document, new Set())) {
+					return { ok: true, status: st };
+				}
+				const now = Date.now();
+				if (sliceMs > 0) {
+					if (st.toastCode) {
+						if (!toastSince) toastSince = now;
+						if (st.cardCount < expected.length || st.retryCount > 0 || (now - toastSince >= toastSettleMs)) {
+							return { ok: false, reason: 'toast', toastElapsedMs: now - toastSince, retryElapsedMs: retrySince ? now - retrySince : 0, status: st };
+						}
+					} else {
+						toastSince = 0;
+					}
+					if (st.retryCount > 0 && st.uploadingCount === 0) {
+						if (!retrySince) retrySince = now;
+						if (now - retrySince >= retrySettleMs) {
+							return { ok: false, reason: 'retry', toastElapsedMs: toastSince ? now - toastSince : 0, retryElapsedMs: now - retrySince, status: st };
+						}
+					} else {
+						retrySince = 0;
+					}
+				}
+				if (now >= deadline) {
+					return { ok: false, reason: 'pending', toastElapsedMs: toastSince ? now - toastSince : 0, retryElapsedMs: retrySince ? now - retrySince : 0, status: lastStatus };
+				}
+				await new Promise(resolve => setTimeout(resolve, 40));
+			}
+		})()`, doubaoPagePrelude(), expected, exactOrder, sliceMs, washAttachToastSettle.Milliseconds(), washAttachRetrySettle.Milliseconds(), toastElapsedMs, retryElapsedMs))
+		var res sliceReply
+		if err != nil {
+			return res, err
 		}
-	})()`, expected, timeout))
-	if err != nil {
-		return err
+		if parseErr := cdp.ParseJSValue(out, &res); parseErr != nil {
+			return res, parseErr
+		}
+		return res, nil
 	}
-	if out != "true" {
-		return fmt.Errorf("豆包输入区未确认本批前 %d 张附件的名称和顺序", len(names))
+
+	if !wait {
+		res, err := runSlice(0, 0, 0)
+		if err != nil {
+			return err
+		}
+		if res.OK {
+			return nil
+		}
+		logDoubaoAttachmentDiagnostic("豆包附件即时核对未通过", len(names), res.Status)
+		if res.Status.RetryCount > 0 {
+			return fmt.Errorf("%w: 豆包有 %d 张附件上传失败（显示重试状态）", errWashUploadRejected, res.Status.RetryCount)
+		}
+		return errors.New(timeoutMsg)
 	}
-	return nil
+
+	start := time.Now()
+	var toastElapsedMs, retryElapsedMs int64
+	for {
+		remaining := washAttachActiveTimeout - time.Since(start)
+		if remaining <= 0 {
+			remaining = 0
+		}
+		slice := min(washAttachSliceTimeout, remaining)
+		if slice <= 0 {
+			slice = time.Millisecond
+		}
+		res, err := runSlice(slice.Milliseconds(), toastElapsedMs, retryElapsedMs)
+		if err != nil {
+			return err
+		}
+		toastElapsedMs = res.ToastElapsedMs
+		retryElapsedMs = res.RetryElapsedMs
+		if res.OK {
+			return nil
+		}
+		if res.Reason == "toast" {
+			logDoubaoAttachmentDiagnostic("豆包附件上传被拒", len(names), res.Status)
+			return fmt.Errorf("%w: %s", errWashUploadRejected, washUploadToastReason(res.Status.ToastCode))
+		}
+		if res.Reason == "retry" {
+			logDoubaoAttachmentDiagnostic("豆包附件显示失败重试", len(names), res.Status)
+			return fmt.Errorf("%w: 豆包有 %d 张附件上传失败（显示重试状态）", errWashUploadRejected, res.Status.RetryCount)
+		}
+		if err := s.Ctx().Err(); err != nil {
+			return err
+		}
+		limit := washAttachBaseTimeout
+		if res.Status.CardCount > 0 && res.Status.UploadingCount > 0 {
+			limit = washAttachActiveTimeout
+		}
+		if time.Since(start) >= limit {
+			logDoubaoAttachmentDiagnostic("豆包附件确认超时", len(names), res.Status)
+			if res.Status.DocCardCount > 0 && res.Status.CardCount == 0 {
+				return fmt.Errorf("%w: 豆包页面已显示 %d 张附件卡但不在当前输入区范围内", errWashUploadRejected, res.Status.DocCardCount)
+			}
+			return errors.New(timeoutMsg)
+		}
+		elapsedSec := max(1, int(time.Since(start).Round(time.Second)/time.Second))
+		logging.Log.Debugf("豆包附件等待中（%ds）：期望 %d 张，输入区 %d 张卡（全页 %d，匹配 %d，无名 %d，上传中 %d%s，失败 %d，busy=%t）",
+			elapsedSec, len(names), res.Status.CardCount, res.Status.DocCardCount, res.Status.MatchedCount,
+			res.Status.UnnamedCount, res.Status.UploadingCount, formatProgressSample(res.Status.ProgressSample),
+			res.Status.RetryCount, res.Status.Busy)
+	}
 }
 
 func (d Doubao) WaitForResult(s *cdp.Session, timeout time.Duration) ([]Result, error) {

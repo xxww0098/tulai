@@ -288,11 +288,20 @@ globalThis.TULAIPage = (function () {
     return null
   }
 
+  const ATTACHMENT_CARD_SEL = '[data-testid="attachment-image-card"]'
+  const RETRY_MASK_SEL = '[class*="retryMask"],[class*="retry-mask"],[class*="retryIcon"],[class*="retry-icon"]'
+
   function attachmentScope(comp, entry) {
     if (!comp) return null
     const surface = closest(comp, '.guidance-input-surface')
-    if (surface && (!entry || surface.contains(entry))) return surface
     const chatInput = closest(comp, '[data-testid="chat_input"]')
+    if (surface && (!entry || surface.contains(entry))) {
+      if (chatInput && chatInput.contains && chatInput.contains(surface) && (!entry || chatInput.contains(entry)) &&
+          all(surface, ATTACHMENT_CARD_SEL).length === 0 && all(chatInput, ATTACHMENT_CARD_SEL).length > 0) {
+        return chatInput
+      }
+      return surface
+    }
     if (chatInput && (!entry || chatInput.contains(entry))) return chatInput
     const body = closest(comp, '[data-chat-input-body]')
     if (body && (!entry || body.contains(entry))) return body
@@ -1754,6 +1763,31 @@ globalThis.TULAIPage = (function () {
     return !!(input.files && input.files.length)
   }
 
+  function attachmentCardName(card) {
+    const label = String((card && card.getAttribute && card.getAttribute('aria-label')) || '').trim()
+    if (label) return label
+    const imgs = all(card, 'img')
+    for (let i = 0; i < imgs.length; i++) {
+      const alt = String(((imgs[i].getAttribute && imgs[i].getAttribute('alt')) || imgs[i].alt) || '').trim()
+      if (alt && !/^(?:image|img|图片|缩略图|预览)$/i.test(alt)) return alt
+    }
+    return ''
+  }
+
+  function isRetryAttachmentCard(card) {
+    return all(card, RETRY_MASK_SEL).some(visible)
+  }
+
+  function attachmentCards(doc) {
+    const comp = composer(doc)
+    const scope = attachmentScope(comp, uploadEntry(doc, comp))
+    return scope ? all(scope, ATTACHMENT_CARD_SEL).filter(visible) : []
+  }
+
+  function attachmentCount(doc) {
+    return attachmentCards(doc).length
+  }
+
   function freshAttachment(doc, baseline) {
     const comp = composer(doc)
     const scope = attachmentScope(comp, uploadEntry(doc, comp))
@@ -1761,8 +1795,9 @@ globalThis.TULAIPage = (function () {
     if (busy(scope)) return false
     // 豆包收下文件后会先挂 attachment-image-card。卡内 blob 预览经常长期 naturalWidth=0，
     // 不能干等解码；可见的附件卡本身就表示源图已进输入区。
-    const cards = all(scope, '[data-testid="attachment-image-card"]')
-    if (cards.some(function (card) { return visible(card) && baseline && !baseline.has(card) })) return true
+    const cards = all(scope, ATTACHMENT_CARD_SEL).filter(visible)
+    if (cards.some(isRetryAttachmentCard)) return false
+    if (cards.some(function (card) { return baseline && !baseline.has(card) })) return true
     const fresh = all(scope, 'img').filter(function (img) {
       return visible(img) && img.complete && img.naturalWidth > 0 && baseline && !baseline.has(img)
     })
@@ -1770,11 +1805,67 @@ globalThis.TULAIPage = (function () {
   }
 
   function attachmentNames(doc) {
-    const comp = composer(doc)
-    const scope = attachmentScope(comp, uploadEntry(doc, comp))
-    return all(scope, '[data-testid="attachment-image-card"]').filter(visible).map(function (card) {
-      return String(card.getAttribute('aria-label') || '')
+    return attachmentCards(doc).map(attachmentCardName)
+  }
+
+  function uploadToastNodes(doc) {
+    return all(doc, '[role="alert"],[class*="toast"],[class*="Toast"],[class*="notice"],[class*="Notice"]').filter(function (el) {
+      if (!visible(el)) return false
+      if (closest(el, USER_Q + ',' + ASSISTANT_Q + ',[data-testid="chat_input"],.guidance-input-surface')) return false
+      const text = normalize(el.innerText || el.textContent)
+      return text.length > 0 && text.length <= 240
     })
+  }
+
+  function uploadToastCode(doc, baselineNodes) {
+    const nodes = uploadToastNodes(doc)
+    for (let i = 0; i < nodes.length; i++) {
+      const node = nodes[i]
+      if (baselineNodes && typeof baselineNodes.has === 'function' && baselineNodes.has(node)) continue
+      const text = normalize(node.innerText || node.textContent)
+      if (/未上传暂不支持的格式|不支持.{0,24}文件类型/.test(text)) return 'format'
+      if (/图片尺寸不能小于|大小不超过\s*\d+\s*[MmGg]|超过.{0,16}限制|文件为空，不支持上传/.test(text)) return 'size_or_dim'
+      if (/最多支持\s*\d+\s*张|参考图片数量不超过|最多可添加\s*\d+\s*个参考|文件数量：最多/.test(text)) return 'max_count'
+      if (/部分文件上传失败|部分文件解析失败/.test(text)) return 'upload_failed'
+      if (/请清空当前附件/.test(text)) return 'clear_first'
+    }
+    return ''
+  }
+
+  function attachmentStatus(doc, baselineNodes) {
+    const comp = composer(doc)
+    const entry = uploadEntry(doc, comp)
+    const scope = attachmentScope(comp, entry)
+    const cards = scope ? all(scope, ATTACHMENT_CARD_SEL).filter(visible) : []
+    const docCards = all(doc, ATTACHMENT_CARD_SEL).filter(visible)
+    const names = cards.map(attachmentCardName)
+    const uploading = scope ? all(scope, '[aria-busy="true"],[role="progressbar"]').filter(visible) : []
+    const retryCount = cards.filter(isRetryAttachmentCard).length
+    const inputs = all(doc, 'input[type="file"]').slice(-4).map(function (inp) {
+      return {
+        testid: (inp.getAttribute && inp.getAttribute('data-testid')) || '',
+        multiple: !!inp.multiple,
+        files: inp.files ? inp.files.length : 0,
+        inScope: !!(scope && scope.contains && scope.contains(inp)),
+      }
+    })
+    return {
+      hasComposer: !!comp,
+      hasScope: !!scope,
+      scopeTag: scope ? String(scope.tagName || '') : '',
+      cardCount: cards.length,
+      docCardCount: docCards.length,
+      names,
+      unnamedCount: names.filter(function (n) { return !n }).length,
+      uploadingCount: uploading.length,
+      progressSample: uploading.slice(0, 4).map(function (el) {
+        return normalize(el.innerText || (el.getAttribute && el.getAttribute('aria-valuenow')) || '')
+      }).filter(Boolean),
+      retryCount,
+      busy: scope ? busy(scope) : false,
+      toastCode: uploadToastCode(doc, baselineNodes),
+      fileInputs: inputs,
+    }
   }
 
   function captchaEvidence(el) {
@@ -2545,8 +2636,12 @@ globalThis.TULAIPage = (function () {
     sendAccepted,
     assignFiles,
     freshAttachment,
+    attachmentCount,
     attachmentNames,
+    attachmentStatus,
     attachmentScope,
+    uploadToastNodes,
+    uploadToastCode,
     detectCaptcha,
     captchaCrop,
     bytesToBase64,

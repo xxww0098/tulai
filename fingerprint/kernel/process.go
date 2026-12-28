@@ -456,6 +456,15 @@ func (p *Process) Close() {
 	})
 }
 
+func isProxyEnvKey(key string) bool {
+	switch strings.ToUpper(key) {
+	case "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NPM_CONFIG_PROXY", "NPM_CONFIG_HTTP_PROXY", "NPM_CONFIG_HTTPS_PROXY":
+		return true
+	default:
+		return false
+	}
+}
+
 func browserRuntimeEnv(dir string, direct bool) []string {
 	env := runtimeEnv("", dir)
 	if !direct {
@@ -463,28 +472,26 @@ func browserRuntimeEnv(dir string, direct bool) []string {
 	}
 	return slices.DeleteFunc(env, func(item string) bool {
 		key, _, _ := strings.Cut(item, "=")
-		switch strings.ToUpper(key) {
-		case "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NPM_CONFIG_PROXY", "NPM_CONFIG_HTTP_PROXY", "NPM_CONFIG_HTTPS_PROXY":
-			return true
-		default:
-			return false
-		}
+		return isProxyEnvKey(key)
 	})
 }
 
 func runtimeEnv(proxy, dir string) []string {
 	inherited := os.Environ()
-	env := make([]string, 0, len(inherited)+6)
+	env := make([]string, 0, len(inherited)+8)
 	for _, item := range inherited {
 		key, _, _ := strings.Cut(item, "=")
-		key = strings.ToUpper(key)
-		if strings.HasPrefix(key, "NAPI_RS_") || key == "FONTCONFIG_FILE" || key == "TULAI_FINGERPRINT_MIRROR" || key == "TULAI_FINGERPRINT_MIRRORS" || key == "TULAI_FINGERPRINT_DIRECT_FIRST" || key == "TULAI_FINGERPRINT_ARCHIVE" || key == "TULAI_FINGERPRINT_URL" || key == "TULAI_FINGERPRINT_DEST" {
+		upper := strings.ToUpper(key)
+		if strings.HasPrefix(upper, "NAPI_RS_") || upper == "FONTCONFIG_FILE" || strings.HasPrefix(upper, "TULAI_FINGERPRINT_") {
+			continue
+		}
+		if proxy != "" && isProxyEnvKey(upper) {
 			continue
 		}
 		env = append(env, item)
 	}
 	if proxy != "" {
-		env = append(env, "HTTPS_PROXY="+proxy, "HTTP_PROXY="+proxy, "npm_config_proxy="+proxy, "npm_config_https_proxy="+proxy)
+		env = append(env, "HTTPS_PROXY="+proxy, "HTTP_PROXY="+proxy, "ALL_PROXY="+proxy, "npm_config_proxy="+proxy, "npm_config_https_proxy="+proxy)
 	}
 	return append(env, "NODE_USE_ENV_PROXY=1", "NO_COLOR=1", "PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1")
 }

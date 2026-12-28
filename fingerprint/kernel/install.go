@@ -3,7 +3,6 @@ package kernel
 import (
 	"archive/tar"
 	"archive/zip"
-	"bufio"
 	"bytes"
 	"compress/gzip"
 	"context"
@@ -72,7 +71,7 @@ func stageText(stage string) string {
 	return ""
 }
 
-//go:embed driver/bridge.mjs driver/fingerprint-identity.mjs driver/download-watch.mjs driver/observation.mjs driver/package.json driver/package-lock.json
+//go:embed driver/bridge.mjs driver/fingerprint-identity.mjs driver/observation.mjs driver/package.json driver/package-lock.json
 var driver embed.FS
 
 type Runtime struct {
@@ -106,8 +105,12 @@ const npmMirrorRegistry = "https://registry.npmmirror.com"
 // kernelMirrorDefaults 是内核下载使用的 GitHub 加速镜像列表（ghproxy 形式，
 // base + '/' + 原 URL）。下载内容由固定 sha256 校验，镜像只能加速、无法篡改。
 var kernelMirrorDefaults = []string{
-	"https://ghfast.top",
+	"https://edgeone.gh-proxy.org",
+	"https://cdn.gh-proxy.org",
+	"https://gh-proxy.org",
+	"https://ghproxy.net",
 	"https://gh-proxy.com",
+	"https://ghfast.top",
 }
 
 func appendUniqueMirrors(primary, extra []string) []string {
@@ -124,33 +127,6 @@ func appendUniqueMirrors(primary, extra []string) []string {
 		}
 	}
 	return out
-}
-
-// kernelAttempts 排列内核安装的尝试环境：未设代理时优先使用多镜像测速与并发分段下载，
-// 设了代理时直连与镜像同轮测速（直连优先），显式配置 TULAI_FINGERPRINT_MIRROR 时优先该镜像。
-func kernelAttempts(mirrors []string, explicit bool, proxy string) [][]string {
-	if len(mirrors) == 0 {
-		return [][]string{nil}
-	}
-	if explicit {
-		all := appendUniqueMirrors(mirrors, kernelMirrorDefaults)
-		return [][]string{
-			{"TULAI_FINGERPRINT_MIRROR=" + mirrors[0], "TULAI_FINGERPRINT_MIRRORS=" + strings.Join(all, ",")},
-			nil,
-		}
-	}
-	csv := strings.Join(mirrors, ",")
-	if strings.TrimSpace(proxy) != "" {
-		return [][]string{
-			{"TULAI_FINGERPRINT_MIRRORS=" + csv, "TULAI_FINGERPRINT_DIRECT_FIRST=1"},
-			{"TULAI_FINGERPRINT_MIRRORS=" + csv},
-			nil,
-		}
-	}
-	return [][]string{
-		{"TULAI_FINGERPRINT_MIRRORS=" + csv},
-		nil,
-	}
 }
 
 func nodePath(dir string) string {
@@ -198,7 +174,7 @@ func CheckLauncher(ctx context.Context, dataDir string) error {
 	}
 	checkCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	_, err := runInstall(checkCtx, rt.Dir, "", nil, nil, "--input-type=module", "-e", "await import('playwright-core')")
+	_, err := runInstall(checkCtx, rt.Dir, "", "--input-type=module", "-e", "await import('playwright-core')")
 	if err == nil || checkCtx.Err() != nil {
 		return err
 	}
@@ -250,7 +226,7 @@ func prepareRuntime(ctx context.Context, stage, proxy string, artifact nodeArtif
 }
 
 func verifyNodePackages(ctx context.Context, dir, proxy string) error {
-	_, err := runInstall(ctx, dir, proxy, nil, nil, "--input-type=module", "-e", "await import('playwright-core')")
+	_, err := runInstall(ctx, dir, proxy, "--input-type=module", "-e", "await import('playwright-core')")
 	return err
 }
 
@@ -268,7 +244,7 @@ func installNode(ctx context.Context, dir, proxy string, artifact nodeArtifact, 
 func installLockedPackages(ctx context.Context, dir, proxy string, progress func(Progress)) error {
 	npmArgs := []string{npmPath(dir), "ci", "--ignore-scripts", "--omit=dev", "--no-audit", "--no-fund"}
 	primaryCtx, cancelPrimary := context.WithTimeout(ctx, 30*time.Second)
-	_, err := runInstall(primaryCtx, dir, proxy, nil, nil, append(append([]string{}, npmArgs...), "--fetch-timeout=15000", "--fetch-retries=1")...)
+	_, err := runInstall(primaryCtx, dir, proxy, append(append([]string{}, npmArgs...), "--fetch-timeout=15000", "--fetch-retries=1")...)
 	cancelPrimary()
 	if err != nil {
 		if ctx.Err() != nil {
@@ -277,14 +253,14 @@ func installLockedPackages(ctx context.Context, dir, proxy string, progress func
 		if progress != nil {
 			progress(Progress{Stage: StagePackages, Text: "官方源安装启动库较慢或失败，正在通过国内镜像重试…"})
 		}
-		if _, err := runInstall(ctx, dir, proxy, nil, nil, append(npmArgs, "--registry="+npmMirrorRegistry)...); err != nil {
+		if _, err := runInstall(ctx, dir, proxy, append(npmArgs, "--registry="+npmMirrorRegistry)...); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-var bridgeScripts = []string{"bridge.mjs", "fingerprint-identity.mjs", "download-watch.mjs", "observation.mjs"}
+var bridgeScripts = []string{"bridge.mjs", "fingerprint-identity.mjs", "observation.mjs"}
 
 func writeDriver(dir string) error {
 	return writeDriverFiles(dir, append([]string{"package.json", "package-lock.json"}, bridgeScripts...))
@@ -303,21 +279,15 @@ func writeDriverFiles(dir string, files []string) error {
 	return nil
 }
 
-func runInstall(ctx context.Context, dir, proxy string, extraEnv []string, onProgress func(Progress), args ...string) ([]byte, error) {
+func runInstall(ctx context.Context, dir, proxy string, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, nodePath(dir), args...)
-	cmd.Dir, cmd.Env = dir, append(runtimeEnv(proxy, dir), extraEnv...)
+	cmd.Dir, cmd.Env = dir, runtimeEnv(proxy, dir)
 	configureCommand(cmd)
 	cmd.Cancel = func() error { return killProcessTree(cmd.Process) }
 	cmd.WaitDelay = 3 * time.Second
 	var stderr limitedLog
 	cmd.Stderr = &stderr
-	var out []byte
-	var err error
-	if onProgress == nil {
-		out, err = cmd.Output()
-	} else {
-		out, err = outputWithProgress(cmd, onProgress)
-	}
+	out, err := cmd.Output()
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -325,62 +295,6 @@ func runInstall(ctx context.Context, dir, proxy string, extraEnv []string, onPro
 		return nil, fmt.Errorf("准备浏览器组件失败: %w\n%s", err, stderr.String())
 	}
 	return out, nil
-}
-
-// outputWithProgress 读启动库写在 stdout 的进度事件，剩下的行留给调用方解析。
-func outputWithProgress(cmd *exec.Cmd, onProgress func(Progress)) ([]byte, error) {
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return nil, err
-	}
-	if err := cmd.Start(); err != nil {
-		return nil, err
-	}
-	var out bytes.Buffer
-	scanner := bufio.NewScanner(stdout)
-	scanner.Buffer(make([]byte, 4096), 1<<20)
-	for scanner.Scan() {
-		line := bytes.TrimSpace(scanner.Bytes())
-		if len(line) == 0 {
-			continue
-		}
-		if progress, ok := parseProgressLine(line); ok {
-			onProgress(progress)
-			continue
-		}
-		out.Write(line)
-		out.WriteByte('\n')
-	}
-	scanErr := scanner.Err()
-	waitErr := cmd.Wait()
-	if waitErr != nil {
-		return nil, waitErr
-	}
-	if scanErr != nil {
-		return nil, scanErr
-	}
-	return out.Bytes(), nil
-}
-
-// parseProgressLine 认启动库的 {"event":"progress",...} 行，其它行原样返回。
-func parseProgressLine(line []byte) (Progress, bool) {
-	if len(line) == 0 || line[0] != '{' {
-		return Progress{}, false
-	}
-	var event struct {
-		Event string `json:"event"`
-		Stage string `json:"stage"`
-		Done  int64  `json:"done"`
-		Total int64  `json:"total"`
-	}
-	if json.Unmarshal(line, &event) != nil || event.Event != "progress" {
-		return Progress{}, false
-	}
-	text := stageText(event.Stage)
-	if event.Total > 0 && event.Done >= event.Total && event.Stage == StageBrowser {
-		text = stageText(StageUnpack)
-	}
-	return Progress{Stage: event.Stage, Text: text, Done: event.Done, Total: event.Total}, true
 }
 
 type limitedLog struct{ bytes.Buffer }

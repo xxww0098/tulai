@@ -99,6 +99,7 @@ export interface BrowserDrawerDTO {
   canOpenStandalone: boolean;
   resuming: boolean;
   busy: boolean;
+  taskBusy: boolean;
   err: string;
   width: number;
   height: number;
@@ -1295,6 +1296,11 @@ export const Browser = {
    * When ids is empty, all domestic Qwen accounts are synced.
    */
   syncQwenStatus: bind<[number[]], void>("Browser.SyncQwenStatus", (ids: number[]) => [ids]),
+  /**
+   * TakeOverBrowserDrawer switches the open preview drawer into manual takeover mode,
+   * pausing new automated task dispatches for the account and enabling interactive input.
+   */
+  takeOverBrowserDrawer: bind<[], void>("Browser.TakeOverBrowserDrawer", () => []),
   /** ToggleAllBrowserChecks checks or unchecks all local account rows. */
   toggleAllBrowserChecks: bind<[boolean], void>("Browser.ToggleAllBrowserChecks", (on: boolean) => [on]),
   /** ToggleBrowserCheck toggles batch-selection checkbox state for an account row. */

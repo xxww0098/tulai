@@ -162,7 +162,7 @@ func installKernel(ctx context.Context, dir string, release Release, proxy, offl
 		}
 	}()
 	archive := filepath.Join(stage, "install"+filepath.Ext(build.File))
-	if err := obtainArchive(ctx, dir, archive, offline, proxy, release, progress); err != nil {
+	if err := obtainArchive(ctx, archive, offline, proxy, release, progress); err != nil {
 		return Runtime{}, err
 	}
 	reportStage(progress, StageUnpack, stageText(StageUnpack))
@@ -202,7 +202,7 @@ func installKernel(ctx context.Context, dir string, release Release, proxy, offl
 	return rt, nil
 }
 
-func obtainArchive(ctx context.Context, dir, dest, offline, proxy string, release Release, progress func(Progress)) error {
+func obtainArchive(ctx context.Context, dest, offline, proxy string, release Release, progress func(Progress)) error {
 	if offline != "" {
 		reportStage(progress, StageUnpack, "正在校验本地 Chromium 安装包…")
 		// Check before opening so a directory, device or pipe cannot stall
@@ -231,25 +231,50 @@ func obtainArchive(ctx context.Context, dir, dest, offline, proxy string, releas
 	}
 	reportStage(progress, StageBrowser, stageText(StageBrowser))
 	mirrors, explicit := kernelMirrors()
-	var last error
-	for i, extras := range kernelAttempts(mirrors, explicit, proxy) {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if i > 0 {
-			reportStage(progress, StageBrowser, "正在通过备用线路重试下载 Chromium 内核…")
-			_ = os.Remove(dest)
-		}
-		env := append([]string{"TULAI_FINGERPRINT_URL=" + release.url(), "TULAI_FINGERPRINT_DEST=" + dest}, extras...)
-		_, last = runInstall(ctx, dir, proxy, env, progress, filepath.Join(dir, "bridge.mjs"), "download-chromium")
-		if last == nil {
-			last = verifyArchive(ctx, dest, release.build.SHA256)
-		}
-		if last == nil {
-			return nil
-		}
+	mirrorList := mirrors
+	if explicit {
+		mirrorList = appendUniqueMirrors(mirrors, kernelMirrorDefaults)
 	}
-	return fmt.Errorf("下载浏览器内核: %w", last)
+	directFirst := !explicit && strings.TrimSpace(proxy) != ""
+	reportProgress := func(done, total int64) {
+		if progress == nil {
+			return
+		}
+		text := stageText(StageBrowser)
+		if total > 0 && done >= total {
+			text = stageText(StageUnpack)
+		}
+		progress(Progress{Stage: StageBrowser, Text: text, Done: done, Total: total})
+	}
+	err := kernelDownloadFn(ctx, release.url(), dest, proxy, mirrorList, directFirst, reportProgress)
+	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return fmt.Errorf("下载浏览器内核: %w", err)
+	}
+	err = verifyArchive(ctx, dest, release.build.SHA256)
+	if err == nil {
+		return nil
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if len(mirrorList) == 0 {
+		return fmt.Errorf("下载浏览器内核: %w", err)
+	}
+	reportStage(progress, StageBrowser, "镜像校验未通过，正在尝试直连重新下载 Chromium 内核…")
+	_ = os.Remove(dest)
+	if err := kernelDownloadFn(ctx, release.url(), dest, proxy, nil, true, reportProgress); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return fmt.Errorf("下载浏览器内核: %w", err)
+	}
+	if err := verifyArchive(ctx, dest, release.build.SHA256); err != nil {
+		return fmt.Errorf("下载浏览器内核: %w", err)
+	}
+	return nil
 }
 
 // Check the installed product on a local page in a disposable profile before

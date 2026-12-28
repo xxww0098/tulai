@@ -30,7 +30,7 @@ function withFixtureIdentity(request) {
 }
 
 function copyDriverFiles(root) {
-  for (const asset of ['bridge.mjs', 'fingerprint-identity.mjs', 'download-watch.mjs', 'observation.mjs']) {
+  for (const asset of ['bridge.mjs', 'fingerprint-identity.mjs', 'observation.mjs']) {
     fs.copyFileSync(new URL(asset, import.meta.url), path.join(root, asset));
   }
 }
@@ -849,62 +849,6 @@ test('fingerprint launch enforces WebRTC non-proxied UDP blocking only when laun
     assert.equal(systemNet.args.some(a => a.startsWith('--webrtc-ip-handling-policy')), false);
     assert.equal(systemNet.args.includes('--no-proxy-server'), false);
   }
-});
-
-test('download-chromium streams through downloadKernel with progress events and cleans up on error', async t => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tulai-fp-dl-'));
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  copyDriverFiles(root);
-  const playwright = path.join(root, 'node_modules', 'playwright-core');
-  fs.mkdirSync(playwright, { recursive: true });
-  fs.writeFileSync(path.join(playwright, 'package.json'), JSON.stringify({ type: 'module', exports: './index.js' }));
-  fs.writeFileSync(path.join(playwright, 'index.js'), 'export const request = {};');
-
-  const payload = Buffer.alloc(128 * 1024, 0x5a);
-  const srv = http.createServer((req, res) => {
-    if (req.url === '/fail') {
-      res.writeHead(404);
-      res.end('missing');
-      return;
-    }
-    const range = req.headers.range;
-    if (range) {
-      const m = /^bytes=(\d+)-(\d+)$/.exec(range);
-      if (m) {
-        const start = Number(m[1]);
-        const end = Math.min(Number(m[2]), payload.length - 1);
-        res.writeHead(206, {
-          'content-range': `bytes ${start}-${end}/${payload.length}`,
-          'content-length': String(end - start + 1),
-        });
-        res.end(payload.subarray(start, end + 1));
-        return;
-      }
-    }
-    res.writeHead(200, { 'content-length': String(payload.length) });
-    res.end(payload);
-  });
-  await new Promise(resolve => srv.listen(0, '127.0.0.1', resolve));
-  t.after(() => srv.close());
-  const base = `http://127.0.0.1:${srv.address().port}`;
-
-  const dest = path.join(root, 'archive.bin');
-  const { stdout } = await promisify(execFile)(process.execPath, [path.join(root, 'bridge.mjs'), 'download-chromium'], {
-    env: { ...process.env, TULAI_FINGERPRINT_URL: `${base}/ok.bin`, TULAI_FINGERPRINT_DEST: dest },
-  });
-  const lines = stdout.trim().split('\n').map(l => JSON.parse(l));
-  assert.ok(lines.some(l => l.event === 'progress' && l.stage === 'browser' && l.done === payload.length && l.total === payload.length));
-  assert.ok(lines.some(l => l.downloaded === dest));
-  assert.deepEqual(fs.readFileSync(dest), payload);
-
-  const failDest = path.join(root, 'fail.bin');
-  await assert.rejects(
-    promisify(execFile)(process.execPath, [path.join(root, 'bridge.mjs'), 'download-chromium'], {
-      env: { ...process.env, TULAI_FINGERPRINT_URL: `${base}/fail`, TULAI_FINGERPRINT_DEST: failDest },
-    }),
-    err => /Chromium 内核下载失败/.test(String(err.stderr)),
-  );
-  assert.equal(fs.existsSync(failDest), false, 'failed download must not leave a partial file behind');
 });
 
 test('Input.dispatchMouseEvent avoids redundant move before press/release at identical coordinates', async t => {

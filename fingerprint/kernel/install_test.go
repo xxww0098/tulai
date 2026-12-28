@@ -18,27 +18,6 @@ import (
 	"testing"
 )
 
-func TestParseProgressLine(t *testing.T) {
-	p, ok := parseProgressLine([]byte(`{"event":"progress","stage":"browser","done":123,"total":456}`))
-	if !ok || p.Stage != StageBrowser || p.Done != 123 || p.Total != 456 || p.Text != stageText(StageBrowser) {
-		t.Fatalf("progress = %+v ok=%v", p, ok)
-	}
-	p, ok = parseProgressLine([]byte(`{"event":"progress","stage":"browser","done":456,"total":456}`))
-	if !ok || p.Text != stageText(StageUnpack) {
-		t.Fatalf("completed progress = %+v ok=%v", p, ok)
-	}
-	for _, line := range []string{
-		`{"downloaded":"/tmp/fingerprint.zip"}`,
-		`{"event":"console","text":"hi"}`,
-		"not json",
-		"",
-	} {
-		if _, ok := parseProgressLine([]byte(line)); ok {
-			t.Fatalf("parsed %q as progress", line)
-		}
-	}
-}
-
 func TestNativeLauncherErrorDistinguishesPolicyAndMissingModule(t *testing.T) {
 	for _, msg := range []string{"An Application Control policy has blocked this file.", "应用程序控制策略已阻止此文件。"} {
 		if err := launcherComponentError("playwright-core", errors.New(msg)); !errors.Is(err, errApplicationControl) || !strings.Contains(err.Error(), "playwright-core") {
@@ -382,55 +361,66 @@ func TestRuntimeEnvDropsInheritedMirrorOverride(t *testing.T) {
 	}
 }
 
-func TestKernelMirrorAttempts(t *testing.T) {
+func TestKernelMirrorsAndDownloadURLs(t *testing.T) {
+	wantDefaults := []string{
+		"https://edgeone.gh-proxy.org",
+		"https://cdn.gh-proxy.org",
+		"https://gh-proxy.org",
+		"https://ghproxy.net",
+		"https://gh-proxy.com",
+		"https://ghfast.top",
+	}
 	mirrors, explicit := kernelMirrors()
-	if explicit || len(mirrors) != len(kernelMirrorDefaults) || mirrors[0] != kernelMirrorDefaults[0] {
-		t.Fatalf("default mirrors = %v explicit=%v", mirrors, explicit)
+	if explicit || len(mirrors) != len(wantDefaults) {
+		t.Fatalf("default mirrors = %v explicit=%v, want %v", mirrors, explicit, wantDefaults)
 	}
-	defaultCSV := strings.Join(kernelMirrorDefaults, ",")
-	if got, want := kernelAttempts(mirrors, false, ""),
-		[][]string{{"TULAI_FINGERPRINT_MIRRORS=" + defaultCSV}, nil}; !equalAttempts(got, want) {
-		t.Fatalf("default direct attempts = %v, want %v", got, want)
+	for i := range wantDefaults {
+		if mirrors[i] != wantDefaults[i] {
+			t.Fatalf("default mirrors[%d] = %q, want %q", i, mirrors[i], wantDefaults[i])
+		}
 	}
-	if got, want := kernelAttempts(mirrors, false, "http://127.0.0.1:7890"),
-		[][]string{
-			{"TULAI_FINGERPRINT_MIRRORS=" + defaultCSV, "TULAI_FINGERPRINT_DIRECT_FIRST=1"},
-			{"TULAI_FINGERPRINT_MIRRORS=" + defaultCSV},
-			nil,
-		}; !equalAttempts(got, want) {
-		t.Fatalf("default proxy attempts = %v, want %v", got, want)
+
+	const ghURL = "https://github.com/org/repo/releases/download/tag/file.zip"
+	gotDefault := kernelDownloadURLs(ghURL, mirrors, false)
+	if len(gotDefault) != len(wantDefaults)+1 || gotDefault[0] != wantDefaults[0]+"/"+ghURL || gotDefault[len(gotDefault)-1] != ghURL {
+		t.Fatalf("default order = %v", gotDefault)
 	}
+	gotDirectFirst := kernelDownloadURLs(ghURL, []string{"file:///bad", "https://m1.example/", "https://m1.example"}, true)
+	wantDirectFirst := []string{ghURL, "https://m1.example/" + ghURL}
+	if !equalStringSlice(gotDirectFirst, wantDirectFirst) {
+		t.Fatalf("directFirst order = %v, want %v", gotDirectFirst, wantDirectFirst)
+	}
+	gotNonGH := kernelDownloadURLs("https://example.com/file.zip", wantDefaults, false)
+	if !equalStringSlice(gotNonGH, []string{"https://example.com/file.zip"}) {
+		t.Fatalf("non-github url should not be mirrored: %v", gotNonGH)
+	}
+
 	t.Setenv("TULAI_FINGERPRINT_MIRROR", "https://mirror.example/")
 	mirrors, explicit = kernelMirrors()
 	if len(mirrors) != 1 || mirrors[0] != "https://mirror.example" || !explicit {
 		t.Fatalf("explicit mirrors = %v explicit=%v", mirrors, explicit)
 	}
-	wantAll := strings.Join(append([]string{"https://mirror.example"}, kernelMirrorDefaults...), ",")
-	if got, want := kernelAttempts(mirrors, explicit, ""),
-		[][]string{{"TULAI_FINGERPRINT_MIRROR=https://mirror.example", "TULAI_FINGERPRINT_MIRRORS=" + wantAll}, nil}; !equalAttempts(got, want) {
-		t.Fatalf("explicit attempts = %v, want %v", got, want)
+	explicitURLs := kernelDownloadURLs(ghURL, appendUniqueMirrors(mirrors, kernelMirrorDefaults), false)
+	if explicitURLs[0] != "https://mirror.example/"+ghURL || explicitURLs[len(explicitURLs)-1] != ghURL {
+		t.Fatalf("explicit order = %v", explicitURLs)
 	}
+
 	t.Setenv("TULAI_FINGERPRINT_MIRROR", "off")
 	if mirrors, _ := kernelMirrors(); len(mirrors) != 0 {
 		t.Fatalf("disabled mirrors = %v", mirrors)
 	}
-	if got, want := kernelAttempts(nil, false, ""), [][]string{nil}; !equalAttempts(got, want) {
-		t.Fatalf("disabled attempts = %v, want %v", got, want)
+	if got := kernelDownloadURLs(ghURL, nil, true); !equalStringSlice(got, []string{ghURL}) {
+		t.Fatalf("disabled order = %v", got)
 	}
 }
 
-func equalAttempts(got, want [][]string) bool {
+func equalStringSlice(got, want []string) bool {
 	if len(got) != len(want) {
 		return false
 	}
 	for i := range got {
-		if len(got[i]) != len(want[i]) {
+		if got[i] != want[i] {
 			return false
-		}
-		for j := range got[i] {
-			if got[i][j] != want[i][j] {
-				return false
-			}
 		}
 	}
 	return true

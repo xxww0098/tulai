@@ -1394,3 +1394,110 @@ func TestBrowserDrawerManualReloadAndStandaloneRouting(t *testing.T) {
 		t.Fatalf("OpenBrowserStandalone calls = %v, want [%d]", opened, row.ID)
 	}
 }
+
+func TestBrowserDrawerDefaultNonTakeoverAndTakeoverLifecycle(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "config.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	row, err := st.AddBrowser("豆包", "非接管测试号", filepath.Join(t.TempDir(), "p1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bm := browser.NewManager()
+	eng := tasks.NewEngine(st, bm, nil, "")
+	defer eng.Shutdown()
+
+	drawer := &browserDrawerState{
+		row:     row,
+		inputs:  make(chan cdp.PageInput, 2),
+		loading: true,
+	}
+	a := &App{
+		store:         st,
+		manager:       bm,
+		engine:        eng,
+		browserDrawer: drawer,
+		loginPoll:     5 * time.Millisecond,
+	}
+	defer func() {
+		a.mu.Lock()
+		a.quitting = true
+		a.mu.Unlock()
+	}()
+	svc := &BrowserService{app: a}
+	ctx := context.Background()
+
+	// Default non-takeover state
+	if drawer.held.Load() || eng.AccountManual(row.ID) {
+		t.Fatal("new drawer must default to non-takeover mode")
+	}
+	if dto := svc.GetBrowserDrawerState(ctx); dto.Manual || dto.TaskBusy {
+		t.Fatalf("unexpected default drawer DTO: %+v", dto)
+	}
+
+	// Non-takeover mode blocks page inputs
+	for _, in := range []BrowserInputDTO{
+		{Kind: "mousePressed", X: 10, Y: 10},
+		{Kind: "mouseWheel", X: 10, Y: 10, DY: 100},
+		{Kind: "text", Text: "hi"},
+		{Kind: "keyDown", Key: "Enter"},
+		{Kind: "reload"},
+	} {
+		if a.handleBrowserDrawerInput(in) {
+			t.Fatalf("non-takeover drawer should reject input %+v", in)
+		}
+	}
+
+	// TakeOverBrowserDrawer is ignored while loading
+	svc.TakeOverBrowserDrawer(ctx)
+	if drawer.held.Load() || eng.AccountManual(row.ID) {
+		t.Fatal("TakeOverBrowserDrawer must be ignored while loading")
+	}
+
+	// TakeOverBrowserDrawer enables manual mode once loaded
+	drawer.loading = false
+	svc.TakeOverBrowserDrawer(ctx)
+	if !drawer.held.Load() || !eng.AccountManual(row.ID) {
+		t.Fatal("TakeOverBrowserDrawer should engage manual lock when ready")
+	}
+	if dto := svc.GetBrowserDrawerState(ctx); !dto.Manual {
+		t.Fatalf("GetBrowserDrawerState.Manual = false after takeover: %+v", dto)
+	}
+	if !a.handleBrowserDrawerInput(BrowserInputDTO{Kind: "text", Text: "ok"}) || len(drawer.inputs) != 1 {
+		t.Fatal("takeover mode should forward text input")
+	}
+	<-drawer.inputs
+
+	// ResumeBrowserDrawer queues resume when buffer has capacity
+	svc.ResumeBrowserDrawer(ctx)
+	if !drawer.resuming || len(drawer.inputs) != 1 {
+		t.Fatalf("ResumeBrowserDrawer should set resuming and queue resume: resuming=%v len=%d", drawer.resuming, len(drawer.inputs))
+	}
+	if in := <-drawer.inputs; in.Kind != "resume" {
+		t.Fatalf("queued input kind = %q, want resume", in.Kind)
+	}
+	drawer.resuming = false
+
+	// ResumeBrowserDrawer falls back to immediate release when buffer is full
+	drawer.inputs <- cdp.PageInput{Kind: "text", Text: "1"}
+	drawer.inputs <- cdp.PageInput{Kind: "text", Text: "2"}
+	svc.ResumeBrowserDrawer(ctx)
+	if drawer.resuming || drawer.held.Load() || eng.AccountManual(row.ID) {
+		t.Fatalf("full-buffer ResumeBrowserDrawer must immediately release manual lock: resuming=%v held=%v manual=%v",
+			drawer.resuming, drawer.held.Load(), eng.AccountManual(row.ID))
+	}
+	// Drain buffer
+	<-drawer.inputs
+	<-drawer.inputs
+
+	// Escape still closes drawer in non-takeover mode
+	if !a.handleBrowserDrawerInput(BrowserInputDTO{Kind: "keyDown", Key: "Escape"}) {
+		t.Fatal("Escape must close drawer even in non-takeover mode")
+	}
+	if a.browserDrawer != nil {
+		t.Fatal("Escape did not clear browserDrawer")
+	}
+}

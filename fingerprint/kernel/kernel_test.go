@@ -184,7 +184,7 @@ func TestOfflineArchiveRejectsNonFilesAndInvalidSizesBeforeCopy(t *testing.T) {
 	dest := filepath.Join(dir, "install.zip")
 	check := func(source string) {
 		t.Helper()
-		if err := obtainArchive(t.Context(), dir, dest, source, "", Release{}, nil); err == nil {
+		if err := obtainArchive(t.Context(), dest, source, "", Release{}, nil); err == nil {
 			t.Fatalf("accepted invalid offline input %q", source)
 		}
 		if _, err := os.Stat(dest); !errors.Is(err, os.ErrNotExist) {

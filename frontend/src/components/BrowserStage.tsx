@@ -46,6 +46,9 @@ export function BrowserStage({ className, "data-testid": testId }: BrowserStageP
   const pendingMoveRef = useRef<BrowserInputDTO | null>(null);
   const moveRafRef = useRef<number | null>(null);
   const capturedPointerRef = useRef<{ id: number; button: string } | null>(null);
+  const canInteract = Boolean(
+    st.manual && !st.loading && !st.err && !st.busy && !st.taskBusy && !st.resuming,
+  );
 
   const nextFrameSrc = getDrawerFrameUrl(st.frameUrl, st.frameVersion, shell.mediaOrigin);
 
@@ -83,6 +86,17 @@ export function BrowserStage({ className, "data-testid": testId }: BrowserStageP
       canceled = true;
     };
   }, [nextFrameSrc]);
+
+  useEffect(() => {
+    if (!canInteract) {
+      if (moveRafRef.current !== null) {
+        cancelAnimationFrame(moveRafRef.current);
+        moveRafRef.current = null;
+      }
+      pendingMoveRef.current = null;
+      capturedPointerRef.current = null;
+    }
+  }, [canInteract]);
 
   useEffect(() => {
     return () => {
@@ -143,6 +157,7 @@ export function BrowserStage({ className, "data-testid": testId }: BrowserStageP
   }, []);
 
   const handlePointerDown = (e: PointerEvent<HTMLDivElement>) => {
+    if (!canInteract) return;
     e.stopPropagation();
     focusSink();
     const pt = toPageCoords(e.clientX, e.clientY);
@@ -198,17 +213,20 @@ export function BrowserStage({ className, "data-testid": testId }: BrowserStageP
   };
 
   const handlePointerUp = (e: PointerEvent<HTMLDivElement>) => {
+    if (!canInteract) return;
     e.stopPropagation();
     finishPointerDrag(e, false);
   };
 
   const handlePointerCancel = (e: PointerEvent<HTMLDivElement>) => {
+    if (!canInteract) return;
     if (capturedPointerRef.current?.id !== e.pointerId) return;
     e.stopPropagation();
     finishPointerDrag(e, true);
   };
 
   const handlePointerMove = (e: PointerEvent<HTMLDivElement>) => {
+    if (!canInteract) return;
     const captured = capturedPointerRef.current?.id === e.pointerId;
     const pt = toPageCoords(e.clientX, e.clientY, captured);
     if (!pt) return;
@@ -233,6 +251,7 @@ export function BrowserStage({ className, "data-testid": testId }: BrowserStageP
   };
 
   const handleWheel = (e: WheelEvent<HTMLDivElement>) => {
+    if (!canInteract) return;
     const pt = toPageCoords(e.clientX, e.clientY);
     if (!pt) return;
     e.preventDefault();
@@ -250,6 +269,7 @@ export function BrowserStage({ className, "data-testid": testId }: BrowserStageP
   };
 
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (!canInteract) return;
     if (e.nativeEvent.isComposing || e.key === "Process") return;
     if (e.key === "Escape") {
       // Allow global Escape stack to close BrowserDrawer cleanly
@@ -294,6 +314,7 @@ export function BrowserStage({ className, "data-testid": testId }: BrowserStageP
   };
 
   const handleCompositionEnd = (e: CompositionEvent<HTMLTextAreaElement>) => {
+    if (!canInteract) return;
     const text = e.data || e.currentTarget.value;
     e.currentTarget.value = "";
     if (text) {
@@ -302,6 +323,7 @@ export function BrowserStage({ className, "data-testid": testId }: BrowserStageP
   };
 
   const handlePaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
+    if (!canInteract) return;
     e.preventDefault();
     const text = e.clipboardData?.getData("text/plain");
     if (text) {
@@ -313,6 +335,7 @@ export function BrowserStage({ className, "data-testid": testId }: BrowserStageP
     <div
       ref={containerRef}
       data-testid={testId}
+      data-interactive={canInteract ? "true" : "false"}
       aria-label="内置浏览器画面"
       onPointerDown={handlePointerDown}
       onPointerUp={handlePointerUp}
@@ -322,6 +345,7 @@ export function BrowserStage({ className, "data-testid": testId }: BrowserStageP
       onContextMenu={(e) => e.preventDefault()}
       className={cn(
         "relative flex min-h-0 w-full flex-1 items-center justify-center overflow-hidden bg-slate-950 select-none outline-none",
+        !canInteract && "cursor-default",
         className,
       )}
     >
@@ -329,7 +353,7 @@ export function BrowserStage({ className, "data-testid": testId }: BrowserStageP
       <textarea
         ref={inputSinkRef}
         aria-hidden="true"
-        tabIndex={0}
+        tabIndex={canInteract ? 0 : -1}
         onKeyDown={handleKeyDown}
         onCompositionEnd={handleCompositionEnd}
         onPaste={handlePaste}

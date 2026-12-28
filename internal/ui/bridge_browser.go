@@ -123,6 +123,7 @@ type BrowserDrawerDTO struct {
 	CanOpenStandalone bool    `json:"canOpenStandalone"`
 	Resuming          bool    `json:"resuming"`
 	Busy              bool    `json:"busy"`
+	TaskBusy          bool    `json:"taskBusy"`
 	Err               string  `json:"err"`
 	Width             float64 `json:"width"`
 	Height            float64 `json:"height"`
@@ -858,6 +859,23 @@ func (s *BrowserService) CloseBrowserDrawer(ctx context.Context) {
 	})
 }
 
+// TakeOverBrowserDrawer switches the open preview drawer into manual takeover mode,
+// pausing new automated task dispatches for the account and enabling interactive input.
+func (s *BrowserService) TakeOverBrowserDrawer(ctx context.Context) {
+	if s.app == nil {
+		return
+	}
+	_ = s.app.call(ctx, func() {
+		a := s.app
+		st := a.browserDrawer
+		if st == nil || st.loading || st.err != "" || st.resuming || a.browserDrawerBusy(st.row.ID) {
+			return
+		}
+		st.holdManual(a.engine)
+		a.emit("browserDrawer", "workbench", "browsers")
+	})
+}
+
 // ResumeBrowserDrawer hands control back from manual intervention to automated tasks.
 func (s *BrowserService) ResumeBrowserDrawer(ctx context.Context) {
 	if s.app == nil {
@@ -873,7 +891,12 @@ func (s *BrowserService) ResumeBrowserDrawer(ctx context.Context) {
 			return
 		}
 		st.resuming = true
-		a.browserDrawerSend(st, cdp.PageInput{Kind: "resume"})
+		if !a.browserDrawerSend(st, cdp.PageInput{Kind: "resume"}) {
+			st.releaseManual(a.engine)
+			st.resuming = false
+			a.emit("browserDrawer", "workbench", "browsers")
+			return
+		}
 		a.emit("browserDrawer")
 	})
 }
@@ -917,6 +940,7 @@ func (s *BrowserService) GetBrowserDrawerState(ctx context.Context) BrowserDrawe
 			CanOpenStandalone: !st.loading && a.canOpenBrowserStandalone(st.row.ID),
 			Resuming:          st.resuming,
 			Busy:              a.browserDrawerBusy(st.row.ID),
+			TaskBusy:          a.browserDrawerTaskBusy(st.row.ID),
 			Err:               st.err,
 			Width:             st.width,
 			Height:            st.height,

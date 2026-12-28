@@ -262,9 +262,18 @@ export function BrowserDrawer() {
               {accountName}
             </span>
             {st.awaitingVerify && !st.err && !st.loading ? (
-              <Badge text="等待人工验证" variant="warn" />
+              <>
+                <Badge text="等待人工验证" variant="warn" />
+                <span className="shrink-0 text-xs text-muted">
+                  {st.manual ? "手动操作" : "仅查看"}
+                </span>
+              </>
+            ) : st.manual && st.taskBusy && !st.err && !st.loading ? (
+              <Badge text="等待当前任务完成" variant="warn" />
             ) : st.manual && !st.err && !st.loading ? (
               <span className="shrink-0 text-xs text-muted">手动操作</span>
+            ) : !st.err && !st.loading ? (
+              <span className="shrink-0 text-xs text-muted">仅查看</span>
             ) : null}
           </div>
           {st.title || st.url ? (
@@ -288,14 +297,37 @@ export function BrowserDrawer() {
               }}
             />
           ) : null}
-          {(st.manual || st.resuming) && !st.loading && !st.err ? (
-            <Button
-              text={st.resuming ? "正在恢复任务…" : "我已完成，继续任务"}
-              size="small"
-              variant="primary"
-              busy={Boolean(st.resuming)}
-              onClick={() => fireIpc(() => Browser.resumeBrowserDrawer())}
-            />
+          {!st.loading && !st.err ? (
+            st.manual || st.resuming ? (
+              <Button
+                data-testid="browser-drawer-resume"
+                text={
+                  st.resuming
+                    ? "正在恢复任务…"
+                    : st.taskBusy
+                      ? "取消接管"
+                      : "我已完成，继续任务"
+                }
+                size="small"
+                variant="primary"
+                busy={Boolean(st.resuming)}
+                onClick={() => fireIpc(() => Browser.resumeBrowserDrawer())}
+              />
+            ) : (
+              <Tooltip
+                content="接管后暂停该账号自动派发新任务，可在画面中点击、输入或处理验证"
+                side="bottom"
+              >
+                <Button
+                  data-testid="browser-drawer-takeover"
+                  text="接管操作"
+                  size="small"
+                  variant={st.awaitingVerify ? "primary" : "outline"}
+                  disabled={Boolean(st.busy)}
+                  onClick={() => fireIpc(() => Browser.takeOverBrowserDrawer())}
+                />
+              </Tooltip>
+            )
           ) : null}
           {st.accountId > 0 ? (
             <Tooltip
@@ -320,14 +352,23 @@ export function BrowserDrawer() {
               />
             </Tooltip>
           ) : null}
-          <Tooltip content="刷新当前网页" side="bottom">
+          <Tooltip
+            content={
+              !st.manual && !st.loading && !st.err
+                ? "接管操作后可刷新当前网页"
+                : st.manual && st.taskBusy
+                  ? "等待当前任务完成后可刷新当前网页"
+                  : "刷新当前网页"
+            }
+            side="bottom"
+          >
             <IconButton
               data-testid="browser-drawer-reload"
               icon="refresh-cw"
               size="small"
               variant="ghost"
               aria-label="刷新当前网页"
-              disabled={Boolean(st.loading || st.err || !st.manual || st.busy)}
+              disabled={Boolean(st.loading || st.err || !st.manual || st.busy || st.taskBusy || st.resuming)}
               onClick={() => fireIpc(() => Browser.sendBrowserDrawerInput({ kind: "reload" }))}
             />
           </Tooltip>
@@ -373,9 +414,13 @@ export function BrowserDrawer() {
           className="mx-3.5 my-2 flex shrink-0 items-center justify-between gap-2 rounded-[10px] border border-[var(--status-warn-border)] bg-[var(--status-warn-bg)] px-3 py-1.5"
         >
           <span className="text-xs font-medium text-status-warn">
-            {st.headless
-              ? "请先在下方完成验证（超时计时已暂停），完成后点击「我已完成，继续任务」；若验证码图片加载失败，可点右上角「独立窗口」处理"
-              : "请先在下方完成验证（超时计时已暂停），完成后点击「我已完成，继续任务」"}
+            {st.manual
+              ? st.headless
+                ? "请先在下方完成验证（超时计时已暂停），完成后点击「我已完成，继续任务」；若验证码图片加载失败，可点右上角「独立窗口」处理"
+                : "请先在下方完成验证（超时计时已暂停），完成后点击「我已完成，继续任务」"
+              : st.headless
+                ? "当前为仅查看模式（超时计时已暂停），请先点击右上角「接管操作」再在下方完成验证；若验证码图片加载失败，可点右上角「独立窗口」处理"
+                : "当前为仅查看模式（超时计时已暂停），请先点击右上角「接管操作」再在下方完成验证"}
           </span>
         </div>
       ) : null}

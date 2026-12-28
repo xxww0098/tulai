@@ -148,6 +148,7 @@ export const DEFAULT_BROWSER_DRAWER: BrowserDrawerDTO = {
   canOpenStandalone: false,
   resuming: false,
   busy: false,
+  taskBusy: false,
   err: "",
   width: 0,
   height: 0,

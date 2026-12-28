@@ -14,10 +14,6 @@ import {
   writeHostDisplay,
 } from './fingerprint-identity.mjs';
 import { observe } from './observation.mjs';
-import { downloadArchive } from './download-watch.mjs';
-
-const mode = process.argv[2];
-const downloadChromium = mode === 'download-chromium';
 
 // stdout is a private pipe to tulai. Launcher diagnostics must not enter the RPC stream.
 const send = process.stdout.write.bind(process.stdout);
@@ -309,23 +305,6 @@ function scopedInit(source, url = '') {
     const d=Object.create(null);d.value=function(${scopePrefix}arg){with(${scopePrefix}arg){${source}\n}};d.configurable=true;d.writable=true;Object.defineProperty(event,'run',d);
     window.dispatchEvent(event);if(!own('done')){${scopeBootstrap};window.dispatchEvent(event)}
     if(!own('done'))throw Error('页面脚本环境不可用');if(own('failed'))throw own('error')})()${url ? `\n//# sourceURL=${url}` : ''}`;
-}
-
-if (downloadChromium) {
-  const dest = String(process.env.TULAI_FINGERPRINT_DEST ?? '').trim();
-  let last = 0;
-  await downloadArchive(String(process.env.TULAI_FINGERPRINT_URL ?? '').trim(), dest, {
-    mirrors: [process.env.TULAI_FINGERPRINT_MIRROR, ...(process.env.TULAI_FINGERPRINT_MIRRORS ?? '').split(',')],
-    directFirst: process.env.TULAI_FINGERPRINT_DIRECT_FIRST === '1',
-    onProgress: (done, total) => {
-      const now = Date.now();
-      if (done !== total && now - last < 200) return;
-      last = now;
-      emit({ event: 'progress', stage: 'browser', done, total });
-    },
-  });
-  emit({ downloaded: dest });
-  process.exit(0);
 }
 
 let context;

@@ -364,7 +364,7 @@ func TestServicesDTOJSONCamelCaseContract(t *testing.T) {
 
 	checkKeys("ShellStateDTO", svcs.Core.GetShellState(ctx), "mediaOrigin", "os", "version", "platforms", "dark", "dotMatrixEffect")
 	checkKeys("RenameStateDTO", svcs.Rename.GetRenameState(ctx), "aiUrl", "aiKey", "aiModel", "rows", "rules")
-	checkKeys("BrowserDrawerDTO", svcs.Browser.GetBrowserDrawerState(ctx), "accountId", "frameVersion", "frameUrl", "headless", "canOpenStandalone")
+	checkKeys("BrowserDrawerDTO", svcs.Browser.GetBrowserDrawerState(ctx), "accountId", "frameVersion", "frameUrl", "headless", "canOpenStandalone", "taskBusy")
 	checkKeys("ImageEditStateDTO", svcs.ImageEdit.GetImageEditState(ctx), "origUrl", "previewUrl", "origVersion", "outVersion", "showCropUi", "cropAspect")
 	bs := svcs.Browser.GetBrowserState(ctx)
 	checkKeys("BrowserStateDTO", bs, "kernelVersion", "missingHint", "sharedExitHints", "checkedCount", "providers")

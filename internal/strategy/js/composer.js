@@ -423,7 +423,16 @@
 
   function attachmentScope(comp, uploadEntry) {
     var surface = comp.closest('[data-testid="dreamina.generator"]') || comp.closest('.guidance-input-surface') || comp.closest('.message-input-container') || comp.closest('input-area-v2') || comp.closest('input-container');
-    if (surface && (!uploadEntry || surface.contains(uploadEntry))) return surface;
+    if (surface && (!uploadEntry || surface.contains(uploadEntry))) {
+      if (surface.classList && surface.classList.contains('guidance-input-surface')) {
+        var chatInput = comp.closest('[data-testid="chat_input"]');
+        if (chatInput && chatInput.contains(surface) && (!uploadEntry || chatInput.contains(uploadEntry)) &&
+            !surface.querySelector('[data-testid="attachment-image-card"]') && chatInput.querySelector('[data-testid="attachment-image-card"]')) {
+          return chatInput;
+        }
+      }
+      return surface;
+    }
     var scope = findScope(comp), peer = uploadEntry || findSendButton(comp);
     if (peer) {
       for (var p = comp.parentElement; p && p !== document.body; p = p.parentElement) {
@@ -724,7 +733,13 @@
       if (!comp || !state || !scope) break;
       busy = Array.from(scope.querySelectorAll('[aria-busy="true"],[role="progressbar"],.qwpcicon-loading2,.vision-item-loading,mat-progress-spinner,mat-progress-bar,.gem-attachment-content.loading,[data-content-generator-references="true"] [class*="loading"]')).some(visible);
       var newCards = Array.from(scope.querySelectorAll('[data-testid="attachment-image-card"],uploader-file-preview')).filter(function (card) {
-        return visible(card) && (!state.doubaoBaseline || !state.doubaoBaseline.has(card)) && !(card.querySelector && card.querySelector('mat-progress-spinner,mat-progress-bar,.loading'));
+        if (!visible(card) || (state.doubaoBaseline && state.doubaoBaseline.has(card))) return false;
+        if (card.querySelector && card.querySelector('mat-progress-spinner,mat-progress-bar,.loading')) return false;
+        if (card.getAttribute && card.getAttribute('data-testid') === 'attachment-image-card' && card.querySelector &&
+            Array.from(card.querySelectorAll('[class*="retryMask"],[class*="retry-mask"],[class*="retryIcon"],[class*="retry-icon"]')).some(visible)) {
+          return false;
+        }
+        return true;
       }).length;
       // 即梦多图参考卡会堆叠展示，且首个上传空槽节点可能被 React 原地复用；以新增或变更的已解码图片为准。
       var jimengItems = Array.from(scope.querySelectorAll('[data-content-generator-references="true"] [class*="reference-item-"]')).filter(function (item) {

@@ -109,7 +109,6 @@ func (a *App) openBrowserDrawer(row store.Browser) {
 			return
 		}
 		defer page.Close()
-		s.holdManual(a.engine)
 		defer s.releaseManual(a.engine)
 		a.runBrowserDrawer(ctx, s, page)
 	}()
@@ -191,8 +190,8 @@ func (s *browserDrawerState) releaseManual(engine *tasks.Engine) {
 		return
 	}
 	wasHeld := s.held.Swap(false)
-	if engine != nil {
-		if wasHeld && s.row.ID > 0 {
+	if engine != nil && wasHeld {
+		if s.row.ID > 0 {
 			engine.SetAccountManual(s.row.ID, false)
 		}
 		engine.Wake()
@@ -261,6 +260,15 @@ func (a *App) browserDrawerBusy(id int64) bool {
 	}
 	_, ok := a.browserPending[id]
 	return ok
+}
+
+func (a *App) browserDrawerTaskBusy(id int64) bool {
+	return a != nil && id > 0 && a.engine != nil && a.engine.AccountBusy(id) && !a.engine.AccountAwaitingUser(id)
+}
+
+func (a *App) browserDrawerInteractive(s *browserDrawerState) bool {
+	return a != nil && s != nil && !s.loading && s.err == "" && !s.resuming && s.held.Load() &&
+		!a.browserDrawerBusy(s.row.ID) && !a.browserDrawerTaskBusy(s.row.ID)
 }
 
 func (a *App) canOpenBrowserStandalone(id int64) bool {
@@ -357,10 +365,13 @@ func (a *App) runBrowserDrawer(ctx context.Context, s *browserDrawerState, page 
 			return
 		case in := <-s.inputs:
 			if in.Kind == "resume" {
-				probeCtx, stopProbe := context.WithTimeout(ctx, 3*time.Second)
-				state, stateErr := page.LoginState(probeCtx)
-				stopProbe()
-				stateIn := stateErr == nil && state == "in"
+				stateIn := false
+				if !a.browserDrawerTaskBusy(rowSnap.ID) {
+					probeCtx, stopProbe := context.WithTimeout(ctx, 3*time.Second)
+					state, stateErr := page.LoginState(probeCtx)
+					stopProbe()
+					stateIn = stateErr == nil && state == "in"
+				}
 				a.postUI(func() {
 					if stateIn {
 						a.acceptLogin(rowSnap.ID)
@@ -374,7 +385,7 @@ func (a *App) runBrowserDrawer(ctx context.Context, s *browserDrawerState, page 
 				})
 				continue
 			}
-			if ctx.Err() != nil || !s.held.Load() || a.browserDrawerBusy(rowSnap.ID) {
+			if ctx.Err() != nil || !s.held.Load() || a.browserDrawerBusy(rowSnap.ID) || a.browserDrawerTaskBusy(rowSnap.ID) {
 				continue
 			}
 			s.lastInput.Store(time.Now().UnixNano())
@@ -422,7 +433,7 @@ func (a *App) runBrowserDrawer(ctx context.Context, s *browserDrawerState, page 
 							})
 						}
 					}
-					if !statusSynced && a.syncDrawerAccountStatus(frameCtx, page, s, rowSnap) {
+					if !statusSynced && !a.browserDrawerTaskBusy(rowSnap.ID) && a.syncDrawerAccountStatus(frameCtx, page, s, rowSnap) {
 						statusSynced = true
 					}
 					a.acceptLogin(rowSnap.ID)
@@ -527,7 +538,7 @@ func (a *App) handleBrowserDrawerInput(in BrowserInputDTO) bool {
 			Shift:   in.Shift,
 		})
 	case "mousePressed", "mouseReleased", "mouseMoved", "mouseWheel":
-		if !s.held.Load() {
+		if !a.browserDrawerInteractive(s) {
 			return false
 		}
 		btn := in.Button
@@ -554,12 +565,12 @@ func (a *App) handleBrowserDrawerInput(in BrowserInputDTO) bool {
 			Modifiers: cdpModifiersFromFlags(in.Alt, in.Control, in.Meta, in.Shift),
 		})
 	case "text":
-		if !s.held.Load() || in.Text == "" {
+		if !a.browserDrawerInteractive(s) || in.Text == "" {
 			return false
 		}
 		return a.browserDrawerSend(s, cdp.PageInput{Kind: "text", Text: in.Text})
 	case "copy", "cut", "reload":
-		if !s.held.Load() {
+		if !a.browserDrawerInteractive(s) {
 			return false
 		}
 		return a.browserDrawerSend(s, cdp.PageInput{Kind: in.Kind})
@@ -581,7 +592,7 @@ func (a *App) handleBrowserDrawerKey(ev BrowserKeyInput) bool {
 		a.closeBrowserDrawerByUser()
 		return true
 	}
-	if !s.held.Load() || keyName == "" {
+	if !a.browserDrawerInteractive(s) || keyName == "" {
 		return false
 	}
 	if (ev.Control || ev.Meta) && strings.EqualFold(keyName, "c") {

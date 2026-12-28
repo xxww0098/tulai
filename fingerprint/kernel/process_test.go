@@ -34,6 +34,31 @@ func TestRuntimeEnvIsolatesFingerprintConfiguration(t *testing.T) {
 	}
 }
 
+func TestRuntimeEnvExplicitProxyOverridesInheritedEnv(t *testing.T) {
+	t.Setenv("https_proxy", "http://10.0.0.1:8888")
+	t.Setenv("http_proxy", "http://10.0.0.2:8888")
+	t.Setenv("ALL_PROXY", "socks5://10.0.0.3:1080")
+	t.Setenv("npm_config_https_proxy", "http://10.0.0.4:8888")
+
+	const explicit = "http://127.0.0.1:7890"
+	got := map[string]string{}
+	for _, item := range runtimeEnv(explicit, t.TempDir()) {
+		key, value, _ := strings.Cut(item, "=")
+		if key == "https_proxy" || key == "http_proxy" || key == "all_proxy" {
+			t.Fatalf("inherited lowercase proxy key was not stripped: %s=%s", key, value)
+		}
+		if prev, exists := got[key]; exists {
+			t.Fatalf("duplicate env key %s: %q and %q", key, prev, value)
+		}
+		got[key] = value
+	}
+	for _, key := range []string{"HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "npm_config_proxy", "npm_config_https_proxy"} {
+		if got[key] != explicit {
+			t.Fatalf("%s = %q, want %q", key, got[key], explicit)
+		}
+	}
+}
+
 func TestBrowserRuntimeEnvDirectNetwork(t *testing.T) {
 	proxyVars := []string{"HTTP_PROXY", "https_proxy", "ALL_PROXY", "npm_config_https_proxy"}
 	for _, key := range proxyVars {

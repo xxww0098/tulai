@@ -1765,4 +1765,73 @@ async function testImageModeFalsePositiveAndLockedRatio() {
   assert.notStrictEqual(missRes.lostMode, true, '比例锁定不应误判为 lostMode')
 }
 
-testImageMode().then(testSetOutputRatio).then(testImageParamsPanel).then(testImageModeFalsePositiveAndLockedRatio).then(testDoubaoPageOptimizations).then(testLiveDoubao2026DOMUpdates).then(testDoubaoHistoryDeletion).then(testDoubaoThreadListBatchDelete).then(function () { console.log('doubao image mode ok') }).catch(function (err) { console.error(err); process.exitCode = 1 })
+async function testAttachmentStatusAndToasts() {
+  // 1) attachment-image-card 无 aria-label 时回退读子 <img alt>，忽略通用占位 alt="image"
+  const altDoc = makeDoc('www.doubao.com')
+  const altShell = altDoc.body.append(new El('div', { class: 'guidance-input-surface' }))
+  const altBox = altShell.append(new El('textarea'))
+  altShell.append(new El('button', { 'data-testid': 'upload_file_button' }))
+  const c1 = altShell.append(new El('div', { 'data-testid': 'attachment-image-card' }))
+  c1.append(new El('img', { alt: 'tulai-01.png' }))
+  const c2 = altShell.append(new El('div', { 'data-testid': 'attachment-image-card' }))
+  c2.append(new El('img', { alt: 'image' }))
+  assert.strictEqual(Page.attachmentCount(altDoc), 2)
+  assert.deepStrictEqual(Array.from(Page.attachmentNames(altDoc)), ['tulai-01.png', ''])
+  const altSt = Page.attachmentStatus(altDoc)
+  assert.strictEqual(altSt.cardCount, 2)
+  assert.strictEqual(altSt.docCardCount, 2)
+  assert.strictEqual(altSt.unnamedCount, 1)
+  void altBox
+
+  // 2) 附件区挂在 chat_input 下、与 guidance-input-surface 同级时自动扩大作用域
+  const sibDoc = makeDoc('www.doubao.com')
+  const sibChat = sibDoc.body.append(new El('div', { 'data-testid': 'chat_input' }))
+  const sibSurface = sibChat.append(new El('div', { class: 'guidance-input-surface' }))
+  const sibBox = sibSurface.append(new El('textarea'))
+  const sibEntry = sibSurface.append(new El('button', { 'data-testid': 'upload_file_button' }))
+  const sibCard = sibChat.append(new El('div', { 'data-testid': 'attachment-image-card', 'aria-label': 'sib-01.png' }))
+  assert.strictEqual(Page.attachmentScope(sibBox, sibEntry), sibChat, '卡片位于 chat_input 兄弟节点时应提升作用域')
+  assert.deepStrictEqual(Array.from(Page.attachmentNames(sibDoc)), ['sib-01.png'])
+  assert.strictEqual(Page.freshAttachment(sibDoc, new Set()), true)
+
+  // 3) retryMask 或 progressbar 期间 freshAttachment 返回 false，清除后返回 true
+  const mask = sibCard.append(new El('div', { class: 'retryMask-abc' }))
+  assert.strictEqual(Page.freshAttachment(sibDoc, new Set()), false, '失败重试态卡片不得判定为就绪')
+  assert.strictEqual(Page.attachmentStatus(sibDoc).retryCount, 1)
+  mask.display = 'none'
+  const bar = sibCard.append(new El('div', { role: 'progressbar', 'aria-valuenow': '42' })).addText('42%')
+  assert.strictEqual(Page.freshAttachment(sibDoc, new Set()), false, '上传进度条可见时不得判定为就绪')
+  const busySt = Page.attachmentStatus(sibDoc)
+  assert.strictEqual(busySt.uploadingCount, 1)
+  assert.deepStrictEqual(Array.from(busySt.progressSample), ['42%'])
+  bar.display = 'none'
+  assert.strictEqual(Page.freshAttachment(sibDoc, new Set()), true, '进度条和重试态清除后应恢复就绪')
+
+  // 4) 上传拒收 toast 分类、基线过滤与消息区隔离
+  const toastDoc = makeDoc('www.doubao.com')
+  const stale = toastDoc.body.append(new El('div', { role: 'alert' })).addText('未上传暂不支持的格式类型')
+  const baseline = new Set(Page.uploadToastNodes(toastDoc))
+  assert.strictEqual(Page.uploadToastCode(toastDoc, baseline), '', '基线内已有旧提示不应触发')
+  const msg = toastDoc.body.append(new El('div', { 'data-role': 'assistant' }))
+  msg.append(new El('div', { class: 'toast-msg' })).addText('未上传暂不支持的格式类型')
+  const compWrap = toastDoc.body.append(new El('div', { 'data-testid': 'chat_input' }))
+  compWrap.append(new El('div', { class: 'notice-inline' })).addText('最多支持 10 张图片')
+  toastDoc.body.append(new El('div', { class: 'semi-toast' })).addText('一切正常')
+  assert.strictEqual(Page.uploadToastCode(toastDoc, baseline), '', '消息区、输入区与无关提示不得误报')
+  void stale
+
+  const cases = [
+    ['未上传暂不支持的格式类型', 'format'],
+    ['图片尺寸不能小于 40x40，大小不超过 10M', 'size_or_dim'],
+    ['最多支持 10 张图片', 'max_count'],
+    ['部分文件上传失败', 'upload_failed'],
+    ['请清空当前附件内容后再添加', 'clear_first'],
+  ]
+  for (const [text, want] of cases) {
+    const d = makeDoc('www.doubao.com')
+    d.body.append(new El('div', { role: 'alert' })).addText(text)
+    assert.strictEqual(Page.uploadToastCode(d, new Set()), want, 'toast=' + text)
+  }
+}
+
+testImageMode().then(testSetOutputRatio).then(testImageParamsPanel).then(testImageModeFalsePositiveAndLockedRatio).then(testDoubaoPageOptimizations).then(testLiveDoubao2026DOMUpdates).then(testAttachmentStatusAndToasts).then(testDoubaoHistoryDeletion).then(testDoubaoThreadListBatchDelete).then(function () { console.log('doubao image mode ok') }).catch(function (err) { console.error(err); process.exitCode = 1 })

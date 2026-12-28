@@ -643,4 +643,104 @@ describe("App shell contracts", () => {
       inputSpy.mockRestore();
     }
   });
+
+  it("defaults BrowserDrawer to non-takeover view-only mode and handles takeover/taskBusy states", () => {
+    const takeOverSpy = vi.spyOn(Browser, "takeOverBrowserDrawer").mockResolvedValue(undefined);
+    const resumeSpy = vi.spyOn(Browser, "resumeBrowserDrawer").mockResolvedValue(undefined);
+    const inputSpy = vi.spyOn(Browser, "sendBrowserDrawerInput").mockResolvedValue(true);
+    try {
+      // 1. Default view-only mode (manual: false)
+      act(() => {
+        useAppStore.setState((st) => ({
+          browserDrawer: {
+            ...st.browserDrawer,
+            open: true,
+            accountId: 21,
+            name: "Gemini主号",
+            platform: "Gemini",
+            loading: false,
+            manual: false,
+            awaitingVerify: false,
+            taskBusy: false,
+            resuming: false,
+            err: "",
+            width: 1000,
+            height: 600,
+          },
+        }));
+      });
+
+      const { rerender } = render(<App />);
+
+      expect(screen.getByText("仅查看")).toBeInTheDocument();
+      const takeOverBtn = screen.getByTestId("browser-drawer-takeover");
+      expect(takeOverBtn).toHaveTextContent("接管操作");
+      fireEvent.click(takeOverBtn);
+      expect(takeOverSpy).toHaveBeenCalledTimes(1);
+
+      expect(screen.getByTestId("browser-drawer-reload")).toBeDisabled();
+
+      const stage = screen.getByTestId("browser-drawer-stage");
+      expect(stage).toHaveAttribute("data-interactive", "false");
+      vi.spyOn(stage, "getBoundingClientRect").mockReturnValue({
+        left: 0,
+        top: 0,
+        width: 1000,
+        height: 600,
+        right: 1000,
+        bottom: 600,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      });
+      Object.defineProperty(stage, "clientWidth", { value: 1000, configurable: true });
+      Object.defineProperty(stage, "clientHeight", { value: 600, configurable: true });
+
+      const ptrDown = new MouseEvent("pointerdown", { bubbles: true, cancelable: true, button: 0, buttons: 1, clientX: 200, clientY: 200 });
+      Object.defineProperty(ptrDown, "pointerId", { value: 1 });
+      fireEvent(stage, ptrDown);
+      fireEvent.wheel(stage, { clientX: 200, clientY: 200, deltaY: 120 });
+      expect(inputSpy).not.toHaveBeenCalled();
+
+      // 2. Waiting for verification in view-only mode
+      act(() => {
+        useAppStore.setState((st) => ({
+          browserDrawer: {
+            ...st.browserDrawer,
+            awaitingVerify: true,
+            headless: true,
+          },
+        }));
+      });
+      rerender(<App />);
+      expect(screen.getByTestId("browser-drawer-verify-banner")).toHaveTextContent(
+        "当前为仅查看模式（超时计时已暂停），请先点击右上角「接管操作」再在下方完成验证",
+      );
+      expect(screen.getByTestId("browser-drawer-takeover")).toBeInTheDocument();
+
+      // 3. Manual requested while task is still busy
+      act(() => {
+        useAppStore.setState((st) => ({
+          browserDrawer: {
+            ...st.browserDrawer,
+            awaitingVerify: false,
+            manual: true,
+            taskBusy: true,
+          },
+        }));
+      });
+      rerender(<App />);
+      expect(screen.getByText("等待当前任务完成")).toBeInTheDocument();
+      const cancelBtn = screen.getByTestId("browser-drawer-resume");
+      expect(cancelBtn).toHaveTextContent("取消接管");
+      fireEvent.click(cancelBtn);
+      expect(resumeSpy).toHaveBeenCalledTimes(1);
+      expect(screen.getByTestId("browser-drawer-reload")).toBeDisabled();
+      expect(screen.getByTestId("browser-drawer-stage")).toHaveAttribute("data-interactive", "false");
+    } finally {
+      takeOverSpy.mockRestore();
+      resumeSpy.mockRestore();
+      inputSpy.mockRestore();
+    }
+  });
 });
